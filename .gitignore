@@ -1,6 +1,8 @@
 # Generated build outputs
 /out/
 **/obj/
+/net/um_obj/
+/net/tool_obj/
 **/gen/
 **/overlay/
 **/lib/

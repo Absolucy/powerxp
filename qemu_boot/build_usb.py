@@ -71,6 +71,14 @@ def build_gui_hives(hive_dir: Path) -> None:
 		boot_drivers.append(("macfb", "Video", "system32\\drivers\\macfb.sys", 1))
 	if (OUT_DIR / "macsnd.sys").exists():
 		boot_drivers.append(("macsnd", "Base", "system32\\drivers\\macsnd.sys", 1))
+	if (OUT_DIR / "ndis.sys").exists():
+		boot_drivers.append(("NDIS", "NDIS Wrapper", "system32\\drivers\\ndis.sys", 1))
+	if (OUT_DIR / "gmacdrv.sys").exists():
+		boot_drivers.append(("gmacdrv", "NDIS", "system32\\drivers\\gmacdrv.sys", 1))
+	if (OUT_DIR / "tcpip.sys").exists():
+		boot_drivers.append(("Tcpip", "PNP_TDI", "system32\\drivers\\tcpip.sys", 1))
+	if (OUT_DIR / "afd.sys").exists():
+		boot_drivers.append(("AFD", "TDI", "system32\\drivers\\afd.sys", 1))
 
 	subsystems = {
 		"Kmode": (REG_EXPAND_SZ, utf16le_z("\\SystemRoot\\System32\\win32k.sys")),

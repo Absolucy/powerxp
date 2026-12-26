@@ -82,6 +82,8 @@ def main() -> int:
 	ap.add_argument("--gdb", type=int, default=0, help="Optional GDB TCP port (0 = disabled)")
 	ap.add_argument("--test-input", type=int, default=0, help="If >0, send USB mouse/kbd events at this second")
 	ap.add_argument("--ati", action="store_true", help="Attach QEMU ati-vga Rage 128 Pro instead of default VGA")
+	ap.add_argument("--net", action="store_true", help="Attach QEMU user-mode SLIRP networking on Mac99 SunGEM NIC")
+	ap.add_argument("--no-net", action="store_true", help="Disable QEMU's default Mac99 SunGEM NIC (-nic none)")
 	args = ap.parse_args()
 
 	case = args.case_dir
@@ -102,6 +104,10 @@ def main() -> int:
 	]
 	if args.ati:
 		cmd += ["-vga", "none", "-device", "ati-vga,model=rage128p,vgamem_mb=16,guest_hwcursor=on"]
+	if args.net:
+		cmd += ["-nic", "user,model=sungem"]
+	elif args.no_net:
+		cmd += ["-nic", "none"]
 	if args.disk is not None:
 		cmd += ["-drive", f"file={args.disk},format=raw,if=ide,index=0"]
 	cmd += [

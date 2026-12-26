@@ -136,6 +136,7 @@ def populate_windows_tree(
 		"::/WINDOWS/system32",
 		"::/WINDOWS/system32/config",
 		"::/WINDOWS/system32/drivers",
+		"::/WINDOWS/system32/drivers/etc",
 		"::/WINDOWS/FONTS",
 		"::/WINDOWS/SYSTEM",
 		"::/WINDOWS/AppPatch",
@@ -190,7 +191,10 @@ def populate_windows_tree(
 	if include_drivers:
 		drv_list = ["ramdisk.sys", "macide.sys", "fastfat.sys"]
 		if profile == "gui":
-			drv_list.extend(["r128mp.sys", "macfb.sys", "wmilib.sys", "macusb.sys", "mouclass.sys", "kbdclass.sys", "macsnd.sys"])
+			drv_list.extend([
+				"r128mp.sys", "macfb.sys", "wmilib.sys", "macusb.sys", "mouclass.sys", "kbdclass.sys", "macsnd.sys",
+				"ndis.sys", "tdi.sys", "gmacdrv.sys", "tcpip.sys", "afd.sys",
+			])
 		for drv in drv_list:
 			p = OUT_DIR / drv
 			if p.exists():
@@ -222,6 +226,9 @@ def populate_windows_tree(
 				"msvcrt.dll", "msimg32.dll", "comctl32.dll", "comdlg32.dll", "shlwapi.dll",
 				"rpcrt4.dll", "ole32.dll", "oleaut32.dll", "uxtheme.dll", "sxs.dll",
 				"winmm.dll", "macsnd.dll", "mciwave.dll",
+				"ws2help.dll", "ws2_32.dll", "wshtcpip.dll", "dnsapi.dll",
+				"msafd.dll", "mswsock.dll", "wsock32.dll", "iphlpapi.dll", "icmp.dll",
+				"dhcpc.exe", "ipconfig.exe", "ping.exe", "tracert.exe", "netstat.exe", "nettest.exe",
 				"browseui.dll", "browselc.dll", "shdocvw.dll", "shdoclc.dll", "shell32.dll",
 				"cards.dll", "getuname.dll", "themeui.dll", "powrprof.dll", "batmeter.dll",
 				"timedate.cpl", "main.cpl", "access.cpl", "intl.cpl",
@@ -237,6 +244,14 @@ def populate_windows_tree(
 			exp = OUT_DIR / "explorer.exe"
 			if exp.exists():
 				mcopy(part_img, exp, "::/WINDOWS/explorer.exe")
+
+			# Standard TCP/IP database files (hosts, services, protocol, networks)
+			inetdb_dir = XP_ROOT / "net/sockets/inetdb"
+			if inetdb_dir.exists():
+				for fn in ("hosts", "services", "protocol", "networks"):
+					fp = inetdb_dir / fn
+					if fp.exists():
+						mcopy(part_img, fp, f"::/WINDOWS/system32/drivers/etc/{fn}")
 
 			# Character Map Unicode subset data files (*.uce)
 			uce_data_dir = XP_ROOT / "shell/osshell/accesory/uce/uce/data"
@@ -534,6 +549,14 @@ def build_disk(
 			boot_drivers.append(("macfb", "Video", "system32\\drivers\\macfb.sys", 1))
 		if (OUT_DIR / "macsnd.sys").exists():
 			boot_drivers.append(("macsnd", "Base", "system32\\drivers\\macsnd.sys", 1))
+		if (OUT_DIR / "ndis.sys").exists():
+			boot_drivers.append(("NDIS", "NDIS Wrapper", "system32\\drivers\\ndis.sys", 1))
+		if (OUT_DIR / "gmacdrv.sys").exists():
+			boot_drivers.append(("gmacdrv", "NDIS", "system32\\drivers\\gmacdrv.sys", 1))
+		if (OUT_DIR / "tcpip.sys").exists():
+			boot_drivers.append(("Tcpip", "PNP_TDI", "system32\\drivers\\tcpip.sys", 1))
+		if (OUT_DIR / "afd.sys").exists():
+			boot_drivers.append(("AFD", "TDI", "system32\\drivers\\afd.sys", 1))
 
 	boot_execute = ["ppcprobe"] if profile == "smss" else []
 	subsystems = None

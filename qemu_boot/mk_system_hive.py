@@ -30,6 +30,56 @@ def pack_req_list(descriptors: list[tuple[int, int, int, int, int, int, int, int
 	return bytes(out)
 
 
+def pack_ws2_catalog_item(
+	dll_path: str,
+	service_flags1: int,
+	provider_flags: int,
+	provider_guid: bytes,
+	catalog_entry_id: int,
+	sock_type: int,
+	protocol: int,
+	protocol_max_offset: int,
+	msg_size: int,
+	proto_name: str,
+) -> bytes:
+	"""Pack ws2_32 PACKED_CAT_ITEM (char LibraryPath[260] + WSAPROTOCOL_INFOW = 888 bytes)."""
+	lib_b = dll_path.encode("ascii")[:259]
+	lib_b = lib_b + b"\x00" * (260 - len(lib_b))
+	name_w = proto_name.encode("utf-16le")[:510]
+	name_w = name_w + b"\x00" * (512 - len(name_w))
+	info = (
+		struct.pack("<5I", service_flags1, 0, 0, 0, provider_flags)
+		+ provider_guid
+		+ struct.pack(
+			"<I8i11I",
+			catalog_entry_id,
+			1, 0, 0, 0, 0, 0, 0, 0,  # WSAPROTOCOLCHAIN: BASE_PROTOCOL (1), ChainEntries[7]
+			2,                        # iVersion = WINSOCK_SPI_VERSION (2)
+			2,                        # iAddressFamily = AF_INET
+			16,                       # iMaxSockAddr = sizeof(SOCKADDR_IN)
+			16,                       # iMinSockAddr = sizeof(SOCKADDR_IN)
+			sock_type,
+			protocol,
+			protocol_max_offset,
+			0,                        # iNetworkByteOrder = BIGENDIAN (0)
+			0,                        # iSecurityScheme = SECURITY_PROTOCOL_NONE
+			msg_size,
+			0,                        # dwProviderReserved
+		)
+		+ name_w
+	)
+	assert len(lib_b) == 260 and len(info) == 628
+	return lib_b + info
+
+
+def pack_winsock_mapping(triples: list[tuple[int, int, int]]) -> bytes:
+	"""Pack WINSOCK_MAPPING (Rows, Columns=3, then Rows * (AF, Type, Proto))."""
+	out = bytearray(struct.pack("<2I", len(triples), 3))
+	for af, st, pr in triples:
+		out += struct.pack("<3I", af, st, pr)
+	return bytes(out)
+
+
 def utf16le_z(s: str) -> bytes:
 	return (s + "\x00").encode("utf-16le")
 
@@ -1071,6 +1121,68 @@ def make_xp_system_hive(
 			}
 		elif svc_name.lower() == "macsnd":
 			entry["ErrorControl"] = (REG_DWORD, struct.pack("<I", 0))  # Ignore on machines without AWACS/Screamer
+		elif svc_name.lower() == "ndis":
+			entry["Start"] = (REG_DWORD, struct.pack("<I", 0))  # SERVICE_BOOT_START (must init before system-start miniports)
+		elif svc_name.lower() == "gmacdrv":
+			entry["Start"] = (REG_DWORD, struct.pack("<I", 1))  # SERVICE_SYSTEM_START
+			entry["ErrorControl"] = (REG_DWORD, struct.pack("<I", 0))  # Ignore on machines without Apple GMAC
+			entry["Linkage"] = {
+				"Export": (REG_MULTI_SZ, utf16le_multi(["\\Device\\{5B3A9001-4D2C-4E8B-9F1A-000000000001}"])),
+				"RootDevice": (REG_MULTI_SZ, utf16le_multi(["{5B3A9001-4D2C-4E8B-9F1A-000000000001}"])),
+			}
+		elif svc_name.lower() == "tcpip":
+			gmac_guid = "{5B3A9001-4D2C-4E8B-9F1A-000000000001}"
+			tcpip_mapping = pack_winsock_mapping([
+				(2, 1, 6), (2, 1, 0), (2, 0, 6), (0, 0, 6), (0, 1, 6),     # TCP
+				(2, 2, 17), (2, 2, 0), (2, 0, 17), (0, 0, 17), (0, 2, 17), # UDP
+				(2, 3, 0),                                                  # RAW
+			])
+			entry["Start"] = (REG_DWORD, struct.pack("<I", 1))  # SERVICE_SYSTEM_START
+			entry["Linkage"] = {
+				"Bind": (REG_MULTI_SZ, utf16le_multi([f"\\Device\\{gmac_guid}"])),
+				"Export": (REG_MULTI_SZ, utf16le_multi([f"\\Device\\Tcpip_{gmac_guid}"])),
+				"Route": (REG_MULTI_SZ, utf16le_multi([f'"{gmac_guid}"'])),
+			}
+			entry["Parameters"] = {
+				"DataBasePath": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\System32\\drivers\\etc")),
+				"Hostname": (REG_SZ, utf16le_z("mac99-xp-ppc")),
+				"Domain": (REG_SZ, utf16le_z("")),
+				"NameServer": (REG_SZ, utf16le_z("")),
+				"SearchList": (REG_SZ, utf16le_z("")),
+				"IPEnableRouter": (REG_DWORD, struct.pack("<I", 0)),
+				"EnablePMTUDiscovery": (REG_DWORD, struct.pack("<I", 1)),
+				"EnablePMTUBHDetect": (REG_DWORD, struct.pack("<I", 0)),
+				"UseDomainNameDevolution": (REG_DWORD, struct.pack("<I", 1)),
+				"Winsock": {
+					"HelperDllName": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\System32\\wshtcpip.dll")),
+					"MinSockaddrLength": (REG_DWORD, struct.pack("<I", 16)),
+					"MaxSockaddrLength": (REG_DWORD, struct.pack("<I", 16)),
+					"UseDelayedAcceptance": (REG_DWORD, struct.pack("<I", 0)),
+					"Mapping": (REG_BINARY, tcpip_mapping),
+				},
+				"Adapters": {
+					gmac_guid: {
+						"IpConfig": (REG_MULTI_SZ, utf16le_multi([f"Tcpip\\Parameters\\Interfaces\\{gmac_guid}"])),
+						"LLInterface": (REG_SZ, utf16le_z("")),
+					},
+				},
+				"Interfaces": {
+					gmac_guid: {
+						"UseZeroBroadcast": (REG_DWORD, struct.pack("<I", 0)),
+						"EnableDeadGWDetect": (REG_DWORD, struct.pack("<I", 1)),
+						"EnableDHCP": (REG_DWORD, struct.pack("<I", 1)),
+						"IPAddress": (REG_MULTI_SZ, utf16le_multi(["0.0.0.0"])),
+						"SubnetMask": (REG_MULTI_SZ, utf16le_multi(["0.0.0.0"])),
+						"DefaultGateway": (REG_MULTI_SZ, utf16le_multi([])),
+						"DefaultGatewayMetric": (REG_MULTI_SZ, utf16le_multi([])),
+						"NameServer": (REG_SZ, utf16le_z("")),
+						"DontAddDefaultGateway": (REG_DWORD, struct.pack("<I", 0)),
+					},
+				},
+			}
+		elif svc_name.lower() == "afd":
+			entry["Start"] = (REG_DWORD, struct.pack("<I", 1))  # SERVICE_SYSTEM_START
+			entry["Parameters"] = {}
 		elif svc_name.lower() in ("kbdclass", "mouclass"):
 			# Legacy non-PnP port binding: both class drivers and win32k open
 			# \Device\KeyboardClass0 / \Device\PointerClass0 when this is 1.
@@ -1078,6 +1190,95 @@ def make_xp_system_hive(
 				"ConnectMultiplePorts": (REG_DWORD, struct.pack("<I", 1)),
 			}
 		services[svc_name] = entry
+
+	# WinSock 1.1 transport list (read by msafd.dll) + WinSock2 protocol/namespace catalogs (read by ws2_32.dll)
+	tcpip_provider_guid = struct.pack("<IHH8B", 0xE70F1AA0, 0xAB8B, 0x11CF, 0x8C, 0xA3, 0x00, 0x80, 0x5F, 0x48, 0xA1, 0x92)
+	dns_ns_provider_guid = struct.pack("<IHH8B", 0x22059D40, 0x7E9E, 0x11CF, 0xAE, 0x5A, 0x00, 0xAA, 0x00, 0xA7, 0x11, 0x2B)
+	services["Winsock"] = {
+		"Parameters": {
+			"Transports": (REG_MULTI_SZ, utf16le_multi(["Tcpip"])),
+		},
+	}
+	services["WinSock2"] = {
+		"Parameters": {
+			"WinSock_Registry_Version": (REG_SZ, utf16le_z("2.0")),
+			"Current_Protocol_Catalog": (REG_SZ, utf16le_z("Protocol_Catalog9")),
+			"Current_NameSpace_Catalog": (REG_SZ, utf16le_z("NameSpace_Catalog5")),
+			"Protocol_Catalog9": {
+				"Num_Catalog_Entries": (REG_DWORD, struct.pack("<I", 3)),
+				"Next_Catalog_Entry_ID": (REG_DWORD, struct.pack("<I", 1004)),
+				"Serial_Access_Num": (REG_DWORD, struct.pack("<I", 1)),
+				"Catalog_Entries": {
+					"000000000001": {
+						"PackedCatalogItem": (
+							REG_BINARY,
+							pack_ws2_catalog_item(
+								"%SystemRoot%\\system32\\msafd.dll",
+								0x00020066,  # XP1_GUARANTEED_DELIVERY|ORDER|GRACEFUL_CLOSE|EXPEDITED_DATA|IFS_HANDLES
+								0x00000008,  # PFL_MATCHES_PROTOCOL_ZERO
+								tcpip_provider_guid,
+								1001,
+								1,           # SOCK_STREAM
+								6,           # IPPROTO_TCP
+								0,
+								0,
+								"MSAFD Tcpip [TCP/IP]",
+							),
+						),
+					},
+					"000000000002": {
+						"PackedCatalogItem": (
+							REG_BINARY,
+							pack_ws2_catalog_item(
+								"%SystemRoot%\\system32\\msafd.dll",
+								0x00020609,  # XP1_CONNECTIONLESS|MESSAGE_ORIENTED|BROADCAST|MULTIPOINT|IFS_HANDLES
+								0x00000008,  # PFL_MATCHES_PROTOCOL_ZERO
+								tcpip_provider_guid,
+								1002,
+								2,           # SOCK_DGRAM
+								17,          # IPPROTO_UDP
+								0,
+								65535 - 68,
+								"MSAFD Tcpip [UDP/IP]",
+							),
+						),
+					},
+					"000000000003": {
+						"PackedCatalogItem": (
+							REG_BINARY,
+							pack_ws2_catalog_item(
+								"%SystemRoot%\\system32\\msafd.dll",
+								0x00020609,
+								0x0000000C,  # PFL_MATCHES_PROTOCOL_ZERO | PFL_HIDDEN
+								tcpip_provider_guid,
+								1003,
+								3,           # SOCK_RAW
+								0,
+								255,
+								65535 - 68,
+								"MSAFD Tcpip [RAW/IP]",
+							),
+						),
+					},
+				},
+			},
+			"NameSpace_Catalog5": {
+				"Num_Catalog_Entries": (REG_DWORD, struct.pack("<I", 1)),
+				"Serial_Access_Num": (REG_DWORD, struct.pack("<I", 1)),
+				"Catalog_Entries": {
+					"000000000001": {
+						"LibraryPath": (REG_SZ, utf16le_z("%SystemRoot%\\System32\\mswsock.dll")),
+						"DisplayString": (REG_SZ, utf16le_z("Tcpip")),
+						"ProviderId": (REG_BINARY, dns_ns_provider_guid),
+						"SupportedNameSpace": (REG_DWORD, struct.pack("<I", 12)),  # NS_DNS
+						"Enabled": (REG_DWORD, struct.pack("<I", 1)),
+						"Version": (REG_DWORD, struct.pack("<I", 0)),
+						"StoresServiceClassInfo": (REG_DWORD, struct.pack("<I", 0)),
+					},
+				},
+			},
+		},
+	}
 
 	session_mgr: dict = {
 		"BootExecute": (REG_MULTI_SZ, utf16le_multi(boot_execute or [])),
@@ -1194,11 +1395,45 @@ def make_xp_system_hive(
 						"Video",
 						"Video Save",
 						"File System",
+						"NDIS Wrapper",
+						"NDIS",
+						"PNP_TDI",
+						"TDI",
+						"NetBIOSGroup",
 					]),
 				),
 			},
 			"GroupOrderList": {},
-			"Class": {},
+			"Class": {
+				"{4D36E972-E325-11CE-BFC1-08002BE10318}": {
+					"Class": (REG_SZ, utf16le_z("Net")),
+					"0000": {
+						"NetCfgInstanceId": (REG_SZ, utf16le_z("{5B3A9001-4D2C-4E8B-9F1A-000000000001}")),
+						"DriverDesc": (REG_SZ, utf16le_z("Apple GMAC (SunGEM) Ethernet Adapter")),
+						"ProviderName": (REG_SZ, utf16le_z("Apple Computer")),
+						"ComponentId": (REG_SZ, utf16le_z("*gmacdrv")),
+						"BusType": (REG_SZ, utf16le_z("0")),
+						"Characteristics": (REG_DWORD, struct.pack("<I", 0x84)),
+						"MatchingDeviceId": (REG_SZ, utf16le_z("*gmacdrv")),
+						"Linkage": {
+							"Export": (REG_MULTI_SZ, utf16le_multi(["\\Device\\{5B3A9001-4D2C-4E8B-9F1A-000000000001}"])),
+							"RootDevice": (REG_MULTI_SZ, utf16le_multi(["{5B3A9001-4D2C-4E8B-9F1A-000000000001}"])),
+							"UpperBind": (REG_MULTI_SZ, utf16le_multi(["Tcpip"])),
+						},
+					},
+				},
+			},
+			"Network": {
+				"{4D36E972-E325-11CE-BFC1-08002BE10318}": {
+					"{5B3A9001-4D2C-4E8B-9F1A-000000000001}": {
+						"Connection": {
+							"Name": (REG_SZ, utf16le_z("Local Area Connection")),
+							"PnpInstanceID": (REG_SZ, utf16le_z("Root\\NET\\0000")),
+							"MediaSubType": (REG_DWORD, struct.pack("<I", 1)),
+						},
+					},
+				},
+			},
 			"CriticalDeviceDatabase": {},
 			"Session Manager": session_mgr,
 			"TimeZoneInformation": {
@@ -1236,7 +1471,21 @@ def make_xp_system_hive(
 			"SystemStartOptions": (REG_SZ, utf16le_z("")),
 		},
 		"Enum": {
-			"Root": {},
+			"Root": {
+				"NET": {
+					"0000": {
+						"Service": (REG_SZ, utf16le_z("gmacdrv")),
+						"ClassGUID": (REG_SZ, utf16le_z("{4D36E972-E325-11CE-BFC1-08002BE10318}")),
+						"Class": (REG_SZ, utf16le_z("Net")),
+						"Driver": (REG_SZ, utf16le_z("{4D36E972-E325-11CE-BFC1-08002BE10318}\\0000")),
+						"DeviceDesc": (REG_SZ, utf16le_z("Apple GMAC (SunGEM) Ethernet Adapter")),
+						"Mfg": (REG_SZ, utf16le_z("Apple Computer")),
+						"HardwareID": (REG_MULTI_SZ, utf16le_multi(["*gmacdrv"])),
+						"ConfigFlags": (REG_DWORD, struct.pack("<I", 0)),
+						"Capabilities": (REG_DWORD, struct.pack("<I", 0)),
+					},
+				},
+			},
 		},
 		"Hardware Profiles": {
 			"0001": {},

@@ -182,6 +182,48 @@ PlayStartupSound(
 	}
 }
 
+static DWORD WINAPI
+DhcpWatcherThread(
+	LPVOID Param
+	)
+{
+	HANDLE hProc = (HANDLE)Param;
+	DWORD exitCode = 0;
+
+	WaitForSingleObject(hProc, INFINITE);
+	GetExitCodeProcess(hProc, &exitCode);
+	WlLog("[winlogon] dhcpc exited code=0x%08lx\n", exitCode);
+	CloseHandle(hProc);
+	return 0;
+}
+
+static VOID
+StartDhcpClient(
+	VOID
+	)
+{
+	STARTUPINFOW si;
+	PROCESS_INFORMATION pi;
+	WCHAR cmdLine[128];
+
+	RtlZeroMemory(&si, sizeof(si));
+	RtlZeroMemory(&pi, sizeof(pi));
+	si.cb = sizeof(si);
+	si.lpDesktop = L"WinSta0\\Default";
+	lstrcpynW(cmdLine, L"C:\\WINDOWS\\system32\\dhcpc.exe /quiet", 128);
+	if (CreateProcessW(NULL, cmdLine, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+		HANDLE hThread;
+		WlLog("[winlogon] dhcpc started pid=%lu\n", pi.dwProcessId);
+		CloseHandle(pi.hThread);
+		hThread = CreateThread(NULL, 0, DhcpWatcherThread, pi.hProcess, 0, NULL);
+		if (hThread) {
+			CloseHandle(hThread);
+		} else {
+			CloseHandle(pi.hProcess);
+		}
+	}
+}
+
 static VOID
 WinlogonMain(
 	HINSTANCE hInstance
@@ -272,6 +314,7 @@ WinlogonMain(
 	}
 
 	PlayStartupSound();
+	StartDhcpClient();
 
 	WlLog("[winlogon] WinSta0\\Default active; launching shell...\n");
 
