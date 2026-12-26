@@ -1,0 +1,162 @@
+# PowerXP
+
+Out-of-tree Clang/LLVM + Ninja build harness for porting Windows XP SP1 (NT 5.1, build 2600) to little-endian 32-bit PowerPC on Apple NewWorld Mac99 hardware (Uni-North + KeyLargo/Pangea).
+
+PowerXP boots directly from a hybrid APM+MBR USB stick image (`out/xp_usb.img`, no RAM disk) through ARC firmware (`arcloader_unin` / `arcunin`) to the native Win32 graphical desktop with the XP Luna visual style, Bliss wallpaper, Explorer shell, File Explorer icons, classic desktop applications, and Control Panel applets. It has been verified in `qemu-system-ppc-nt` (`-M mac99,via=pmu`) and on physical slot-loading iMac G3 hardware.
+
+## Table of Contents
+
+- [Current Status](#current-status)
+- [Prerequisites](#prerequisites)
+- [Repository Layout](#repository-layout)
+- [Build Order](#build-order)
+- [Booting and Testing](#booting-and-testing)
+- [Known Limitations](#known-limitations)
+
+## Current Status
+
+### Working
+
+- **Boot and Kernel:** `osloader.exe`, `ntkrnlmp.exe`, `hal.dll` (Mac99 Uni-North + MPIC), `bootvid.dll`, `kdcom.dll`, `libcntpr.lib`
+- **Storage, Input, and Video Drivers:** `fastfat.sys`, `ramdisk.sys`, `wmilib.sys`, `kbdclass.sys`, `mouclass.sys`, `macusb.sys` (OHCI USB keyboard, mouse, hub, and mass storage), `macide.sys`, `macfb.sys` / `framebuf.dll`, `r128mp.sys` / `r128disp.dll`
+- **Win32 Subsystem and Core DLLs:** `ntdll.dll`, `smss.exe`, `csrsrv.dll`, `csrss.exe`, `basesrv.dll`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll`, `advapi32.dll`, `msvcrt.dll`, `rpcrt4.dll`, `ole32.dll`, `oleaut32.dll`, `sxs.dll`, `msimg32.dll`, `winmm.dll`, `macsnd.dll`
+- **Shell, Theming, and Common Controls:** `winlogon.exe` (with built-in theme service), `uxtheme.dll`, `luna.msstyles`, `Bliss.bmp`, `comctl32.dll` (v5.82 and WinSxS v6.0), `comdlg32.dll`, `shlwapi.dll`, `shell32.dll` (48x48 XP Luna drive and folder icons), `shdocvw.dll` / `shdoclc.dll`, `browseui.dll` / `browselc.dll`, `explorer.exe`
+- **Applications:** `cmd.exe`, `calc.exe`, `notepad.exe`, `regedit.exe`, `taskmgr.exe`, `winver.exe`, `charmap.exe`, `sndvol32.exe`, `mplay32.exe`, `sol.exe`, `freecell.exe`, `winmine.exe` (plus `cards.dll`, `getuname.dll`), and 3D Pinball asset extraction (`apps/extract_pinball.py`)
+- **Control Panel:** `control.exe`, `rundll32.exe`, `desk.cpl` + `themeui.dll` (all 5 Display Properties tabs), `sysdm.cpl`, `main.cpl` (Mouse and Keyboard), `mmsys.cpl`, `intl.cpl`, `access.cpl`, `timedate.cpl`, `powercfg.cpl` + `powrprof.dll` + `batmeter.dll`
+
+### Not Built / Out of Scope
+
+- Networking stack and applets (`ncpa.cpl`, `inetcpl.cpl`, `telephon.cpl`, `wininet`, `urlmon`)
+- HTML/DirectUI-dependent Control Panel applets (`appwiz.cpl`, `nusrmgr.cpl`)
+- Printing/spooler, WMI/COM+ services, and full text-mode/GUI Windows Setup
+
+## Prerequisites
+
+The build scripts currently reference local paths at the top of each script (`XP_ROOT`, `NT4_ROOT`, `LLVM_BIN`, `MACINTOSH_DIR`). Adjust those constants to match your environment before building.
+
+| Dependency | Purpose |
+| :--- | :--- |
+| Custom LLVM/Clang/LLD for `powerpcle-pc-windows-msvc` | Compiles C, C++, and PowerPC NT assembly, archives native PowerPC long-form COFF import libraries, and links PE/COFF binaries (expected under `/opt/llvm-ppc-nt/bin`) |
+| Windows XP SP1 (`nt5src`) source tree | Upstream NT 5.1 sources compiled out-of-tree (`XP_ROOT`) |
+| Windows NT 4.0 (`winnt4`) source tree | Reference PowerPC NT4 sources used for PowerPC-specific kernel/user-mode ports (`NT4_ROOT`) |
+| Mac99 ARC firmware ISO and driver sources (`maciNTosh`) | Provides `arcloader_unin`/`arcunin` boot ISO for USB image assembly and Mac99 driver sources (`macfb`, `r128`, `macusb`, `macide`, `macsnd`) |
+| Python 3, Ninja, Wine, `mtools`, `xorriso`, `hfsutils` (`hformat`/`hmount`/`hcopy`/`humount`), `dosfstools` (`mkfs.fat`) | Build orchestration, resource/IDL compilation (`rc.exe` / `midl.exe` under Wine), and hybrid HFS+FAT16 image creation |
+| `qemu-system-ppc-nt` | Little-endian PowerPC Mac99 QEMU build for local testing |
+
+> [!NOTE]
+> Invoke build scripts from the repository root with `python3 -P` (for example, `python3 -P build.py --link`). On Python 3.14+, running without `-P` puts the repository root on `sys.path[0]`, causing `subprocess.py` to import the local `msvcrt/` directory as a namespace package and fail looking for `_winapi`.
+
+## Repository Layout
+
+| Directory | Contents |
+| :--- | :--- |
+| `build.py`, `ppc/` | Kernel/HAL/bootvid/kdcom build harness and PowerPC NT kernel/RTL architecture files |
+| `hal_mac99/`, `bootvid/`, `kdcom/` | Mac99 HAL, linear framebuffer boot video driver, and serial kernel debugger transport |
+| `crt/`, `osloader/`, `drivers/`, `video/` | Kernel CRT (`libcntpr.lib`), ARC `osloader.exe`, boot/USB/IDE drivers, and display drivers |
+| `usermode/`, `win32/`, `win32k/`, `win32gui/` | `ntdll.dll`, `smss.exe`, `csrsrv`/`csrss`/`basesrv`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll` |
+| `advapi32/`, `msvcrt/`, `rpcrt4/`, `ole32/`, `oleaut32/`, `sxs/` | Security/registry, user-mode CRT, RPC runtime, COM/OLE automation, and WinSxS |
+| `msimg32/`, `winmm/`, `uxtheme/`, `luna/` | Alpha blending, multimedia audio, visual styles engine, and Luna theme + Bliss wallpaper |
+| `comctl32/`, `comctl32_v6/`, `comdlg32/`, `shlwapi/`, `shell32/`, `shdocvw/`, `browseui/`, `explorer/` | Common controls, common dialogs, shell libraries, and Explorer shell |
+| `winlogon/`, `apps/` | Minimal `winlogon.exe` with embedded theme service, classic Win32 apps, and Control Panel applets |
+| `assets/`, `qemu_boot/` | Fonts, NLS tables, registry hive generator (`mk_system_hive.py`), disk/USB image builders, and QEMU runner |
+
+## Build Order
+
+Run the component builders in dependency order from the repository root. Every script writes its final binaries into `out/` and import libraries into `out/lib/`.
+
+### 1. Kernel, CRT, Bootloader, and Drivers
+
+```bash
+python3 -P build.py --clean --gen
+python3 -P crt/build_crt.py
+python3 -P build.py --link
+python3 -P osloader/build_osloader.py
+python3 -P drivers/build_drivers.py
+python3 -P video/build_video.py
+```
+
+### 2. Core User-Mode and Win32 Subsystem
+
+```bash
+python3 -P usermode/build_usermode.py
+python3 -P win32/build_win32_base.py
+python3 -P advapi32/build_advapi32.py
+python3 -P win32k/build_win32k.py
+python3 -P win32gui/build_win32_gui.py
+python3 -P msvcrt/build_msvcrt.py
+python3 -P msimg32/build_msimg32.py
+python3 -P winmm/build_winmm.py
+python3 -P rpcrt4/build_rpcrt4.py
+python3 -P ole32/build_ole32.py
+python3 -P oleaut32/build_oleaut32.py
+python3 -P sxs/build_sxs.py
+```
+
+### 3. Theming, Common Controls, and Explorer Shell
+
+```bash
+python3 -P uxtheme/build_uxtheme.py
+python3 -P luna/build_luna.py
+python3 -P comctl32/build_comctl32.py
+python3 -P comctl32_v6/build_comctl32_v6.py
+python3 -P shlwapi/build_shlwapi.py
+python3 -P comdlg32/build_comdlg32.py
+python3 -P shell32/build_shell32.py
+python3 -P shdocvw/build_shdocvw.py
+python3 -P browseui/build_browseui.py
+python3 -P explorer/build_explorer.py
+python3 -P winlogon/build_winlogon.py
+```
+
+### 4. Applications and Control Panel Applets
+
+```bash
+python3 -P apps/build_apps.py
+python3 -P apps/build_regedit.py
+python3 -P apps/build_taskmgr.py
+python3 -P apps/build_classic_pack.py
+python3 -P apps/build_cpls.py
+```
+
+### 5. Disk and USB Image Assembly
+
+```bash
+# Build the 64 MiB hybrid HFS + FAT16 direct-boot USB stick image (out/xp_usb.img)
+python3 -P qemu_boot/build_usb.py
+
+# Or build the 96 MiB IDE disk image for QEMU (out/xp_disk.img)
+python3 -P qemu_boot/build_disk.py
+```
+
+## Booting and Testing
+
+### QEMU (Mac99)
+
+Run the built-in headless runner or invoke `qemu-system-ppc-nt` directly against `out/arc_boot.img` and `out/xp_usb.img`:
+
+```bash
+python3 -P qemu_boot/boot_qemu.py
+```
+
+Direct USB boot command:
+
+```bash
+qemu-system-ppc-nt \
+  -M mac99,via=pmu -m 512 \
+  -drive file=out/arc_boot.img,format=raw,media=cdrom,if=ide,index=2,readonly=on \
+  -boot d \
+  -drive if=none,id=usbstick,file=out/xp_usb.img,format=raw \
+  -device usb-storage,drive=usbstick
+```
+
+### Real Mac99 Hardware (USB Boot)
+
+Write `out/xp_usb.img` to a USB flash drive (`dd if=out/xp_usb.img of=/dev/sdX bs=4M status=progress && sync`) and boot the ARC firmware from Open Firmware (`boot usb0/disk@1:,\\:tbxi` or whichever USB port the stick enumerates on).
+
+## Known Limitations
+
+- **PowerPC Import Library Pairing:** PowerPC long-form COFF import libraries emit per-library `.idata$5` NULL terminators. Never pass both a private import library (`*p.lib`, such as `shell32p.lib`) and its public counterpart (`shell32.lib`) in the same link invocation; every `*p.lib` is a superset of its public `.lib`.
+- **String Helper Link Order:** Always link `shlwapip.lib` (or `shlwapi.lib`) before `shell32p.lib` / `comdlg32.lib` so `StrCpyNW` resolves to `shlwapi.dll` instead of legacy `shell32` exports.
+- **`lib_shfusion.lib` Targets:** Targets linking `shell32/obj/lib_shfusion.lib` must compile with `-D_COMCTL32_ -D_COMDLG32_` to avoid `LNK4217` dead local import chunks under `lld-link`.
+- **Single-User Minimal `winlogon.exe`:** `winlogon.exe` auto-launches `explorer.exe` directly into `WinSta0\Default` and hosts an embedded `\ThemeApiPort` server rather than running the full SCM + `svchost` Themes service.
+- **Hardcoded Host Paths:** Most `build_*.py` scripts hardcode `XP_ROOT`, `NT4_ROOT`, `LLVM_BIN`, and `MACINTOSH_DIR` rather than reading environment variables.
