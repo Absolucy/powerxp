@@ -1,0 +1,720 @@
+#define USE_STUBLESS_PROXY
+#define CINTERFACE
+
+#include <stdarg.h>
+#include "ndrp.h"
+#include "hndl.h"
+#include "interp2.h"
+#include "ndrtypes.h"
+#include "ndrole.h"
+#include "mulsyntx.h"
+#include "rpcproxy.h"
+
+typedef unsigned short ushort;
+
+extern "C" {
+
+long ObjectStublessClient(void *ParamAddress, long Method);
+
+void ObjectStublessClient3(void);
+void ObjectStublessClient4(void);
+void ObjectStublessClient5(void);
+void ObjectStublessClient6(void);
+void ObjectStublessClient7(void);
+void ObjectStublessClient8(void);
+void ObjectStublessClient9(void);
+void ObjectStublessClient10(void);
+void ObjectStublessClient11(void);
+void ObjectStublessClient12(void);
+void ObjectStublessClient13(void);
+void ObjectStublessClient14(void);
+void ObjectStublessClient15(void);
+void ObjectStublessClient16(void);
+void ObjectStublessClient17(void);
+void ObjectStublessClient18(void);
+void ObjectStublessClient19(void);
+void ObjectStublessClient20(void);
+void ObjectStublessClient21(void);
+void ObjectStublessClient22(void);
+void ObjectStublessClient23(void);
+void ObjectStublessClient24(void);
+void ObjectStublessClient25(void);
+void ObjectStublessClient26(void);
+void ObjectStublessClient27(void);
+void ObjectStublessClient28(void);
+void ObjectStublessClient29(void);
+void ObjectStublessClient30(void);
+void ObjectStublessClient31(void);
+void ObjectStublessClient32(void);
+void ObjectStublessClient33(void);
+void ObjectStublessClient34(void);
+void ObjectStublessClient35(void);
+void ObjectStublessClient36(void);
+void ObjectStublessClient37(void);
+void ObjectStublessClient38(void);
+void ObjectStublessClient39(void);
+void ObjectStublessClient40(void);
+void ObjectStublessClient41(void);
+void ObjectStublessClient42(void);
+void ObjectStublessClient43(void);
+void ObjectStublessClient44(void);
+void ObjectStublessClient45(void);
+void ObjectStublessClient46(void);
+void ObjectStublessClient47(void);
+void ObjectStublessClient48(void);
+void ObjectStublessClient49(void);
+void ObjectStublessClient50(void);
+void ObjectStublessClient51(void);
+void ObjectStublessClient52(void);
+void ObjectStublessClient53(void);
+void ObjectStublessClient54(void);
+void ObjectStublessClient55(void);
+void ObjectStublessClient56(void);
+void ObjectStublessClient57(void);
+void ObjectStublessClient58(void);
+void ObjectStublessClient59(void);
+void ObjectStublessClient60(void);
+void ObjectStublessClient61(void);
+void ObjectStublessClient62(void);
+void ObjectStublessClient63(void);
+void ObjectStublessClient64(void);
+void ObjectStublessClient65(void);
+void ObjectStublessClient66(void);
+void ObjectStublessClient67(void);
+void ObjectStublessClient68(void);
+void ObjectStublessClient69(void);
+void ObjectStublessClient70(void);
+void ObjectStublessClient71(void);
+void ObjectStublessClient72(void);
+void ObjectStublessClient73(void);
+void ObjectStublessClient74(void);
+void ObjectStublessClient75(void);
+void ObjectStublessClient76(void);
+void ObjectStublessClient77(void);
+void ObjectStublessClient78(void);
+void ObjectStublessClient79(void);
+void ObjectStublessClient80(void);
+void ObjectStublessClient81(void);
+void ObjectStublessClient82(void);
+void ObjectStublessClient83(void);
+void ObjectStublessClient84(void);
+void ObjectStublessClient85(void);
+void ObjectStublessClient86(void);
+void ObjectStublessClient87(void);
+void ObjectStublessClient88(void);
+void ObjectStublessClient89(void);
+void ObjectStublessClient90(void);
+void ObjectStublessClient91(void);
+void ObjectStublessClient92(void);
+void ObjectStublessClient93(void);
+void ObjectStublessClient94(void);
+void ObjectStublessClient95(void);
+void ObjectStublessClient96(void);
+void ObjectStublessClient97(void);
+void ObjectStublessClient98(void);
+void ObjectStublessClient99(void);
+void ObjectStublessClient100(void);
+void ObjectStublessClient101(void);
+void ObjectStublessClient102(void);
+void ObjectStublessClient103(void);
+void ObjectStublessClient104(void);
+void ObjectStublessClient105(void);
+void ObjectStublessClient106(void);
+void ObjectStublessClient107(void);
+void ObjectStublessClient108(void);
+void ObjectStublessClient109(void);
+void ObjectStublessClient110(void);
+void ObjectStublessClient111(void);
+void ObjectStublessClient112(void);
+void ObjectStublessClient113(void);
+void ObjectStublessClient114(void);
+void ObjectStublessClient115(void);
+void ObjectStublessClient116(void);
+void ObjectStublessClient117(void);
+void ObjectStublessClient118(void);
+void ObjectStublessClient119(void);
+void ObjectStublessClient120(void);
+void ObjectStublessClient121(void);
+void ObjectStublessClient122(void);
+void ObjectStublessClient123(void);
+void ObjectStublessClient124(void);
+void ObjectStublessClient125(void);
+void ObjectStublessClient126(void);
+void ObjectStublessClient127(void);
+void ObjectStublessClient128(void);
+void ObjectStublessClient129(void);
+void ObjectStublessClient130(void);
+void ObjectStublessClient131(void);
+void ObjectStublessClient132(void);
+void ObjectStublessClient133(void);
+void ObjectStublessClient134(void);
+void ObjectStublessClient135(void);
+void ObjectStublessClient136(void);
+void ObjectStublessClient137(void);
+void ObjectStublessClient138(void);
+void ObjectStublessClient139(void);
+void ObjectStublessClient140(void);
+void ObjectStublessClient141(void);
+void ObjectStublessClient142(void);
+void ObjectStublessClient143(void);
+void ObjectStublessClient144(void);
+void ObjectStublessClient145(void);
+void ObjectStublessClient146(void);
+void ObjectStublessClient147(void);
+void ObjectStublessClient148(void);
+void ObjectStublessClient149(void);
+void ObjectStublessClient150(void);
+void ObjectStublessClient151(void);
+void ObjectStublessClient152(void);
+void ObjectStublessClient153(void);
+void ObjectStublessClient154(void);
+void ObjectStublessClient155(void);
+void ObjectStublessClient156(void);
+void ObjectStublessClient157(void);
+void ObjectStublessClient158(void);
+void ObjectStublessClient159(void);
+void ObjectStublessClient160(void);
+void ObjectStublessClient161(void);
+void ObjectStublessClient162(void);
+void ObjectStublessClient163(void);
+void ObjectStublessClient164(void);
+void ObjectStublessClient165(void);
+void ObjectStublessClient166(void);
+void ObjectStublessClient167(void);
+void ObjectStublessClient168(void);
+void ObjectStublessClient169(void);
+void ObjectStublessClient170(void);
+void ObjectStublessClient171(void);
+void ObjectStublessClient172(void);
+void ObjectStublessClient173(void);
+void ObjectStublessClient174(void);
+void ObjectStublessClient175(void);
+void ObjectStublessClient176(void);
+void ObjectStublessClient177(void);
+void ObjectStublessClient178(void);
+void ObjectStublessClient179(void);
+void ObjectStublessClient180(void);
+void ObjectStublessClient181(void);
+void ObjectStublessClient182(void);
+void ObjectStublessClient183(void);
+void ObjectStublessClient184(void);
+void ObjectStublessClient185(void);
+void ObjectStublessClient186(void);
+void ObjectStublessClient187(void);
+void ObjectStublessClient188(void);
+void ObjectStublessClient189(void);
+void ObjectStublessClient190(void);
+void ObjectStublessClient191(void);
+void ObjectStublessClient192(void);
+void ObjectStublessClient193(void);
+void ObjectStublessClient194(void);
+void ObjectStublessClient195(void);
+void ObjectStublessClient196(void);
+void ObjectStublessClient197(void);
+void ObjectStublessClient198(void);
+void ObjectStublessClient199(void);
+void ObjectStublessClient200(void);
+void ObjectStublessClient201(void);
+void ObjectStublessClient202(void);
+void ObjectStublessClient203(void);
+void ObjectStublessClient204(void);
+void ObjectStublessClient205(void);
+void ObjectStublessClient206(void);
+void ObjectStublessClient207(void);
+void ObjectStublessClient208(void);
+void ObjectStublessClient209(void);
+void ObjectStublessClient210(void);
+void ObjectStublessClient211(void);
+void ObjectStublessClient212(void);
+void ObjectStublessClient213(void);
+void ObjectStublessClient214(void);
+void ObjectStublessClient215(void);
+void ObjectStublessClient216(void);
+void ObjectStublessClient217(void);
+void ObjectStublessClient218(void);
+void ObjectStublessClient219(void);
+void ObjectStublessClient220(void);
+void ObjectStublessClient221(void);
+void ObjectStublessClient222(void);
+void ObjectStublessClient223(void);
+void ObjectStublessClient224(void);
+void ObjectStublessClient225(void);
+void ObjectStublessClient226(void);
+void ObjectStublessClient227(void);
+void ObjectStublessClient228(void);
+void ObjectStublessClient229(void);
+void ObjectStublessClient230(void);
+void ObjectStublessClient231(void);
+void ObjectStublessClient232(void);
+void ObjectStublessClient233(void);
+void ObjectStublessClient234(void);
+void ObjectStublessClient235(void);
+void ObjectStublessClient236(void);
+void ObjectStublessClient237(void);
+void ObjectStublessClient238(void);
+void ObjectStublessClient239(void);
+void ObjectStublessClient240(void);
+void ObjectStublessClient241(void);
+void ObjectStublessClient242(void);
+void ObjectStublessClient243(void);
+void ObjectStublessClient244(void);
+void ObjectStublessClient245(void);
+void ObjectStublessClient246(void);
+void ObjectStublessClient247(void);
+void ObjectStublessClient248(void);
+void ObjectStublessClient249(void);
+void ObjectStublessClient250(void);
+void ObjectStublessClient251(void);
+void ObjectStublessClient252(void);
+void ObjectStublessClient253(void);
+void ObjectStublessClient254(void);
+void ObjectStublessClient255(void);
+void ObjectStublessClient256(void);
+void ObjectStublessClient257(void);
+void ObjectStublessClient258(void);
+void ObjectStublessClient259(void);
+void ObjectStublessClient260(void);
+void ObjectStublessClient261(void);
+void ObjectStublessClient262(void);
+void ObjectStublessClient263(void);
+void ObjectStublessClient264(void);
+void ObjectStublessClient265(void);
+void ObjectStublessClient266(void);
+void ObjectStublessClient267(void);
+void ObjectStublessClient268(void);
+void ObjectStublessClient269(void);
+void ObjectStublessClient270(void);
+void ObjectStublessClient271(void);
+void ObjectStublessClient272(void);
+void ObjectStublessClient273(void);
+void ObjectStublessClient274(void);
+void ObjectStublessClient275(void);
+void ObjectStublessClient276(void);
+void ObjectStublessClient277(void);
+void ObjectStublessClient278(void);
+void ObjectStublessClient279(void);
+void ObjectStublessClient280(void);
+void ObjectStublessClient281(void);
+void ObjectStublessClient282(void);
+void ObjectStublessClient283(void);
+void ObjectStublessClient284(void);
+void ObjectStublessClient285(void);
+void ObjectStublessClient286(void);
+void ObjectStublessClient287(void);
+void ObjectStublessClient288(void);
+void ObjectStublessClient289(void);
+void ObjectStublessClient290(void);
+void ObjectStublessClient291(void);
+void ObjectStublessClient292(void);
+void ObjectStublessClient293(void);
+void ObjectStublessClient294(void);
+void ObjectStublessClient295(void);
+void ObjectStublessClient296(void);
+void ObjectStublessClient297(void);
+void ObjectStublessClient298(void);
+void ObjectStublessClient299(void);
+void ObjectStublessClient300(void);
+void ObjectStublessClient301(void);
+void ObjectStublessClient302(void);
+void ObjectStublessClient303(void);
+void ObjectStublessClient304(void);
+void ObjectStublessClient305(void);
+void ObjectStublessClient306(void);
+void ObjectStublessClient307(void);
+void ObjectStublessClient308(void);
+void ObjectStublessClient309(void);
+void ObjectStublessClient310(void);
+void ObjectStublessClient311(void);
+void ObjectStublessClient312(void);
+void ObjectStublessClient313(void);
+void ObjectStublessClient314(void);
+void ObjectStublessClient315(void);
+void ObjectStublessClient316(void);
+void ObjectStublessClient317(void);
+void ObjectStublessClient318(void);
+void ObjectStublessClient319(void);
+void ObjectStublessClient320(void);
+void ObjectStublessClient321(void);
+void ObjectStublessClient322(void);
+void ObjectStublessClient323(void);
+void ObjectStublessClient324(void);
+void ObjectStublessClient325(void);
+void ObjectStublessClient326(void);
+void ObjectStublessClient327(void);
+void ObjectStublessClient328(void);
+void ObjectStublessClient329(void);
+void ObjectStublessClient330(void);
+void ObjectStublessClient331(void);
+void ObjectStublessClient332(void);
+void ObjectStublessClient333(void);
+void ObjectStublessClient334(void);
+void ObjectStublessClient335(void);
+void ObjectStublessClient336(void);
+void ObjectStublessClient337(void);
+void ObjectStublessClient338(void);
+void ObjectStublessClient339(void);
+void ObjectStublessClient340(void);
+void ObjectStublessClient341(void);
+void ObjectStublessClient342(void);
+void ObjectStublessClient343(void);
+void ObjectStublessClient344(void);
+void ObjectStublessClient345(void);
+void ObjectStublessClient346(void);
+void ObjectStublessClient347(void);
+void ObjectStublessClient348(void);
+void ObjectStublessClient349(void);
+void ObjectStublessClient350(void);
+void ObjectStublessClient351(void);
+void ObjectStublessClient352(void);
+void ObjectStublessClient353(void);
+void ObjectStublessClient354(void);
+void ObjectStublessClient355(void);
+void ObjectStublessClient356(void);
+void ObjectStublessClient357(void);
+void ObjectStublessClient358(void);
+void ObjectStublessClient359(void);
+void ObjectStublessClient360(void);
+void ObjectStublessClient361(void);
+void ObjectStublessClient362(void);
+void ObjectStublessClient363(void);
+void ObjectStublessClient364(void);
+void ObjectStublessClient365(void);
+void ObjectStublessClient366(void);
+void ObjectStublessClient367(void);
+void ObjectStublessClient368(void);
+void ObjectStublessClient369(void);
+void ObjectStublessClient370(void);
+void ObjectStublessClient371(void);
+void ObjectStublessClient372(void);
+void ObjectStublessClient373(void);
+void ObjectStublessClient374(void);
+void ObjectStublessClient375(void);
+void ObjectStublessClient376(void);
+void ObjectStublessClient377(void);
+void ObjectStublessClient378(void);
+void ObjectStublessClient379(void);
+void ObjectStublessClient380(void);
+void ObjectStublessClient381(void);
+void ObjectStublessClient382(void);
+void ObjectStublessClient383(void);
+void ObjectStublessClient384(void);
+void ObjectStublessClient385(void);
+void ObjectStublessClient386(void);
+void ObjectStublessClient387(void);
+void ObjectStublessClient388(void);
+void ObjectStublessClient389(void);
+void ObjectStublessClient390(void);
+void ObjectStublessClient391(void);
+void ObjectStublessClient392(void);
+void ObjectStublessClient393(void);
+void ObjectStublessClient394(void);
+void ObjectStublessClient395(void);
+void ObjectStublessClient396(void);
+void ObjectStublessClient397(void);
+void ObjectStublessClient398(void);
+void ObjectStublessClient399(void);
+void ObjectStublessClient400(void);
+void ObjectStublessClient401(void);
+void ObjectStublessClient402(void);
+void ObjectStublessClient403(void);
+void ObjectStublessClient404(void);
+void ObjectStublessClient405(void);
+void ObjectStublessClient406(void);
+void ObjectStublessClient407(void);
+void ObjectStublessClient408(void);
+void ObjectStublessClient409(void);
+void ObjectStublessClient410(void);
+void ObjectStublessClient411(void);
+void ObjectStublessClient412(void);
+void ObjectStublessClient413(void);
+void ObjectStublessClient414(void);
+void ObjectStublessClient415(void);
+void ObjectStublessClient416(void);
+void ObjectStublessClient417(void);
+void ObjectStublessClient418(void);
+void ObjectStublessClient419(void);
+void ObjectStublessClient420(void);
+void ObjectStublessClient421(void);
+void ObjectStublessClient422(void);
+void ObjectStublessClient423(void);
+void ObjectStublessClient424(void);
+void ObjectStublessClient425(void);
+void ObjectStublessClient426(void);
+void ObjectStublessClient427(void);
+void ObjectStublessClient428(void);
+void ObjectStublessClient429(void);
+void ObjectStublessClient430(void);
+void ObjectStublessClient431(void);
+void ObjectStublessClient432(void);
+void ObjectStublessClient433(void);
+void ObjectStublessClient434(void);
+void ObjectStublessClient435(void);
+void ObjectStublessClient436(void);
+void ObjectStublessClient437(void);
+void ObjectStublessClient438(void);
+void ObjectStublessClient439(void);
+void ObjectStublessClient440(void);
+void ObjectStublessClient441(void);
+void ObjectStublessClient442(void);
+void ObjectStublessClient443(void);
+void ObjectStublessClient444(void);
+void ObjectStublessClient445(void);
+void ObjectStublessClient446(void);
+void ObjectStublessClient447(void);
+void ObjectStublessClient448(void);
+void ObjectStublessClient449(void);
+void ObjectStublessClient450(void);
+void ObjectStublessClient451(void);
+void ObjectStublessClient452(void);
+void ObjectStublessClient453(void);
+void ObjectStublessClient454(void);
+void ObjectStublessClient455(void);
+void ObjectStublessClient456(void);
+void ObjectStublessClient457(void);
+void ObjectStublessClient458(void);
+void ObjectStublessClient459(void);
+void ObjectStublessClient460(void);
+void ObjectStublessClient461(void);
+void ObjectStublessClient462(void);
+void ObjectStublessClient463(void);
+void ObjectStublessClient464(void);
+void ObjectStublessClient465(void);
+void ObjectStublessClient466(void);
+void ObjectStublessClient467(void);
+void ObjectStublessClient468(void);
+void ObjectStublessClient469(void);
+void ObjectStublessClient470(void);
+void ObjectStublessClient471(void);
+void ObjectStublessClient472(void);
+void ObjectStublessClient473(void);
+void ObjectStublessClient474(void);
+void ObjectStublessClient475(void);
+void ObjectStublessClient476(void);
+void ObjectStublessClient477(void);
+void ObjectStublessClient478(void);
+void ObjectStublessClient479(void);
+void ObjectStublessClient480(void);
+void ObjectStublessClient481(void);
+void ObjectStublessClient482(void);
+void ObjectStublessClient483(void);
+void ObjectStublessClient484(void);
+void ObjectStublessClient485(void);
+void ObjectStublessClient486(void);
+void ObjectStublessClient487(void);
+void ObjectStublessClient488(void);
+void ObjectStublessClient489(void);
+void ObjectStublessClient490(void);
+void ObjectStublessClient491(void);
+void ObjectStublessClient492(void);
+void ObjectStublessClient493(void);
+void ObjectStublessClient494(void);
+void ObjectStublessClient495(void);
+void ObjectStublessClient496(void);
+void ObjectStublessClient497(void);
+void ObjectStublessClient498(void);
+void ObjectStublessClient499(void);
+void ObjectStublessClient500(void);
+void ObjectStublessClient501(void);
+void ObjectStublessClient502(void);
+void ObjectStublessClient503(void);
+void ObjectStublessClient504(void);
+void ObjectStublessClient505(void);
+void ObjectStublessClient506(void);
+void ObjectStublessClient507(void);
+void ObjectStublessClient508(void);
+void ObjectStublessClient509(void);
+void ObjectStublessClient510(void);
+void ObjectStublessClient511(void);
+
+extern void * const g_StublessClientVtbl[128] = {
+    (void *)IUnknown_QueryInterface_Proxy,
+    (void *)IUnknown_AddRef_Proxy,
+    (void *)IUnknown_Release_Proxy,
+    (void *)ObjectStublessClient3,
+    (void *)ObjectStublessClient4,
+    (void *)ObjectStublessClient5,
+    (void *)ObjectStublessClient6,
+    (void *)ObjectStublessClient7,
+    (void *)ObjectStublessClient8,
+    (void *)ObjectStublessClient9,
+    (void *)ObjectStublessClient10,
+    (void *)ObjectStublessClient11,
+    (void *)ObjectStublessClient12,
+    (void *)ObjectStublessClient13,
+    (void *)ObjectStublessClient14,
+    (void *)ObjectStublessClient15,
+    (void *)ObjectStublessClient16,
+    (void *)ObjectStublessClient17,
+    (void *)ObjectStublessClient18,
+    (void *)ObjectStublessClient19,
+    (void *)ObjectStublessClient20,
+    (void *)ObjectStublessClient21,
+    (void *)ObjectStublessClient22,
+    (void *)ObjectStublessClient23,
+    (void *)ObjectStublessClient24,
+    (void *)ObjectStublessClient25,
+    (void *)ObjectStublessClient26,
+    (void *)ObjectStublessClient27,
+    (void *)ObjectStublessClient28,
+    (void *)ObjectStublessClient29,
+    (void *)ObjectStublessClient30,
+    (void *)ObjectStublessClient31,
+    (void *)ObjectStublessClient32,
+    (void *)ObjectStublessClient33,
+    (void *)ObjectStublessClient34,
+    (void *)ObjectStublessClient35,
+    (void *)ObjectStublessClient36,
+    (void *)ObjectStublessClient37,
+    (void *)ObjectStublessClient38,
+    (void *)ObjectStublessClient39,
+    (void *)ObjectStublessClient40,
+    (void *)ObjectStublessClient41,
+    (void *)ObjectStublessClient42,
+    (void *)ObjectStublessClient43,
+    (void *)ObjectStublessClient44,
+    (void *)ObjectStublessClient45,
+    (void *)ObjectStublessClient46,
+    (void *)ObjectStublessClient47,
+    (void *)ObjectStublessClient48,
+    (void *)ObjectStublessClient49,
+    (void *)ObjectStublessClient50,
+    (void *)ObjectStublessClient51,
+    (void *)ObjectStublessClient52,
+    (void *)ObjectStublessClient53,
+    (void *)ObjectStublessClient54,
+    (void *)ObjectStublessClient55,
+    (void *)ObjectStublessClient56,
+    (void *)ObjectStublessClient57,
+    (void *)ObjectStublessClient58,
+    (void *)ObjectStublessClient59,
+    (void *)ObjectStublessClient60,
+    (void *)ObjectStublessClient61,
+    (void *)ObjectStublessClient62,
+    (void *)ObjectStublessClient63,
+    (void *)ObjectStublessClient64,
+    (void *)ObjectStublessClient65,
+    (void *)ObjectStublessClient66,
+    (void *)ObjectStublessClient67,
+    (void *)ObjectStublessClient68,
+    (void *)ObjectStublessClient69,
+    (void *)ObjectStublessClient70,
+    (void *)ObjectStublessClient71,
+    (void *)ObjectStublessClient72,
+    (void *)ObjectStublessClient73,
+    (void *)ObjectStublessClient74,
+    (void *)ObjectStublessClient75,
+    (void *)ObjectStublessClient76,
+    (void *)ObjectStublessClient77,
+    (void *)ObjectStublessClient78,
+    (void *)ObjectStublessClient79,
+    (void *)ObjectStublessClient80,
+    (void *)ObjectStublessClient81,
+    (void *)ObjectStublessClient82,
+    (void *)ObjectStublessClient83,
+    (void *)ObjectStublessClient84,
+    (void *)ObjectStublessClient85,
+    (void *)ObjectStublessClient86,
+    (void *)ObjectStublessClient87,
+    (void *)ObjectStublessClient88,
+    (void *)ObjectStublessClient89,
+    (void *)ObjectStublessClient90,
+    (void *)ObjectStublessClient91,
+    (void *)ObjectStublessClient92,
+    (void *)ObjectStublessClient93,
+    (void *)ObjectStublessClient94,
+    (void *)ObjectStublessClient95,
+    (void *)ObjectStublessClient96,
+    (void *)ObjectStublessClient97,
+    (void *)ObjectStublessClient98,
+    (void *)ObjectStublessClient99,
+    (void *)ObjectStublessClient100,
+    (void *)ObjectStublessClient101,
+    (void *)ObjectStublessClient102,
+    (void *)ObjectStublessClient103,
+    (void *)ObjectStublessClient104,
+    (void *)ObjectStublessClient105,
+    (void *)ObjectStublessClient106,
+    (void *)ObjectStublessClient107,
+    (void *)ObjectStublessClient108,
+    (void *)ObjectStublessClient109,
+    (void *)ObjectStublessClient110,
+    (void *)ObjectStublessClient111,
+    (void *)ObjectStublessClient112,
+    (void *)ObjectStublessClient113,
+    (void *)ObjectStublessClient114,
+    (void *)ObjectStublessClient115,
+    (void *)ObjectStublessClient116,
+    (void *)ObjectStublessClient117,
+    (void *)ObjectStublessClient118,
+    (void *)ObjectStublessClient119,
+    (void *)ObjectStublessClient120,
+    (void *)ObjectStublessClient121,
+    (void *)ObjectStublessClient122,
+    (void *)ObjectStublessClient123,
+    (void *)ObjectStublessClient124,
+    (void *)ObjectStublessClient125,
+    (void *)ObjectStublessClient126,
+    (void *)ObjectStublessClient127
+};
+
+}
+
+void ** StublessClientVtbl = (void **)g_StublessClientVtbl;
+
+HRESULT CreateStublessProcBuffer(ULONG numMethods, void *** lpTempVtbl)
+{
+    (void)numMethods;
+    (void)lpTempVtbl;
+    return E_OUTOFMEMORY;
+}
+
+HRESULT CreateForwardProcBuffer(ULONG numMethods, void *** lpTempVtbl)
+{
+    (void)numMethods;
+    (void)lpTempVtbl;
+    return E_OUTOFMEMORY;
+}
+
+long ObjectStublessClient(void *ParamAddress, long Method)
+{
+    PMIDL_STUBLESS_PROXY_INFO   ProxyInfo;
+    CInterfaceProxyHeader *     ProxyHeader;
+    PFORMAT_STRING              ProcFormat;
+    unsigned short              ProcFormatOffset;
+    CLIENT_CALL_RETURN          Return;
+    void *                      This;
+
+    This = *((void **)ParamAddress);
+
+    ProxyHeader = (CInterfaceProxyHeader *)
+                  (*((char **)This) - sizeof(CInterfaceProxyHeader));
+    ProxyInfo = (PMIDL_STUBLESS_PROXY_INFO) ProxyHeader->pStublessProxyInfo;
+
+    ProcFormatOffset = ProxyInfo->FormatStringOffset[Method];
+    ProcFormat = &ProxyInfo->ProcFormatString[ProcFormatOffset];
+
+    if (MIDL_VERSION_3_0_39 <= ProxyInfo->pStubDesc->MIDLVersion) {
+        if (ProcFormat[1] & Oi_OBJ_USE_V2_INTERPRETER) {
+            if (MIDL_VERSION_5_0_136 <= ProxyInfo->pStubDesc->MIDLVersion
+                && ((PNDR_DCOM_OI2_PROC_HEADER)ProcFormat)->Oi2Flags.HasAsyncUuid) {
+                Return = NdrDcomAsyncClientCall(ProxyInfo->pStubDesc,
+                                                ProcFormat,
+                                                ParamAddress);
+            } else {
+                Return = NdrClientCall2(ProxyInfo->pStubDesc,
+                                        ProcFormat,
+                                        ParamAddress);
+            }
+        } else {
+            Return = NdrClientCall(ProxyInfo->pStubDesc,
+                                   ProcFormat,
+                                   ParamAddress);
+        }
+    } else {
+        Return = NdrClientCall(ProxyInfo->pStubDesc,
+                               ProcFormat,
+                               ParamAddress);
+    }
+
+    return (long)Return.Simple;
+}

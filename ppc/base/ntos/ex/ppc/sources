@@ -1,0 +1,5 @@
+PPC_SOURCES=..\ppc\fmutex.s   \
+            ..\ppc\hifreqlk.s \
+            ..\ppc\intrlock.s \
+            ..\ppc\raisests.c \
+            ..\ppc\splocks.c

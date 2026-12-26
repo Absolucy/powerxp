@@ -1,0 +1,91 @@
+    ExAcquireFastMutex
+    ExReleaseFastMutex
+    ExTryToAcquireFastMutex
+
+    ExPpcInterlockedDecrementLong
+    ExPpcInterlockedIncrementLong
+    ExPpcInterlockedExchangeUlong
+
+    ExfInterlockedCompareExchange64
+    ExInterlockedPopEntrySList
+    ExInterlockedPushEntrySList
+    ExpInterlockedFlushSList
+    ExpInterlockedPopEntrySList
+    ExpInterlockedPushEntrySList
+
+    InterlockedIncrement
+    InterlockedDecrement
+    InterlockedExchange
+    InterlockedCompareExchange
+    InterlockedExchangeAdd
+
+    KeGetCurrentIrql
+    KeGetCurrentPrcb
+    KeGetCurrentThread
+    KeGetPcr
+    KeRaiseIrqlToDpcLevel
+    KeRaiseIrqlToSynchLevel
+    KfRaiseIrql
+
+    KeAcquireSpinLock
+    KeAcquireSpinLockRaiseToDpc
+    KeReleaseSpinLock
+    KeAcquireQueuedSpinLock
+    KeAcquireQueuedSpinLockRaiseToSynch
+    KeReleaseQueuedSpinLock
+    KeTryToAcquireQueuedSpinLock
+    KeTryToAcquireQueuedSpinLockRaiseToSynch
+    KeAcquireInStackQueuedSpinLock
+    KeAcquireInStackQueuedSpinLockRaiseToSynch
+    KeReleaseInStackQueuedSpinLock
+
+    KeFlushCurrentTb
+    KeFlushIoBuffers
+    KeIsExecutingDpc
+    KePhase0MapIo
+    KePhase0DeleteIoMap
+    KeIpiInterrupt
+    KeSaveFloatingPointState
+    KeRestoreFloatingPointState
+    KeGetInterruptTrapFrame
+
+    KiGetPcr
+    KiDeliverApc
+    KiDispatchInterrupt
+    KiDispatchSoftwareInterrupt
+    KiRequestSoftwareInterrupt
+    KiIpiGenericCall
+    KiIpiSend
+    KiIpiSendPacket
+
+    MmLockPagableImageSection=MmLockPagableDataSection
+
+    RtlCaptureContext
+    RtlCopyMemory
+    RtlCopyMemory32
+    RtlCopyBytes
+    RtlFillBytes
+    RtlZeroBytes
+    RtlEqualMemory
+    RtlLookupFunctionEntry
+    RtlPcToFileHeader
+    RtlUnwind2
+    RtlVirtualUnwind
+    __C_specific_handler
+    __C_ExecuteExceptionFilter
+    __C_ExecuteTerminationHandler
+    __jump_unwind
+
+    setjmp
+    _setjmpex
+    longjmp
+
+    memcmp
+    memcpy
+    memmove
+    memset
+
+    strcat
+    strcmp
+    strcpy
+    strlen

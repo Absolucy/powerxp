@@ -1,0 +1,1 @@
+#include <gdipluslinecaps.h>

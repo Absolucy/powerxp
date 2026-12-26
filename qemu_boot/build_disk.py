@@ -1,0 +1,687 @@
+#!/usr/bin/env python3
+"""Build a tiny (96 MiB) Mac99 ARC+MBR disk image for booting XP SP1 PowerPC in QEMU."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+HARNESS_DIR = Path(__file__).resolve().parent.parent
+OUT_DIR = HARNESS_DIR / "out"
+QEMU_BOOT_DIR = Path(__file__).resolve().parent
+XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
+
+sys.path.insert(0, str(QEMU_BOOT_DIR))
+from mk_system_hive import make_xp_empty_hive, make_xp_software_hive, make_xp_system_hive
+
+SECTOR = 512
+P1_LBA, P1_CNT = 64, 1984          # 992 KiB PReP (NVRAM at sector 1345)
+P2_LBA, P2_CNT = 2048, 126976      # 62 MiB FAT16 (OS partition)
+P3_LBA, P3_CNT = 129024, 65536     # 32 MiB FAT16 (ARC system partition)
+TOTAL_SECTORS = P3_LBA + P3_CNT    # 194,560 sectors = 95 MiB
+NVRAM_SECTOR = 1345
+
+
+def run(cmd: list[str]) -> None:
+	subprocess.run(cmd, check=True)
+
+
+def mmd(img: str, path: str) -> None:
+	subprocess.run(["mmd", "-D", "s", "-i", img, path], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def mcopy(img: str, src: Path, dst: str) -> None:
+	run(["mcopy", "-o", "-i", img, str(src), dst])
+
+
+def _make_target_idlist(target_path: str) -> bytes:
+	"""Build a valid Windows XP ITEMIDLIST (My Computer -> Drive -> Folders -> File)."""
+	# IDREGITEM for My Computer {20D04FE0-3AEA-1069-A2D8-08002B30309D}
+	clsid_mycomp = bytes([
+		0xE0, 0x4F, 0xD0, 0x20, 0xEA, 0x3A, 0x69, 0x10,
+		0xA2, 0xD8, 0x08, 0x00, 0x2B, 0x30, 0x30, 0x9D,
+	])
+	id_mycomp = struct.pack("<HBB16s", 20, 0x1F, 0x50, clsid_mycomp)
+
+	# IDDRIVE (25 bytes, SHID_COMPUTER_FIXED = 0x2F)
+	drive = (target_path[:2] + "\\").encode("ascii")[:3].ljust(4, b"\x00")
+	id_drive = struct.pack("<HB4sQQH", 25, 0x2F, drive, 0, 0, 0)
+
+	parts = [p for p in target_path[3:].split("\\") if p]
+	items = bytearray(id_mycomp + id_drive)
+	for idx, comp in enumerate(parts):
+		is_dir = idx < len(parts) - 1
+		b_flags = 0x31 if is_dir else 0x32  # SHID_FS_DIRECTORY / SHID_FS_FILE
+		w_attrs = 0x10 if is_dir else 0x20  # FILE_ATTRIBUTE_DIRECTORY / ARCHIVE
+		name_b = comp.encode("ascii") + b"\x00"
+		# IDFOLDER: WORD cb, BYTE bFlags, BYTE pad, DWORD dwSize, WORD date, WORD time, WORD wAttrs, CHAR cFileName[]
+		body = struct.pack("<BBIHHH", b_flags, 0, 0, 0, 0, w_attrs) + name_b
+		if len(body) & 1:
+			body += b"\x00"
+		items += struct.pack("<H", 2 + len(body)) + body
+
+	items += struct.pack("<H", 0)  # ITEMIDLIST terminator
+	return struct.pack("<H", len(items)) + bytes(items)
+
+
+def make_lnk_bytes(target_path: str, working_dir: str = "C:\\WINDOWS\\system32", icon_path: str | None = None, description: str = "") -> bytes:
+	"""Build a valid MS-SHLLINK (.lnk) with LinkTargetIDList, LinkInfo, Unicode StringData, and EXP_SZ_LINK."""
+	# Flags: HasLinkTargetIDList (0x01) | HasLinkInfo (0x02) | HasWorkingDir (0x10) | IsUnicode (0x80) | HasExpString (0x200)
+	flags = 0x01 | 0x02 | 0x10 | 0x80 | 0x200
+	if description:
+		flags |= 0x04  # HasName
+	if icon_path:
+		flags |= 0x40  # HasIconLocation
+
+	# 76-byte ShellLinkHeader
+	clsid_shell_link = bytes([
+		0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
+	])
+	header = struct.pack(
+		"<I16sIIQQQIIIHHII",
+		0x4C, clsid_shell_link, flags, 0x20,  # FILE_ATTRIBUTE_ARCHIVE
+		0, 0, 0, 0, 0, 1,  # SW_SHOWNORMAL
+		0, 0, 0, 0,
+	)
+
+	idlist = _make_target_idlist(target_path)
+
+	# VolumeID (fixed local drive, empty label) + LocalBasePath (ANSI)
+	vol_id = struct.pack("<IIII", 17, 3, 0x58505043, 16) + b"\x00"
+	local_base = target_path.encode("ascii") + b"\x00"
+	common_suffix = b"\x00"
+	link_info_hdr_sz = 28
+	vol_off = link_info_hdr_sz
+	base_off = vol_off + len(vol_id)
+	suffix_off = base_off + len(local_base)
+	link_info_sz = suffix_off + len(common_suffix)
+	link_info = (
+		struct.pack("<IIIIIII", link_info_sz, link_info_hdr_sz, 0x01, vol_off, base_off, 0, suffix_off)
+		+ vol_id + local_base + common_suffix
+	)
+
+	def _u16str(s: str) -> bytes:
+		return struct.pack("<H", len(s)) + s.encode("utf-16le")
+
+	str_data = bytearray()
+	if description:
+		str_data += _u16str(description)
+	str_data += _u16str(working_dir)
+	if icon_path:
+		str_data += _u16str(icon_path)
+
+	# EXP_SZ_LINK block (0xA0000001, 788 bytes) + terminal 0x00000000
+	sz_a = target_path.encode("ascii")[:259].ljust(260, b"\x00")
+	sz_w = target_path.encode("utf-16le")[:518].ljust(520, b"\x00")
+	exp_sz = struct.pack("<II260s520s", 788, 0xA0000001, sz_a, sz_w)
+
+	return header + idlist + link_info + bytes(str_data) + exp_sz + struct.pack("<I", 0)
+
+
+def populate_windows_tree(
+	part_img: str,
+	hive_dir: Path,
+	include_usermode: bool = True,
+	include_drivers: bool = True,
+	profile: str = "probe",
+) -> None:
+	for d in (
+		"::/WINDOWS",
+		"::/WINDOWS/system32",
+		"::/WINDOWS/system32/config",
+		"::/WINDOWS/system32/drivers",
+		"::/WINDOWS/FONTS",
+		"::/WINDOWS/SYSTEM",
+		"::/WINDOWS/AppPatch",
+		"::/WINDOWS/Temp",
+	):
+		mmd(part_img, d)
+
+	# Core kernel + HAL + bootvid + kdcom
+	mcopy(part_img, OUT_DIR / "ntkrnlmp.exe", "::/WINDOWS/system32/ntoskrnl.exe")
+	mcopy(part_img, OUT_DIR / "hal.dll", "::/WINDOWS/system32/hal.dll")
+	mcopy(part_img, OUT_DIR / "bootvid.dll", "::/WINDOWS/system32/bootvid.dll")
+	mcopy(part_img, OUT_DIR / "kdcom.dll", "::/WINDOWS/system32/kdcom.dll")
+
+	# NLS + OEM font (osloader checks FONTS\ and SYSTEM\)
+	mcopy(part_img, XP_ROOT / "base/win32/winnls/data/codepage/ansi/c_1252.nls", "::/WINDOWS/system32/c_1252.nls")
+	mcopy(part_img, XP_ROOT / "base/win32/winnls/data/codepage/oem/c_437.nls", "::/WINDOWS/system32/c_437.nls")
+	mcopy(part_img, XP_ROOT / "base/win32/winnls/data/other/l_intl.nls", "::/WINDOWS/system32/l_intl.nls")
+	if (XP_ROOT / "base/win32/winnls/data/other/geo.nls").exists():
+		mcopy(part_img, XP_ROOT / "base/win32/winnls/data/other/geo.nls", "::/WINDOWS/system32/geo.nls")
+	nls_dir = HARNESS_DIR / "assets/nls"
+	if profile in ("win32-base", "gui") and nls_dir.exists():
+		for nls in sorted(nls_dir.glob("*.nls")):
+			mcopy(part_img, nls, f"::/WINDOWS/system32/{nls.name}")
+
+	fon = QEMU_BOOT_DIR / "vgaoem.fon"
+	if fon.exists() and fon.stat().st_size > 0:
+		mcopy(part_img, fon, "::/WINDOWS/system32/vgaoem.fon")
+		mcopy(part_img, fon, "::/WINDOWS/FONTS/vgaoem.fon")
+		mcopy(part_img, fon, "::/WINDOWS/SYSTEM/vgaoem.fon")
+
+	fonts_dir = HARNESS_DIR / "assets/fonts"
+	if profile == "gui" and fonts_dir.exists():
+		for fp in sorted(fonts_dir.iterdir()):
+			if fp.is_file():
+				mcopy(part_img, fp, f"::/WINDOWS/FONTS/{fp.name}")
+				if fp.suffix.lower() == ".fon":
+					mcopy(part_img, fp, f"::/WINDOWS/system32/{fp.name}")
+
+	# Minimal empty valid XP driver compat database (drvmain.sdb: major=2, minor=1, 'sdbf')
+	sdb_tmp = hive_dir / "_drvmain.sdb"
+	sdb_tmp.write_bytes(struct.pack("<II4s", 2, 1, b"sdbf"))
+	mcopy(part_img, sdb_tmp, "::/WINDOWS/AppPatch/drvmain.sdb")
+	sdb_tmp.unlink(missing_ok=True)
+
+	# Registry hives
+	for hname in ("SYSTEM", "SOFTWARE", "DEFAULT", "SAM", "SECURITY"):
+		hp = hive_dir / hname
+		if hp.exists():
+			mcopy(part_img, hp, f"::/WINDOWS/system32/config/{hname}")
+
+	# Boot / system drivers
+	if include_drivers:
+		drv_list = ["ramdisk.sys", "macide.sys", "fastfat.sys"]
+		if profile == "gui":
+			drv_list.extend(["r128mp.sys", "macfb.sys", "wmilib.sys", "macusb.sys", "mouclass.sys", "kbdclass.sys", "macsnd.sys"])
+		for drv in drv_list:
+			p = OUT_DIR / drv
+			if p.exists():
+				mcopy(part_img, p, f"::/WINDOWS/system32/drivers/{drv}")
+
+	# User-mode binaries
+	if include_usermode:
+		for name in ("ntdll.dll", "ppcprobe.exe"):
+			p = OUT_DIR / name
+			if p.exists():
+				mcopy(part_img, p, f"::/WINDOWS/system32/{name}")
+
+		if profile == "probe":
+			mcopy(part_img, OUT_DIR / "ppcprobe.exe", "::/WINDOWS/system32/smss.exe")
+		else:
+			mcopy(part_img, OUT_DIR / "smss.exe", "::/WINDOWS/system32/smss.exe")
+
+		if profile in ("win32-base", "gui"):
+			for name in ("csrsrv.dll", "csrss.exe", "basesrv.dll", "kernel32.dll", "advapi32.dll", "win32probe.exe"):
+				p = OUT_DIR / name
+				if p.exists():
+					mcopy(part_img, p, f"::/WINDOWS/system32/{name}")
+			if profile == "win32-base" and (OUT_DIR / "win32probe.exe").exists():
+				mcopy(part_img, OUT_DIR / "win32probe.exe", "::/WINDOWS/system32/winlogon.exe")
+
+		if profile == "gui":
+			for name in (
+				"win32k.sys", "framebuf.dll", "r128disp.dll", "gdi32.dll", "user32.dll", "winsrv.dll", "kbdus.dll",
+				"msvcrt.dll", "msimg32.dll", "comctl32.dll", "comdlg32.dll", "shlwapi.dll",
+				"rpcrt4.dll", "ole32.dll", "oleaut32.dll", "uxtheme.dll", "sxs.dll",
+				"winmm.dll", "macsnd.dll", "mciwave.dll",
+				"browseui.dll", "browselc.dll", "shdocvw.dll", "shdoclc.dll", "shell32.dll",
+				"cards.dll", "getuname.dll", "themeui.dll", "powrprof.dll", "batmeter.dll",
+				"timedate.cpl", "main.cpl", "access.cpl", "intl.cpl",
+				"sysdm.cpl", "mmsys.cpl", "desk.cpl", "powercfg.cpl",
+				"cmd.exe", "calc.exe", "notepad.exe", "taskmgr.exe", "regedit.exe", "sndtest.exe",
+				"sol.exe", "freecell.exe", "winmine.exe", "winver.exe", "charmap.exe",
+				"sndvol32.exe", "mplay32.exe", "rundll32.exe", "control.exe",
+				"winlogon.exe", "xpgui_demo.exe", "explorer.exe",
+			):
+				p = OUT_DIR / name
+				if p.exists():
+					mcopy(part_img, p, f"::/WINDOWS/system32/{name}")
+			exp = OUT_DIR / "explorer.exe"
+			if exp.exists():
+				mcopy(part_img, exp, "::/WINDOWS/explorer.exe")
+
+			# Character Map Unicode subset data files (*.uce)
+			uce_data_dir = XP_ROOT / "shell/osshell/accesory/uce/uce/data"
+			if uce_data_dir.exists():
+				for uce_file in sorted(uce_data_dir.glob("*.uce")):
+					mcopy(part_img, uce_file, f"::/WINDOWS/system32/{uce_file.name}")
+
+			# Native PowerPC 3D Pinball - Space Cadet (extracted from NT 4.0 PPC ISO)
+			pinball_dir = OUT_DIR / "pinball"
+			if (pinball_dir / "PINBALL.EXE").exists():
+				for d in (
+					"::/Program Files",
+					"::/Program Files/Windows NT",
+					"::/Program Files/Windows NT/Pinball",
+				):
+					mmd(part_img, d)
+				for pf in sorted(pinball_dir.iterdir()):
+					if pf.is_file():
+						mcopy(part_img, pf, f"::/Program Files/Windows NT/Pinball/{pf.name}")
+
+			# Stage mmdriver.inf for mmsys.cpl (filtered from XP setupinfs/mmdriver.inx)
+			mmdriver_inx = XP_ROOT / "mergedcomponents/setupinfs/mmdriver.inx"
+			if (OUT_DIR / "mmsys.cpl").exists() and mmdriver_inx.exists():
+				mmd_lines = []
+				for raw_line in mmdriver_inx.read_text(errors="replace").splitlines():
+					if raw_line.startswith("@w!p:"):
+						mmd_lines.append(raw_line[5:].lstrip())
+					elif raw_line.startswith("@"):
+						continue
+					else:
+						mmd_lines.append(raw_line)
+				mmd_tmp = hive_dir / "_mmdriver.inf"
+				mmd_tmp.write_bytes(("\r\n".join(mmd_lines) + "\r\n").encode("ascii", errors="replace"))
+				mcopy(part_img, mmd_tmp, "::/WINDOWS/system32/mmdriver.inf")
+				mmd_tmp.unlink(missing_ok=True)
+
+			# WinSxS assembly store for comctl32 v6.0 (hash 1d214edd for PPC)
+			cc_v6 = OUT_DIR / "comctl32_v6.dll"
+			if (OUT_DIR / "sxs.dll").exists() and cc_v6.exists():
+				cc_asm_id = "ppc_Microsoft.Windows.Common-Controls_6595b64144ccf1df_6.0.0.0_x-ww_1d214edd"
+				for d in (
+					"::/WINDOWS/WinSxS",
+					"::/WINDOWS/WinSxS/Manifests",
+					"::/WINDOWS/WinSxS/Policies",
+					f"::/WINDOWS/WinSxS/{cc_asm_id}",
+				):
+					mmd(part_img, d)
+				mcopy(part_img, cc_v6, f"::/WINDOWS/WinSxS/{cc_asm_id}/comctl32.dll")
+
+				cc_manifest_tmp = hive_dir / "_cc_v6.manifest"
+				cc_manifest_tmp.write_bytes((
+					'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
+					'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\r\n'
+					'    <noInheritable/>\r\n'
+					'    <assemblyIdentity\r\n'
+					'        type="win32"\r\n'
+					'        name="Microsoft.Windows.Common-Controls"\r\n'
+					'        version="6.0.0.0"\r\n'
+					'        processorArchitecture="ppc"\r\n'
+					'        publicKeyToken="6595b64144ccf1df"\r\n'
+					'    />\r\n'
+					'    <file name="comctl32.dll">\r\n'
+					'        <windowClass>ToolbarWindow32</windowClass>\r\n'
+					'        <windowClass>ComboBoxEx32</windowClass>\r\n'
+					'        <windowClass>msctls_trackbar32</windowClass>\r\n'
+					'        <windowClass>msctls_updown32</windowClass>\r\n'
+					'        <windowClass>msctls_progress32</windowClass>\r\n'
+					'        <windowClass>msctls_hotkey32</windowClass>\r\n'
+					'        <windowClass>msctls_statusbar32</windowClass>\r\n'
+					'        <windowClass>SysHeader32</windowClass>\r\n'
+					'        <windowClass>SysListView32</windowClass>\r\n'
+					'        <windowClass>SysTreeView32</windowClass>\r\n'
+					'        <windowClass>SysTabControl32</windowClass>\r\n'
+					'        <windowClass>SysIPAddress32</windowClass>\r\n'
+					'        <windowClass>SysPager</windowClass>\r\n'
+					'        <windowClass>NativeFontCtl</windowClass>\r\n'
+					'        <windowClass>Button</windowClass>\r\n'
+					'        <windowClass>Static</windowClass>\r\n'
+					'        <windowClass>Listbox</windowClass>\r\n'
+					'        <windowClass>ScrollBar</windowClass>\r\n'
+					'        <windowClass>SysLink</windowClass>\r\n'
+					'        <windowClass>tooltips_class32</windowClass>\r\n'
+					'        <windowClass>ButtonListBox</windowClass>\r\n'
+					'        <windowClass>SysAnimate32</windowClass>\r\n'
+					'        <windowClass>SysMonthCal32</windowClass>\r\n'
+					'        <windowClass>SysDateTimePick32</windowClass>\r\n'
+					'        <windowClass>ReBarWindow32</windowClass>\r\n'
+					'        <windowClass>Edit</windowClass>\r\n'
+					'        <windowClass>Combobox</windowClass>\r\n'
+					'        <windowClass>ComboLBox</windowClass>\r\n'
+					'    </file>\r\n'
+					'</assembly>\r\n'
+				).encode("utf-8"))
+				mcopy(part_img, cc_manifest_tmp, f"::/WINDOWS/WinSxS/Manifests/{cc_asm_id}.manifest")
+				cc_manifest_tmp.unlink(missing_ok=True)
+
+				ws_manifest_tmp = hive_dir / "_ws.manifest"
+				ws_manifest_tmp.write_bytes((
+					'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
+					'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\r\n'
+					'<assemblyIdentity\r\n'
+					'    name="Microsoft.Windows.Shell.WindowsShell"\r\n'
+					'    processorArchitecture="ppc"\r\n'
+					'    version="5.1.0.0"\r\n'
+					'    type="win32"/>\r\n'
+					'<description>Windows Shell</description>\r\n'
+					'<dependency>\r\n'
+					'    <dependentAssembly>\r\n'
+					'        <assemblyIdentity\r\n'
+					'            type="win32"\r\n'
+					'            name="Microsoft.Windows.Common-Controls"\r\n'
+					'            version="6.0.0.0"\r\n'
+					'            processorArchitecture="ppc"\r\n'
+					'            publicKeyToken="6595b64144ccf1df"\r\n'
+					'            language="*"\r\n'
+					'        />\r\n'
+					'    </dependentAssembly>\r\n'
+					'</dependency>\r\n'
+					'</assembly>\r\n'
+				).encode("utf-8"))
+				mcopy(part_img, ws_manifest_tmp, "::/WINDOWS/WindowsShell.Manifest")
+				ws_manifest_tmp.unlink(missing_ok=True)
+
+			# Luna visual style and Bliss wallpaper
+			luna_mst = OUT_DIR / "luna.msstyles"
+			if luna_mst.exists():
+				for d in (
+					"::/WINDOWS/Resources",
+					"::/WINDOWS/Resources/Themes",
+					"::/WINDOWS/Resources/Themes/Luna",
+				):
+					mmd(part_img, d)
+				mcopy(part_img, luna_mst, "::/WINDOWS/Resources/Themes/Luna/luna.msstyles")
+				luna_theme_src = XP_ROOT / "shell/themes/themefiles/pro/luna.theme"
+				if luna_theme_src.exists():
+					mcopy(part_img, luna_theme_src, "::/WINDOWS/Resources/Themes/Luna.theme")
+				classic_theme_src = XP_ROOT / "shell/themes/themefiles/common/classic.theme"
+				if classic_theme_src.exists():
+					mcopy(part_img, classic_theme_src, "::/WINDOWS/Resources/Themes/Windows Classic.theme")
+			bliss_bmp = OUT_DIR / "Bliss.bmp"
+			if bliss_bmp.exists():
+				for d in (
+					"::/WINDOWS/Web",
+					"::/WINDOWS/Web/Wallpaper",
+				):
+					mmd(part_img, d)
+				mcopy(part_img, bliss_bmp, "::/WINDOWS/Web/Wallpaper/Bliss.bmp")
+
+			# Authentic Windows XP sound files in C:\WINDOWS\Media
+			snd_src_dir = XP_ROOT / "multimedia/media/sounds"
+			if snd_src_dir.exists():
+				mmd(part_img, "::/WINDOWS/Media")
+				xp_wavs = [
+					("xpstartu.wav", "Windows XP Startup.wav"),
+					("xplogon.wav", "Windows XP Logon Sound.wav"),
+					("xplogoff.wav", "Windows XP Logoff Sound.wav"),
+					("xpshutdn.wav", "Windows XP Shutdown.wav"),
+					("xpding.wav", "Windows XP Ding.wav"),
+					("xpexcl.wav", "Windows XP Exclamation.wav"),
+					("xpcrtstp.wav", "Windows XP Critical Stop.wav"),
+					("xperror.wav", "Windows XP Error.wav"),
+					("xpballn.wav", "Windows XP Balloon.wav"),
+					("xpmenu.wav", "Windows XP Menu Command.wav"),
+					("xpmin.wav", "Windows XP Minimize.wav"),
+					("xprestor.wav", "Windows XP Restore.wav"),
+					("xprecycl.wav", "Windows XP Recycle.wav"),
+					("xpstart.wav", "Windows XP Start.wav"),
+					("xpbatcrt.wav", "Windows XP Battery Critical.wav"),
+					("xpbatlow.wav", "Windows XP Battery Low.wav"),
+					("xphdinst.wav", "Windows XP Hardware Insert.wav"),
+					("xphdrem.wav", "Windows XP Hardware Remove.wav"),
+					("xphdfail.wav", "Windows XP Hardware Fail.wav"),
+					("tada.wav", "tada.wav"),
+					("chimes.wav", "chimes.wav"),
+				]
+				for src_name, dst_name in xp_wavs:
+					sp = snd_src_dir / src_name
+					if sp.exists():
+						mcopy(part_img, sp, f"::/WINDOWS/Media/{dst_name}")
+
+			# User profile and Start Menu directories
+			for d in (
+				"::/Documents and Settings",
+				"::/Documents and Settings/All Users",
+				"::/Documents and Settings/All Users/Desktop",
+				"::/Documents and Settings/All Users/Start Menu",
+				"::/Documents and Settings/All Users/Start Menu/Programs",
+				"::/Documents and Settings/All Users/Start Menu/Programs/Accessories",
+				"::/Documents and Settings/All Users/Start Menu/Programs/Accessories/Entertainment",
+				"::/Documents and Settings/All Users/Start Menu/Programs/Accessories/System Tools",
+				"::/Documents and Settings/All Users/Start Menu/Programs/Games",
+				"::/Documents and Settings/All Users/Start Menu/Programs/Startup",
+				"::/Documents and Settings/All Users/Documents",
+				"::/Documents and Settings/Default User",
+				"::/Documents and Settings/Default User/Desktop",
+				"::/Documents and Settings/Default User/Start Menu",
+				"::/Documents and Settings/Default User/Start Menu/Programs",
+				"::/Documents and Settings/Default User/Start Menu/Programs/Accessories",
+				"::/Documents and Settings/Default User/Start Menu/Programs/Startup",
+				"::/Documents and Settings/Default User/My Documents",
+				"::/Documents and Settings/Default User/Favorites",
+				"::/Documents and Settings/Default User/Recent",
+				"::/Documents and Settings/Default User/SendTo",
+				"::/Documents and Settings/Default User/Application Data",
+				"::/Documents and Settings/Default User/Local Settings",
+				"::/Documents and Settings/Default User/Local Settings/Application Data",
+			):
+				mmd(part_img, d)
+
+			# Desktop and Start Menu shortcuts (.lnk) + Welcome.txt
+			acc_shortcuts = [
+				("Command Prompt.lnk", "C:\\WINDOWS\\system32\\cmd.exe", "Windows XP Command Prompt", True),
+				("Calculator.lnk", "C:\\WINDOWS\\system32\\calc.exe", "Windows Calculator", True),
+				("Notepad.lnk", "C:\\WINDOWS\\system32\\notepad.exe", "Notepad Text Editor", True),
+				("Task Manager.lnk", "C:\\WINDOWS\\system32\\taskmgr.exe", "Windows Task Manager", True),
+				("Registry Editor.lnk", "C:\\WINDOWS\\system32\\regedit.exe", "Registry Editor", True),
+				("About Windows.lnk", "C:\\WINDOWS\\system32\\winver.exe", "About Windows", False),
+			]
+			ent_shortcuts = [
+				("Volume Control.lnk", "C:\\WINDOWS\\system32\\sndvol32.exe", "Volume Control"),
+				("Media Player.lnk", "C:\\WINDOWS\\system32\\mplay32.exe", "Windows Media Player"),
+			]
+			sys_shortcuts = [
+				("Character Map.lnk", "C:\\WINDOWS\\system32\\charmap.exe", "Character Map"),
+			]
+			game_shortcuts = [
+				("Solitaire.lnk", "C:\\WINDOWS\\system32\\sol.exe", "Solitaire"),
+				("FreeCell.lnk", "C:\\WINDOWS\\system32\\freecell.exe", "FreeCell"),
+				("Minesweeper.lnk", "C:\\WINDOWS\\system32\\winmine.exe", "Minesweeper"),
+			]
+			tmp_lnk = hive_dir / "_tmp.lnk"
+			for lnk_name, target, desc, on_desktop in acc_shortcuts:
+				tmp_lnk.write_bytes(make_lnk_bytes(target, icon_path=target, description=desc))
+				mcopy(part_img, tmp_lnk, f"::/Documents and Settings/All Users/Start Menu/Programs/Accessories/{lnk_name}")
+				if on_desktop:
+					mcopy(part_img, tmp_lnk, f"::/Documents and Settings/All Users/Desktop/{lnk_name}")
+			for lnk_name, target, desc in ent_shortcuts:
+				tmp_lnk.write_bytes(make_lnk_bytes(target, icon_path=target, description=desc))
+				mcopy(part_img, tmp_lnk, f"::/Documents and Settings/All Users/Start Menu/Programs/Accessories/Entertainment/{lnk_name}")
+			for lnk_name, target, desc in sys_shortcuts:
+				tmp_lnk.write_bytes(make_lnk_bytes(target, icon_path=target, description=desc))
+				mcopy(part_img, tmp_lnk, f"::/Documents and Settings/All Users/Start Menu/Programs/Accessories/System Tools/{lnk_name}")
+			for lnk_name, target, desc in game_shortcuts:
+				tmp_lnk.write_bytes(make_lnk_bytes(target, icon_path=target, description=desc))
+				mcopy(part_img, tmp_lnk, f"::/Documents and Settings/All Users/Start Menu/Programs/Games/{lnk_name}")
+			if (pinball_dir / "PINBALL.EXE").exists():
+				pb_target = "C:\\Program Files\\Windows NT\\Pinball\\PINBALL.EXE"
+				pb_dir = "C:\\Program Files\\Windows NT\\Pinball"
+				tmp_lnk.write_bytes(make_lnk_bytes(pb_target, working_dir=pb_dir, icon_path=pb_target, description="3D Pinball - Space Cadet"))
+				mcopy(part_img, tmp_lnk, "::/Documents and Settings/All Users/Start Menu/Programs/Games/Pinball.lnk")
+				mcopy(part_img, tmp_lnk, "::/Documents and Settings/All Users/Desktop/3D Pinball.lnk")
+			tmp_lnk.unlink(missing_ok=True)
+
+			welcome_tmp = hive_dir / "_welcome.txt"
+			welcome_tmp.write_bytes(
+				b"Windows XP SP1 (Build 2600.1106) PowerPC\r\n"
+				b"Built with LLVM/Clang for Mac99 PowerPC (G3/G4).\r\n"
+			)
+			mcopy(part_img, welcome_tmp, "::/Documents and Settings/Default User/My Documents/Welcome.txt")
+			welcome_tmp.unlink(missing_ok=True)
+
+
+def build_disk(
+	disk_path: Path,
+	mode: str = "disk",
+	extra_options: str = "",
+	profile: str = "probe",
+	ram_mb: int = 12,
+) -> None:
+	disk_path.parent.mkdir(parents=True, exist_ok=True)
+	tmp_dir = disk_path.parent
+	p2_img = tmp_dir / "_part2.fat"
+	p3_img = tmp_dir / "_part3.fat"
+	ram_img = tmp_dir / "_ramdisk.fat"
+	hive_dir = tmp_dir / "_hives"
+	hive_dir.mkdir(parents=True, exist_ok=True)
+
+	boot_drivers: list[tuple[str, str, str, int]] = []
+	if (OUT_DIR / "ramdisk.sys").exists():
+		boot_drivers.append(("Ramdisk", "Boot Bus Extender", "system32\\drivers\\ramdisk.sys", 1))
+	if (OUT_DIR / "macide.sys").exists():
+		boot_drivers.append(("macide", "Primary Disk", "system32\\drivers\\macide.sys", 1))
+	if (OUT_DIR / "fastfat.sys").exists():
+		boot_drivers.append(("Fastfat", "Boot File System", "system32\\drivers\\fastfat.sys", 2))
+	if profile == "gui":
+		if (OUT_DIR / "macusb.sys").exists():
+			boot_drivers.append(("macusb", "Keyboard Port", "system32\\drivers\\macusb.sys", 1))
+		if (OUT_DIR / "mouclass.sys").exists():
+			boot_drivers.append(("mouclass", "Pointer Class", "system32\\drivers\\mouclass.sys", 1))
+		if (OUT_DIR / "kbdclass.sys").exists():
+			boot_drivers.append(("kbdclass", "Keyboard Class", "system32\\drivers\\kbdclass.sys", 1))
+		if (OUT_DIR / "r128mp.sys").exists():
+			boot_drivers.append(("r128mp", "Video Init", "system32\\drivers\\r128mp.sys", 1))
+		if (OUT_DIR / "macfb.sys").exists():
+			boot_drivers.append(("macfb", "Video", "system32\\drivers\\macfb.sys", 1))
+		if (OUT_DIR / "macsnd.sys").exists():
+			boot_drivers.append(("macsnd", "Base", "system32\\drivers\\macsnd.sys", 1))
+
+	boot_execute = ["ppcprobe"] if profile == "smss" else []
+	subsystems = None
+	if profile == "win32-base":
+		from mk_system_hive import REG_EXPAND_SZ, REG_MULTI_SZ, utf16le_multi, utf16le_z
+		subsystems = {
+			"Required": (REG_MULTI_SZ, utf16le_multi(["Windows"])),
+			"Windows": (
+				REG_EXPAND_SZ,
+				utf16le_z(
+					"%SystemRoot%\\system32\\csrss.exe ObjectDirectory=\\Windows "
+					"SharedSection=1024,3072,512 Windows=On SubSystemType=Windows "
+					"ServerDll=basesrv,1 ProfileControl=Off MaxRequestThreads=16"
+				),
+			),
+		}
+	elif profile == "gui":
+		from mk_system_hive import REG_EXPAND_SZ, REG_MULTI_SZ, utf16le_multi, utf16le_z
+		subsystems = {
+			"Kmode": (REG_EXPAND_SZ, utf16le_z("\\SystemRoot\\System32\\win32k.sys")),
+			"Required": (REG_MULTI_SZ, utf16le_multi(["Windows"])),
+			"Windows": (
+				REG_EXPAND_SZ,
+				utf16le_z(
+					"%SystemRoot%\\system32\\csrss.exe ObjectDirectory=\\Windows "
+					"SharedSection=1024,3072,512 Windows=On SubSystemType=Windows "
+					"ServerDll=basesrv,1 ServerDll=winsrv:UserServerDllInitialization,3 "
+					"ServerDll=winsrv:ConServerDllInitialization,2 ProfileControl=Off MaxRequestThreads=16"
+				),
+			),
+		}
+
+	make_xp_system_hive(
+		hive_dir / "SYSTEM",
+		boot_drivers=boot_drivers,
+		boot_execute=boot_execute,
+		subsystems=subsystems,
+	)
+	make_xp_software_hive(hive_dir / "SOFTWARE")
+	make_xp_empty_hive(hive_dir / "DEFAULT", "DEFAULT")
+	make_xp_empty_hive(hive_dir / "SAM", "SAM")
+	make_xp_empty_hive(hive_dir / "SECURITY", "SECURITY")
+
+	if mode == "ramdisk-only":
+		ram_sectors = ram_mb * 1024 * 1024 // SECTOR
+		with open(disk_path, "wb") as f:
+			f.truncate(ram_sectors * SECTOR)
+		run(["mkfs.fat", "-F", "16", "-s", "2", "-n", "XPRAM", str(disk_path)])
+		populate_windows_tree(str(disk_path), hive_dir, profile=profile)
+		shutil.rmtree(hive_dir, ignore_errors=True)
+		print(f"[disk] built standalone RAM disk {disk_path} ({disk_path.stat().st_size // (1024*1024)} MiB)")
+		return
+
+	# Build Partition 2 (FAT16, 62 MiB)
+	with open(p2_img, "wb") as f:
+		f.truncate(P2_CNT * SECTOR)
+	run(["mkfs.fat", "-F", "16", "-n", "WINXP", str(p2_img)])
+	populate_windows_tree(str(p2_img), hive_dir, profile=profile)
+
+	if mode == "ramdisk":
+		ram_sectors = ram_mb * 1024 * 1024 // SECTOR
+		with open(ram_img, "wb") as f:
+			f.truncate(ram_sectors * SECTOR)
+		run(["mkfs.fat", "-F", "16", "-s", "2", "-n", "XPRAM", str(ram_img)])
+		populate_windows_tree(str(ram_img), hive_dir, profile=profile)
+		mcopy(str(p2_img), ram_img, "::/xp.img")
+
+	# Build Partition 3 (FAT16, 32 MiB ARC System Partition)
+	with open(p3_img, "wb") as f:
+		f.truncate(P3_CNT * SECTOR)
+	run(["mkfs.fat", "-F", "16", "-n", "ARCSYS", str(p3_img)])
+	mmd(str(p3_img), "::/xp")
+	mcopy(str(p3_img), OUT_DIR / "osloader.exe", "::/xp/osloader.exe")
+	mcopy(str(p3_img), OUT_DIR / "hal.dll", "::/xp/hal.dll")
+
+	# Assemble full raw disk image
+	with open(disk_path, "wb") as f:
+		f.truncate(TOTAL_SECTORS * SECTOR)
+
+		# Write MBR with Mac99 arcunin partition layout
+		mbr = bytearray(512)
+		# Disk signature
+		struct.pack_into("<I", mbr, 0x1B8, 0x58505043)  # 'CPXP'
+		# Part 1: 0x41 PReP
+		struct.pack_into("<BBBBBBBBII", mbr, 0x1BE, 0x00, 0, 1, 0, 0x41, 0, 1, 0, P1_LBA, P1_CNT)
+		# Part 2: 0x06 FAT16 OS partition
+		struct.pack_into("<BBBBBBBBII", mbr, 0x1CE, 0x00, 0, 1, 0, 0x06, 0, 1, 0, P2_LBA, P2_CNT)
+		# Part 3: 0x06 FAT16 ARC system partition
+		struct.pack_into("<BBBBBBBBII", mbr, 0x1DE, 0x00, 0, 1, 0, 0x06, 0, 1, 0, P3_LBA, P3_CNT)
+		# Part 4: 0xEE active 0x7F magic marker for arcunin NVRAM
+		struct.pack_into("<BBBBBBBBII", mbr, 0x1EE, 0x7F, 0, 0, 0, 0xEE, 0, 0, 0, TOTAL_SECTORS, 0)
+		mbr[510] = 0x55
+		mbr[511] = 0xAA
+		f.seek(0)
+		f.write(mbr)
+
+		# Write ARC NVRAM variables at sector 1345 (keep total argv < 444 B for arcunin!)
+		if mode == "ramdisk":
+			osload_part = "ramdisk(0)"
+			opts = "/RDPATH=multi(1)multi(0)disk(0)rdisk(0)partition(2)\\xp.img"
+		else:
+			osload_part = "multi(1)multi(0)disk(0)rdisk(0)partition(2)"
+			opts = ""
+		if extra_options:
+			opts = f"{opts} {extra_options}".strip()
+
+		nv_vars = [
+			"SYSTEMPARTITION=multi(1)multi(0)disk(0)rdisk(0)partition(3)",
+			"LOADIDENTIFIER=Windows XP SP1 PowerPC",
+			"OSLOADER=multi(1)multi(0)disk(0)rdisk(0)partition(3)\\xp\\osloader.exe",
+			f"OSLOADPARTITION={osload_part}",
+			"OSLOADFILENAME=\\WINDOWS",
+			f"OSLOADOPTIONS={opts}",
+			"AUTOLOAD=YES",
+			"COUNTDOWN=1",
+			"LASTKNOWNGOOD=False",
+		]
+		nv_blob = b"".join(s.encode("ascii") + b"\x00" for s in nv_vars) + b"\x00"
+		assert len(nv_blob) <= 1024, f"NVRAM blob too large: {len(nv_blob)}"
+		f.seek(NVRAM_SECTOR * SECTOR)
+		f.write(nv_blob.ljust(1024, b"\x00"))
+
+		# Copy Partition 2 and Partition 3 images into place
+		f.seek(P2_LBA * SECTOR)
+		with open(p2_img, "rb") as src:
+			shutil.copyfileobj(src, f)
+		f.seek(P3_LBA * SECTOR)
+		with open(p3_img, "rb") as src:
+			shutil.copyfileobj(src, f)
+
+	for p in (p2_img, p3_img, ram_img):
+		p.unlink(missing_ok=True)
+	shutil.rmtree(hive_dir, ignore_errors=True)
+	os.chmod(disk_path, 0o600)
+	print(f"[disk] built {disk_path} ({disk_path.stat().st_size // (1024*1024)} MiB, mode={mode})")
+
+
+def main() -> int:
+	ap = argparse.ArgumentParser()
+	ap.add_argument("output", type=Path)
+	ap.add_argument("--mode", choices=("disk", "ramdisk", "ramdisk-only"), default="disk")
+	ap.add_argument("--options", default="")
+	ap.add_argument("--profile", choices=("probe", "smss", "win32-base", "gui"), default="probe")
+	ap.add_argument("--ram-mb", type=int, default=12)
+	args = ap.parse_args()
+	build_disk(args.output, mode=args.mode, extra_options=args.options, profile=args.profile, ram_mb=args.ram_mb)
+	return 0
+
+
+if __name__ == "__main__":
+	sys.exit(main())

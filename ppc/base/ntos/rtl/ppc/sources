@@ -1,0 +1,10 @@
+PPC_SOURCES=..\ppc\byteswap.c \
+            ..\ppc\chandler.c \
+            ..\ppc\context.c  \
+            ..\ppc\debugstb.s \
+            ..\ppc\exdsptch.c \
+            ..\ppc\getcalr.c  \
+            ..\ppc\largeint.s \
+            ..\ppc\miscc.c    \
+            ..\ppc\movemem.s  \
+            ..\ppc\xcptmisc.s

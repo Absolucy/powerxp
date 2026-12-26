@@ -1,0 +1,1266 @@
+#!/usr/bin/env python3
+"""Generate a clean, deterministic Windows XP SP1 (NT 5.1) SYSTEM registry hive (regf v1.3, lf leaves)."""
+
+from __future__ import annotations
+
+import csv
+import re
+import struct
+import sys
+from pathlib import Path
+
+XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
+
+REG_NONE = 0
+REG_SZ = 1
+REG_EXPAND_SZ = 2
+REG_BINARY = 3
+REG_DWORD = 4
+REG_MULTI_SZ = 7
+REG_RESOURCE_REQUIREMENTS_LIST = 10
+
+
+def pack_req_list(descriptors: list[tuple[int, int, int, int, int, int, int, int]]) -> bytes:
+	"""Pack an IO_RESOURCE_REQUIREMENTS_LIST (1 alternative list, 32-byte descriptors)."""
+	count = len(descriptors)
+	total = 0x28 + count * 0x20
+	out = bytearray(struct.pack("<10I", total, 0, 0, 0, 0, 0, 0, 1, 0x00010001, count))
+	for d in descriptors:
+		out += struct.pack("<8I", *d)
+	return bytes(out)
+
+
+def utf16le_z(s: str) -> bytes:
+	return (s + "\x00").encode("utf-16le")
+
+
+def utf16le_multi(items: list[str]) -> bytes:
+	if not items:
+		return b"\x00\x00\x00\x00"
+	return "".join(s + "\x00" for s in items).encode("utf-16le") + b"\x00\x00"
+
+
+def make_self_relative_sd() -> bytes:
+	"""Minimal valid self-relative SECURITY_DESCRIPTOR (World Full Control, Owner/Group SYSTEM)."""
+	# SIDs: S-1-5-18 (SYSTEM, 12 B), S-1-1-0 (Everyone, 12 B)
+	sid_system = struct.pack("<BB6sI", 1, 1, b"\x00\x00\x00\x00\x00\x05", 18)
+	sid_world = struct.pack("<BB6sI", 1, 1, b"\x00\x00\x00\x00\x00\x01", 0)
+	# ACCESS_ALLOWED_ACE: type=0, flags=0, size=20, mask=0xF003F (KEY_ALL_ACCESS), sid_world
+	ace = struct.pack("<BBHI", 0, 0, 8 + len(sid_world), 0x000F003F) + sid_world
+	# ACL header (8 B) + 1 ACE
+	acl = struct.pack("<BBHHH", 2, 0, 8 + len(ace), 1, 0) + ace
+	# SECURITY_DESCRIPTOR_RELATIVE (20 B)
+	off_owner = 20
+	off_group = off_owner + len(sid_system)
+	off_dacl = off_group + len(sid_system)
+	# Control = SE_DACL_PRESENT (0x0004) | SE_SELF_RELATIVE (0x8000)
+	hdr = struct.pack("<BBHIIII", 1, 0, 0x8004, off_owner, off_group, 0, off_dacl)
+	return hdr + sid_system + sid_system + acl
+
+
+class HiveBuilder:
+	def __init__(self) -> None:
+		self.bins: list[bytearray] = []
+		self.cur_bin: bytearray | None = None
+		self.cur_off = 0
+		self.bin_base = 0
+		self._new_bin(4096)
+
+	def _new_bin(self, size: int) -> None:
+		if self.cur_bin is not None:
+			rem = len(self.cur_bin) - self.cur_off
+			if rem >= 4:
+				struct.pack_into("<i", self.cur_bin, self.cur_off, rem)
+			self.bin_base += len(self.cur_bin)
+		size = (size + 4095) & ~4095
+		buf = bytearray(size)
+		struct.pack_into("<4sIIQQI", buf, 0, b"hbin", self.bin_base, size, 0, 0, 0)
+		self.bins.append(buf)
+		self.cur_bin = buf
+		self.cur_off = 32
+
+	def alloc(self, payload: bytes) -> int:
+		need = (4 + len(payload) + 7) & ~7
+		assert self.cur_bin is not None
+		if self.cur_off + need > len(self.cur_bin):
+			self._new_bin(max(4096, need + 32))
+		cell_off = self.bin_base + self.cur_off
+		struct.pack_into("<i", self.cur_bin, self.cur_off, -need)
+		self.cur_bin[self.cur_off + 4 : self.cur_off + 4 + len(payload)] = payload
+		self.cur_off += need
+		return cell_off
+
+	def finalize(self, root_cell: int, hive_name: str = "SYSTEM") -> bytes:
+		assert self.cur_bin is not None
+		rem = len(self.cur_bin) - self.cur_off
+		if rem >= 4:
+			struct.pack_into("<i", self.cur_bin, self.cur_off, rem)
+		all_bins = b"".join(self.bins)
+
+		hdr = bytearray(4096)
+		struct.pack_into(
+			"<4sIIQIIIIIII",
+			hdr,
+			0,
+			b"regf",
+			1,               # Sequence1
+			1,               # Sequence2
+			0x01C2000000000000,  # TimeStamp
+			1,               # MajorVersion
+			3,               # MinorVersion (NT 4 / XP compatible)
+			0,               # Type (primary)
+			1,               # Format (direct memory load)
+			root_cell,       # RootCell
+			len(all_bins),   # Length
+			1,               # Cluster
+		)
+		name_u16 = (hive_name + "\x00").encode("utf-16le")[:64]
+		hdr[48 : 48 + len(name_u16)] = name_u16
+		# Checksum: XOR of first 127 dwords (bytes 0..507)
+		csum = 0
+		for i in range(0, 508, 4):
+			csum ^= struct.unpack_from("<I", hdr, i)[0]
+		if csum == 0:
+			csum = 1
+		elif csum == 0xFFFFFFFF:
+			csum = 0xFFFFFFFE
+		struct.pack_into("<I", hdr, 508, csum)
+		return bytes(hdr) + all_bins
+
+
+def build_tree(hb: HiveBuilder, tree: dict, name: str, parent_cell: int, sk_cell: int, is_root: bool = False) -> int:
+	# Separate values (tuple(type, bytes)) from subkeys (dict)
+	values: list[tuple[str, int, bytes]] = []
+	subkeys: list[tuple[str, dict]] = []
+	for k, v in tree.items():
+		if isinstance(v, dict):
+			subkeys.append((k, v))
+		else:
+			vtype, vdata = v
+			values.append((k, vtype, vdata))
+
+	# Values
+	vk_cells: list[int] = []
+	max_vname = 0
+	max_vdata = 0
+	for vname, vtype, vdata in values:
+		if vname.isascii():
+			vname_b = vname.encode("ascii")
+			flags = 0x0001 if vname_b else 0x0000  # VALUE_COMP_NAME
+			max_vname = max(max_vname, len(vname_b) * 2)
+		else:
+			vname_b = vname.encode("utf-16le")
+			flags = 0x0000
+			max_vname = max(max_vname, len(vname_b))
+		max_vdata = max(max_vdata, len(vdata))
+		if len(vdata) <= 4:
+			raw_len = len(vdata) | 0x80000000
+			padded = vdata.ljust(4, b"\x00")
+			data_cell = struct.unpack("<I", padded)[0]
+		else:
+			raw_len = len(vdata)
+			data_cell = hb.alloc(vdata)
+		vk = struct.pack("<2sHIIIHH", b"vk", len(vname_b), raw_len, data_cell, vtype, flags, 0) + vname_b
+		vk_cells.append(hb.alloc(vk))
+
+	if vk_cells:
+		vlist_cell = hb.alloc(struct.pack(f"<{len(vk_cells)}I", *vk_cells))
+	else:
+		vlist_cell = 0xFFFFFFFF
+
+	# Reserve nk cell first? Better: build subkeys after we know our nk cell offset!
+	# Pre-allocate our nk cell with placeholders, then patch SubKeyLists/MaxNameLen in place.
+	if name.isascii():
+		name_b = name.encode("ascii")
+		nk_flags = 0x0020 | (0x0004 if is_root else 0x0000)  # KEY_COMP_NAME | KEY_HIVE_ENTRY
+	else:
+		name_b = name.encode("utf-16le")
+		nk_flags = 0x0004 if is_root else 0x0000
+	nk_placeholder = struct.pack(
+		"<2sHQIIIIIIIIIIIIIIIHH",
+		b"nk",
+		nk_flags,
+		0x01C2000000000000,  # LastWriteTime
+		0,                   # Spare
+		parent_cell,
+		len(subkeys),        # SubKeyCounts[0]
+		0,                   # SubKeyCounts[1]
+		0xFFFFFFFF,          # SubKeyLists[0] (patched below)
+		0xFFFFFFFF,          # SubKeyLists[1]
+		len(values),         # ValueList.Count
+		vlist_cell,          # ValueList.List
+		sk_cell,             # Security
+		0xFFFFFFFF,          # Class
+		0,                   # MaxNameLen (patched below)
+		0,                   # MaxClassLen
+		max_vname,           # MaxValueNameLen
+		max_vdata,           # MaxValueDataLen
+		0,                   # WorkVar
+		len(name_b),         # NameLength
+		0,                   # ClassLength
+	) + name_b
+	nk_cell = hb.alloc(nk_placeholder)
+
+	if subkeys:
+		# NT requires subkeys sorted case-insensitively (uppercase ASCII/Unicode order).
+		subkeys.sort(key=lambda kv: kv[0].upper())
+		max_sub_name = max(len(sname) * 2 for sname, _ in subkeys)
+		built = [
+			(sname, build_tree(hb, sdict, sname, nk_cell, sk_cell, is_root=False))
+			for sname, sdict in subkeys
+		]
+		if len(built) <= 400:
+			lf_entries = bytearray()
+			for sname, scell in built:
+				hint = sname.encode("ascii", errors="replace")[:4].ljust(4, b"\x00")
+				lf_entries += struct.pack("<I4s", scell, hint)
+			sublist_cell = hb.alloc(struct.pack("<2sH", b"lf", len(built)) + bytes(lf_entries))
+		else:
+			# Split large subkey tables into 256-entry lf chunks under an ri index root.
+			lf_cells = []
+			for start in range(0, len(built), 256):
+				chunk = built[start : start + 256]
+				lf_entries = bytearray()
+				for sname, scell in chunk:
+					hint = sname.encode("ascii", errors="replace")[:4].ljust(4, b"\x00")
+					lf_entries += struct.pack("<I4s", scell, hint)
+				lf_cells.append(hb.alloc(struct.pack("<2sH", b"lf", len(chunk)) + bytes(lf_entries)))
+			sublist_cell = hb.alloc(struct.pack(f"<2sH{len(lf_cells)}I", b"ri", len(lf_cells), *lf_cells))
+		# Patch nk_cell inside its owning bin
+		rem_off = nk_cell
+		for b in hb.bins:
+			if rem_off < len(b):
+				# SubKeyLists[0] is at payload offset 28 -> cell offset + 4 + 28 = +32
+				struct.pack_into("<I", b, rem_off + 4 + 28, sublist_cell)
+				# MaxNameLen is at payload offset 52 -> cell offset + 4 + 52 = +56
+				struct.pack_into("<I", b, rem_off + 4 + 52, max_sub_name)
+				break
+			rem_off -= len(b)
+
+	return nk_cell
+
+
+def write_hive_from_tree(out_path: Path, root: dict, hive_name: str = "SYSTEM") -> None:
+	hb = HiveBuilder()
+	sd = make_self_relative_sd()
+	sk_payload = struct.pack("<2sHIIII", b"sk", 0, 0, 0, 1, len(sd)) + sd
+	sk_cell = hb.alloc(sk_payload)
+	struct.pack_into("<II", hb.bins[0], sk_cell + 4 + 4, sk_cell, sk_cell)
+
+	def count_keys(d: dict) -> int:
+		return 1 + sum(count_keys(v) for v in d.values() if isinstance(v, dict))
+
+	total_keys = count_keys(root)
+	struct.pack_into("<I", hb.bins[0], sk_cell + 4 + 12, total_keys)
+
+	root_cell = build_tree(hb, root, "$$$PROTO.HIV", 0xFFFFFFFF, sk_cell, is_root=True)
+	out_path.parent.mkdir(parents=True, exist_ok=True)
+	out_path.write_bytes(hb.finalize(root_cell, hive_name=hive_name))
+
+
+def _ensure_key(root: dict, path_str: str) -> dict:
+	cur = root
+	for part in path_str.split("\\"):
+		part = part.strip()
+		if not part:
+			continue
+		found = None
+		pl = part.lower()
+		for k, v in cur.items():
+			if isinstance(v, dict) and k.lower() == pl:
+				found = v
+				break
+		if found is None:
+			found = {}
+			cur[part] = found
+		cur = found
+	return cur
+
+
+def _set_val(key_dict: dict, vname: str, vtype: int, vdata: bytes) -> None:
+	vl = vname.lower()
+	for k in list(key_dict.keys()):
+		if not isinstance(key_dict[k], dict) and k.lower() == vl:
+			del key_dict[k]
+			break
+	key_dict[vname] = (vtype, vdata)
+
+
+def _strip_inf_comment(line: str) -> str:
+	in_q = False
+	for i, ch in enumerate(line):
+		if ch == '"':
+			in_q = not in_q
+		elif ch == ";" and not in_q:
+			return line[:i]
+	return line
+
+
+def _merge_tree(dst: dict, overlay: dict) -> None:
+	"""Recursively merge an override dict into a hive tree (case-insensitively)."""
+	for k, v in overlay.items():
+		if isinstance(v, dict):
+			sub = _ensure_key(dst, k)
+			_merge_tree(sub, v)
+		else:
+			vtype, vdata = v
+			_set_val(dst, k, vtype, vdata)
+
+
+def _del_key(root: dict, path_str: str) -> None:
+	parts = [p.strip() for p in path_str.split("\\") if p.strip()]
+	if not parts:
+		return
+	cur = root
+	for part in parts[:-1]:
+		pl = part.lower()
+		nxt = None
+		for k, v in cur.items():
+			if isinstance(v, dict) and k.lower() == pl:
+				nxt = v
+				break
+		if nxt is None:
+			return
+		cur = nxt
+	last_l = parts[-1].lower()
+	for k in list(cur.keys()):
+		if isinstance(cur[k], dict) and k.lower() == last_l:
+			del cur[k]
+			break
+
+
+def _match_prodfilt_tag(expr: str) -> bool:
+	"""Match an XP prodfilt @<expr>: tag for 32-bit Windows XP Professional (Workstation)."""
+	# Active single-char flags: '@' (all), 'w' (Workstation/Pro), 'i'/'3' (32-bit).
+	# Excluded: 's' (Server), 'p' (Personal/Home), 'e' (Enterprise), 'd' (Datacenter),
+	# 'b' (Blade), 'l' (Small Business), 'm'/'6'/'a' (64-bit IA64/AMD64).
+	if expr == "*":
+		return False
+	active = {"@", "w", "i", "3"}
+	i = 0
+	pos_tokens: list[str] = []
+	neg_tokens: list[str] = []
+	while i < len(expr):
+		if expr[i] == "!" and i + 1 < len(expr):
+			neg_tokens.append(expr[i + 1])
+			i += 2
+		else:
+			pos_tokens.append(expr[i])
+			i += 1
+	if pos_tokens and not any(t in active for t in pos_tokens):
+		return False
+	if any(t in active for t in neg_tokens):
+		return False
+	return True
+
+
+def _eval_lang_expr(expr: str, lang_id: int = 0x409) -> bool:
+	"""Evaluate simple #if/#elif LANGUAGE_ID expressions from setupinfs/usa/*.txt."""
+	py_expr = expr.replace("LANGUAGE_ID", str(lang_id))
+	py_expr = py_expr.replace("&&", " and ").replace("||", " or ")
+	try:
+		return bool(eval(py_expr, {"__builtins__": {}}, {}))
+	except Exception:
+		return False
+
+
+def _preprocess_setup_inx(path: Path, lang_id: int = 0x409) -> list[str]:
+	"""Preprocess an XP setupinfs .inx or usa/*.txt file into logical INF lines."""
+	if not path.exists():
+		return []
+	raw_lines = path.read_text(encoding="cp1252", errors="replace").splitlines()
+	# 1. Strip /*: ... :*/ block comments and evaluate #if/#elif/#else/#endif
+	in_block_comment = False
+	if_stack: list[tuple[bool, bool]] = []  # (branch_active, any_branch_taken)
+	filtered: list[str] = []
+	for raw in raw_lines:
+		s = raw.strip()
+		if in_block_comment:
+			if ":*/" in s or "*/" in s:
+				in_block_comment = False
+			continue
+		if s.startswith("/*:"):
+			if ":*/" not in s[3:]:
+				in_block_comment = True
+			continue
+		if s.startswith("#if "):
+			parent_on = all(a for a, _ in if_stack)
+			cond = _eval_lang_expr(s[4:].strip(), lang_id) if parent_on else False
+			if_stack.append((cond, cond))
+			continue
+		if s.startswith("#elif "):
+			if if_stack:
+				_, taken = if_stack.pop()
+				parent_on = all(a for a, _ in if_stack)
+				cond = (not taken) and parent_on and _eval_lang_expr(s[6:].strip(), lang_id)
+				if_stack.append((cond, taken or cond))
+			continue
+		if s.startswith("#else"):
+			if if_stack:
+				_, taken = if_stack.pop()
+				parent_on = all(a for a, _ in if_stack)
+				cond = (not taken) and parent_on
+				if_stack.append((cond, True))
+			continue
+		if s.startswith("#endif"):
+			if if_stack:
+				if_stack.pop()
+			continue
+		if not all(a for a, _ in if_stack):
+			continue
+
+		# 2. Evaluate chained @<tag>: prodfilt prefixes
+		line = raw
+		keep = True
+		while True:
+			m = re.match(r"^@([^:]+):(.*)$", line)
+			if not m:
+				break
+			if not _match_prodfilt_tag(m.group(1)):
+				keep = False
+				break
+			line = m.group(2)
+		if not keep:
+			continue
+
+		line = _strip_inf_comment(line).strip()
+		if line:
+			filtered.append(line)
+
+	# 3. Join backslash line continuations
+	joined: list[str] = []
+	buf = ""
+	for line in filtered:
+		if buf:
+			buf += line
+		else:
+			buf = line
+		if buf.endswith("\\"):
+			buf = buf[:-1]
+		else:
+			joined.append(buf)
+			buf = ""
+	if buf:
+		joined.append(buf)
+	return joined
+
+
+def _apply_setup_inx(
+	root: dict,
+	target_hive: str,
+	inx_path: Path,
+	txt_path: Path | None = None,
+) -> tuple[int, set[str]]:
+	"""Parse an XP setupinfs hive*.inx (+ usa/hive*.txt) and merge [AddReg] into root."""
+	lines = _preprocess_setup_inx(inx_path)
+	if txt_path is not None:
+		lines.extend(_preprocess_setup_inx(txt_path))
+
+	sections: dict[str, list[str]] = {}
+	cur_sec: str | None = None
+	for line in lines:
+		if line.startswith("[") and line.endswith("]"):
+			cur_sec = line[1:-1].strip().lower()
+			sections.setdefault(cur_sec, [])
+		elif cur_sec is not None:
+			sections[cur_sec].append(line)
+
+	strings: dict[str, str] = {
+		"10": "%SystemRoot%",
+		"11": "%SystemRoot%\\system32",
+		"12": "%SystemRoot%\\system32\\drivers",
+		"17": "%SystemRoot%\\inf",
+		"18": "%SystemRoot%\\help",
+		"20": "%SystemRoot%\\fonts",
+		"24": "C:",
+		"25": "%SystemRoot%",
+		"53": "%USERPROFILE%",
+		"54": "C:",
+	}
+	for sline in sections.get("strings", []):
+		if "=" not in sline:
+			continue
+		k, v = sline.split("=", 1)
+		k = k.strip().lower()
+		v = v.strip()
+		if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+			v = v[1:-1].replace('""', '"')
+		strings[k] = v
+
+	tok_re = re.compile(r"%([^%]+)%")
+	known_env = {
+		"systemroot", "windir", "allusersprofile", "userprofile", "programfiles",
+		"commonprogramfiles", "temp", "tmp", "homedrive", "homepath", "comspec",
+		"systemdrive", "appdata", "username", "computername", "path",
+		"1", "2", "3", "4", "5", "*", "l", "s", "d", "h", "i", "w", "v",
+	}
+	unresolved: set[str] = set()
+
+	def expand(s: str) -> str:
+		for _ in range(4):
+			def repl(m: re.Match[str]) -> str:
+				raw_k = m.group(1)
+				key = raw_k.lower()
+				if key in strings:
+					return strings[key]
+				return m.group(0)
+			ns = tok_re.sub(repl, s)
+			if ns == s:
+				break
+			s = ns
+		for m in tok_re.finditer(s):
+			kl = m.group(1).lower()
+			if kl not in known_env and not kl.startswith("0"):
+				unresolved.add(m.group(1))
+		return s
+
+	applied = 0
+	for line in sections.get("addreg", []):
+		try:
+			fields = next(csv.reader([line], skipinitialspace=True))
+		except Exception:
+			continue
+		if len(fields) < 2:
+			continue
+		hive_tag = fields[0].strip().upper()
+		subkey = expand(fields[1].strip())
+		if target_hive == "SOFTWARE":
+			if hive_tag == "HKCR":
+				base_key = _ensure_key(root, "Classes\\" + subkey)
+			elif hive_tag == "HKLM":
+				if subkey.upper().startswith("SOFTWARE\\"):
+					base_key = _ensure_key(root, subkey[9:])
+				elif subkey.upper() == "SOFTWARE":
+					base_key = root
+				else:
+					continue
+			else:
+				continue
+		elif target_hive == "DEFAULT":
+			if hive_tag == "HKCU":
+				base_key = _ensure_key(root, subkey) if subkey else root
+			elif hive_tag == "HKU":
+				if subkey.upper().startswith(".DEFAULT\\"):
+					base_key = _ensure_key(root, subkey[9:])
+				elif subkey.upper() == ".DEFAULT":
+					base_key = root
+				else:
+					continue
+			else:
+				continue
+		else:
+			continue
+
+		if len(fields) == 2:
+			applied += 1
+			continue
+
+		vname = expand(fields[2].strip())
+		flags_s = expand(fields[3].strip()) if len(fields) >= 4 else ""
+		flags = 0
+		if flags_s:
+			try:
+				flags = int(flags_s, 0)
+			except ValueError:
+				flags = 0
+
+		if flags & 0x00000004:  # FLG_ADDREG_DELVAL
+			continue
+		if flags & 0x00000010:  # FLG_ADDREG_KEYONLY
+			applied += 1
+			continue
+
+		raw_vals = [expand(f.strip()) for f in fields[4:]] if len(fields) >= 5 else [""]
+		reg_type_bits = flags & 0xFFFF0001
+		if reg_type_bits == 0x00010001:  # REG_DWORD
+			vstr = raw_vals[0] if raw_vals else "0"
+			if len(raw_vals) == 4 and all(len(x) <= 2 for x in raw_vals):
+				try:
+					b4 = bytes(int(x, 16) for x in raw_vals)
+					_set_val(base_key, vname, REG_DWORD, b4)
+					applied += 1
+					continue
+				except ValueError:
+					pass
+			try:
+				dw = int(vstr, 0) & 0xFFFFFFFF
+			except ValueError:
+				dw = 0
+			_set_val(base_key, vname, REG_DWORD, struct.pack("<I", dw))
+		elif reg_type_bits == 0x00020000:  # REG_EXPAND_SZ
+			_set_val(base_key, vname, REG_EXPAND_SZ, utf16le_z(raw_vals[0] if raw_vals else ""))
+		elif reg_type_bits == 0x00010000:  # REG_MULTI_SZ
+			items = [x for x in raw_vals if x]
+			if flags & 0x00000008:  # FLG_ADDREG_APPEND
+				existing = None
+				vl = vname.lower()
+				for ek, ev in base_key.items():
+					if not isinstance(ev, dict) and ek.lower() == vl and ev[0] == REG_MULTI_SZ:
+						existing = [s for s in ev[1].decode("utf-16le", errors="ignore").split("\x00") if s]
+						break
+				if existing:
+					for it in items:
+						if it not in existing:
+							existing.append(it)
+					items = existing
+			_set_val(base_key, vname, REG_MULTI_SZ, utf16le_multi(items))
+		elif reg_type_bits in (0x00000001, 0x00030001):  # REG_BINARY
+			b_out = bytearray()
+			for tok in raw_vals:
+				tok = tok.strip()
+				if not tok:
+					continue
+				try:
+					b_out.append(int(tok, 16) & 0xFF)
+				except ValueError:
+					pass
+			_set_val(base_key, vname, REG_BINARY, bytes(b_out))
+		else:  # REG_SZ
+			_set_val(base_key, vname, REG_SZ, utf16le_z(raw_vals[0] if raw_vals else ""))
+		applied += 1
+	return applied, unresolved
+
+
+def _apply_selfreg_inx(
+	software_root: dict,
+	inx_path: Path,
+	mod_path: str,
+	add_sections: list[str],
+) -> int:
+	"""Parse an XP selfreg.inx and merge its HKCR/HKLM AddReg entries into SOFTWARE."""
+	if not inx_path.exists():
+		return 0
+	raw_lines = inx_path.read_text(encoding="latin1", errors="replace").splitlines()
+	sections: dict[str, list[str]] = {}
+	cur_sec: str | None = None
+	for raw in raw_lines:
+		line = _strip_inf_comment(raw).strip()
+		if not line:
+			continue
+		if line.startswith("[") and line.endswith("]"):
+			cur_sec = line[1:-1].strip().lower()
+			sections.setdefault(cur_sec, [])
+		elif cur_sec is not None:
+			sections[cur_sec].append(line)
+
+	strings: dict[str, str] = {
+		"11": "%SystemRoot%\\system32",
+		"25": "%SystemRoot%",
+		"_sys_mod_path": mod_path,
+		"_mod_path": mod_path,
+		"sys_mod_path": mod_path,
+		"systemroot": "%SystemRoot%",
+		"programfiles": "C:\\Program Files",
+	}
+	for sline in sections.get("strings", []):
+		if "=" not in sline:
+			continue
+		k, v = sline.split("=", 1)
+		k = k.strip().lower()
+		v = v.strip()
+		if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+			v = v[1:-1].replace('""', '"')
+		strings[k] = v
+
+	tok_re = re.compile(r"%([^%]+)%")
+
+	def expand(s: str) -> str:
+		for _ in range(4):
+			def repl(m: re.Match[str]) -> str:
+				key = m.group(1).lower()
+				if key in strings:
+					return strings[key]
+				return m.group(0)
+			ns = tok_re.sub(repl, s)
+			if ns == s:
+				break
+			s = ns
+		return s
+
+	applied = 0
+	for sec_name in add_sections:
+		for line in sections.get(sec_name.lower(), []):
+			try:
+				fields = next(csv.reader([line], skipinitialspace=True))
+			except Exception:
+				continue
+			if len(fields) < 2:
+				continue
+			hive_tag = fields[0].strip().upper()
+			subkey = expand(fields[1].strip())
+			if hive_tag == "HKCR":
+				base_key = _ensure_key(software_root, "Classes\\" + subkey)
+			elif hive_tag == "HKLM":
+				# Only SOFTWARE\... lives in the SOFTWARE hive
+				if subkey.upper().startswith("SOFTWARE\\"):
+					base_key = _ensure_key(software_root, subkey[9:])
+				else:
+					continue
+			else:
+				continue
+
+			# Key-only entry (only 2 fields)
+			if len(fields) == 2:
+				applied += 1
+				continue
+
+			vname = expand(fields[2].strip())
+			flags_s = expand(fields[3].strip()) if len(fields) >= 4 else ""
+			flags = 0
+			if flags_s:
+				try:
+					flags = int(flags_s, 0)
+				except ValueError:
+					flags = 0
+
+			if flags & 0x00000004:  # FLG_ADDREG_DELVAL
+				continue
+			if flags & 0x00000010:  # FLG_ADDREG_KEYONLY
+				applied += 1
+				continue
+
+			raw_vals = [expand(f.strip()) for f in fields[4:]] if len(fields) >= 5 else [""]
+			# Determine registry value type from INF AddReg flags
+			reg_type_bits = flags & 0xFFFF0001
+			if reg_type_bits == 0x00010001:  # REG_DWORD
+				vstr = raw_vals[0] if raw_vals else "0"
+				if len(raw_vals) == 4 and all(len(x) <= 2 for x in raw_vals):
+					try:
+						b4 = bytes(int(x, 16) for x in raw_vals)
+						_set_val(base_key, vname, REG_DWORD, b4)
+						applied += 1
+						continue
+					except ValueError:
+						pass
+				try:
+					dw = int(vstr, 0) & 0xFFFFFFFF
+				except ValueError:
+					dw = 0
+				_set_val(base_key, vname, REG_DWORD, struct.pack("<I", dw))
+			elif reg_type_bits == 0x00020000:  # REG_EXPAND_SZ
+				_set_val(base_key, vname, REG_EXPAND_SZ, utf16le_z(raw_vals[0] if raw_vals else ""))
+			elif reg_type_bits == 0x00010000:  # REG_MULTI_SZ
+				_set_val(base_key, vname, REG_MULTI_SZ, utf16le_multi([x for x in raw_vals if x]))
+			elif reg_type_bits == 0x00000001:  # REG_BINARY
+				b_out = bytearray()
+				for tok in raw_vals:
+					tok = tok.strip()
+					if not tok:
+						continue
+					try:
+						b_out.append(int(tok, 16) & 0xFF)
+					except ValueError:
+						pass
+				_set_val(base_key, vname, REG_BINARY, bytes(b_out))
+			else:  # REG_SZ
+				_set_val(base_key, vname, REG_SZ, utf16le_z(raw_vals[0] if raw_vals else ""))
+			applied += 1
+	return applied
+
+
+def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.exe") -> None:
+	inf_dir = XP_ROOT / "mergedcomponents/setupinfs"
+	root: dict = {}
+
+	# 1. Base Windows XP SP1 SOFTWARE + Classes from real setupinfs sources
+	_apply_setup_inx(root, "SOFTWARE", inf_dir / "hivecls.inx", inf_dir / "usa/hivecls.txt")
+	_apply_setup_inx(root, "SOFTWARE", inf_dir / "hivesft.inx", inf_dir / "usa/hivesft.txt")
+
+	# 2. Shell COM CLSIDs, namespace, and file associations from XP selfreg.inx files
+	_apply_selfreg_inx(
+		root,
+		XP_ROOT / "shell/shell32/selfreg.inx",
+		"%SystemRoot%\\system32\\shell32.dll",
+		[
+			"RegShellNamespace", "RegShellObjects", "RegShellViews", "RegShellOther",
+			"RegAdvancedOptions", "RegOpenWithStuff", "RegFileTypes", "RegExternal",
+			"RegSafeStuff", "RegShellNT", "RegShellNTPro",
+		],
+	)
+	_apply_selfreg_inx(
+		root,
+		XP_ROOT / "shell/browseui/selfreg.inx",
+		"%SystemRoot%\\system32\\browseui.dll",
+		["RegBrowser", "RegExternal"],
+	)
+	_apply_selfreg_inx(
+		root,
+		XP_ROOT / "shell/shdocvw/selfreg.inx",
+		"%SystemRoot%\\system32\\shdocvw.dll",
+		["RegControls", "RegBrowser", "RegShell", "AddRegXP"],
+	)
+	_apply_selfreg_inx(
+		root,
+		XP_ROOT / "shell/themes/themeui/selfreg.inx",
+		"%SystemRoot%\\system32\\themeui.dll",
+		["AddRegSection"],
+	)
+	# themeui is already registered in SOFTWARE above and regsvr32.exe is not staged.
+	_del_key(root, "Microsoft\\Active Setup\\Installed Components\\{2C7339CF-2B09-4501-B3F3-F3508C9228ED}")
+
+	# 3. Replace Drivers32 / MCI32 / Fonts with only the drivers & fonts actually staged on Mac99 PPC
+	_del_key(root, "Microsoft\\Windows NT\\CurrentVersion\\Drivers32")
+	_del_key(root, "Microsoft\\Windows NT\\CurrentVersion\\MCI32")
+	_del_key(root, "Microsoft\\Windows NT\\CurrentVersion\\Fonts")
+	# Drop unbuilt Control Panel namespace extensions (netshell / mstask) so no nameless folders appear
+	_del_key(root, "Microsoft\\Windows\\CurrentVersion\\Explorer\\ControlPanel\\NameSpace\\{7007ACC7-3202-11D1-AAD2-00805FC1270E}")
+	_del_key(root, "Microsoft\\Windows\\CurrentVersion\\Explorer\\ControlPanel\\NameSpace\\{D6277990-4C6A-11CF-8D87-00AA0060F5BF}")
+
+	# 4. Mac99 PowerPC override layer
+	_merge_tree(root, {
+		"Classes": {
+			".wav": {"": (REG_SZ, utf16le_z("soundrec"))},
+			"soundrec": {
+				"": (REG_SZ, utf16le_z("Wave Sound")),
+				"shell": {"open": {"command": {"": (REG_EXPAND_SZ, utf16le_z('%SystemRoot%\\system32\\mplay32.exe "%1"'))}}},
+			},
+		},
+		"Microsoft": {
+			"Windows": {
+				"CurrentVersion": {
+					"App Paths": {
+						"pinball.exe": {
+							"": (REG_SZ, utf16le_z("C:\\Program Files\\Windows NT\\Pinball\\PINBALL.EXE")),
+							"Path": (REG_SZ, utf16le_z("C:\\Program Files\\Windows NT\\Pinball")),
+						},
+					},
+					"Explorer": {
+						"Desktop": {
+							"NameSpace": {
+								"{450D8FBA-AD25-11D0-98A8-0800361B1103}": {"": (REG_SZ, utf16le_z("My Documents"))},
+								"{645FF040-5081-101B-9F08-00AA002F954E}": {"": (REG_SZ, utf16le_z("Recycle Bin"))},
+							},
+						},
+						"HideDesktopIcons": {
+							"ClassicStartMenu": {
+								"{20D04FE0-3AEA-1069-A2D8-08002B30309D}": (REG_DWORD, struct.pack("<I", 0)),
+								"{450D8FBA-AD25-11D0-98A8-0800361B1103}": (REG_DWORD, struct.pack("<I", 0)),
+								"{645FF040-5081-101B-9F08-00AA002F954E}": (REG_DWORD, struct.pack("<I", 0)),
+							},
+							"NewStartPanel": {
+								"{20D04FE0-3AEA-1069-A2D8-08002B30309D}": (REG_DWORD, struct.pack("<I", 0)),
+								"{450D8FBA-AD25-11D0-98A8-0800361B1103}": (REG_DWORD, struct.pack("<I", 0)),
+								"{645FF040-5081-101B-9F08-00AA002F954E}": (REG_DWORD, struct.pack("<I", 0)),
+							},
+						},
+						"Shell Folders": {
+							"Common Desktop": (REG_SZ, utf16le_z("C:\\Documents and Settings\\All Users\\Desktop")),
+							"Common Start Menu": (REG_SZ, utf16le_z("C:\\Documents and Settings\\All Users\\Start Menu")),
+							"Common Programs": (REG_SZ, utf16le_z("C:\\Documents and Settings\\All Users\\Start Menu\\Programs")),
+							"Common Startup": (REG_SZ, utf16le_z("C:\\Documents and Settings\\All Users\\Start Menu\\Programs\\Startup")),
+							"Common Documents": (REG_SZ, utf16le_z("C:\\Documents and Settings\\All Users\\Documents")),
+							"Common AppData": (REG_SZ, utf16le_z("C:\\Documents and Settings\\All Users\\Application Data")),
+						},
+						"User Shell Folders": {
+							"Common Desktop": (REG_EXPAND_SZ, utf16le_z("%ALLUSERSPROFILE%\\Desktop")),
+							"Common Start Menu": (REG_EXPAND_SZ, utf16le_z("%ALLUSERSPROFILE%\\Start Menu")),
+							"Common Programs": (REG_EXPAND_SZ, utf16le_z("%ALLUSERSPROFILE%\\Start Menu\\Programs")),
+							"Common Startup": (REG_EXPAND_SZ, utf16le_z("%ALLUSERSPROFILE%\\Start Menu\\Programs\\Startup")),
+							"Common Documents": (REG_EXPAND_SZ, utf16le_z("%ALLUSERSPROFILE%\\Documents")),
+							"Common AppData": (REG_EXPAND_SZ, utf16le_z("%ALLUSERSPROFILE%\\Application Data")),
+						},
+					},
+				},
+			},
+			"Windows NT": {
+				"CurrentVersion": {
+					"CurrentVersion": (REG_SZ, utf16le_z("5.1")),
+					"CurrentBuildNumber": (REG_SZ, utf16le_z("2600")),
+					"ProductName": (REG_SZ, utf16le_z("Microsoft Windows XP")),
+					"SystemRoot": (REG_SZ, utf16le_z("C:\\WINDOWS")),
+					"Drivers32": {
+						"wave": (REG_SZ, utf16le_z("macsnd.dll")),
+						"mixer": (REG_SZ, utf16le_z("macsnd.dll")),
+					},
+					"MCI32": {
+						"WaveAudio": (REG_SZ, utf16le_z("mciwave.dll")),
+					},
+					"MCI Extensions": {
+						"wav": (REG_SZ, utf16le_z("WaveAudio")),
+					},
+					"IniFileMapping": {
+						"system.ini": {
+							"mci": (REG_SZ, utf16le_z("SYS:Microsoft\\Windows NT\\CurrentVersion\\MCI32")),
+							"mci32": (REG_SZ, utf16le_z("SYS:Microsoft\\Windows NT\\CurrentVersion\\MCI32")),
+						},
+					},
+					"Fonts": {
+						"Tahoma (TrueType)": (REG_SZ, utf16le_z("tahoma.ttf")),
+						"Tahoma Bold (TrueType)": (REG_SZ, utf16le_z("tahomabd.ttf")),
+						"Marlett (TrueType)": (REG_SZ, utf16le_z("marlett.ttf")),
+						"Microsoft Sans Serif (TrueType)": (REG_SZ, utf16le_z("micross.ttf")),
+						"Courier New (TrueType)": (REG_SZ, utf16le_z("cour.ttf")),
+						"Lucida Console (TrueType)": (REG_SZ, utf16le_z("lucon.ttf")),
+						"MS Sans Serif 8,10,12,14,18,24 (VGA res)": (REG_SZ, utf16le_z("sserife.fon")),
+						"Fixedsys (VGA res)": (REG_SZ, utf16le_z("vgafix.fon")),
+						"OEM Font (VGA res)": (REG_SZ, utf16le_z("vgaoem.fon")),
+						"System (VGA res)": (REG_SZ, utf16le_z("vgasys.fon")),
+					},
+					"FontSubstitutes": {
+						"Arial": (REG_SZ, utf16le_z("Tahoma")),
+						"Times New Roman": (REG_SZ, utf16le_z("Tahoma")),
+						"Courier": (REG_SZ, utf16le_z("Courier New")),
+						"Helvetica": (REG_SZ, utf16le_z("Tahoma")),
+						"Times": (REG_SZ, utf16le_z("Tahoma")),
+					},
+					"GRE_Initialize": {
+						"GUIFont.Facename": (REG_SZ, utf16le_z("Tahoma")),
+						"GUIFont.Height": (REG_DWORD, struct.pack("<I", 8)),
+						"GUIFont.CharSet": (REG_DWORD, struct.pack("<I", 0)),
+						"FIXEDFON.FON": (REG_SZ, utf16le_z("vgafix.fon")),
+						"FONTS.FON": (REG_SZ, utf16le_z("vgasys.fon")),
+						"OEMFONT.FON": (REG_SZ, utf16le_z("vgaoem.fon")),
+					},
+					"Winlogon": {
+						"Shell": (REG_SZ, utf16le_z(shell)),
+						"Userinit": (REG_SZ, utf16le_z("C:\\WINDOWS\\system32\\userinit.exe,")),
+						"System": (REG_SZ, utf16le_z("")),
+					},
+				},
+			},
+		},
+	})
+
+	write_hive_from_tree(out_path, root, hive_name="SOFTWARE")
+
+
+def make_xp_empty_hive(out_path: Path, hive_name: str) -> None:
+	root: dict = {}
+	if hive_name == "DEFAULT":
+		inf_dir = XP_ROOT / "mergedcomponents/setupinfs"
+		_apply_setup_inx(root, "DEFAULT", inf_dir / "hivedef.inx", inf_dir / "usa/hivedef.txt")
+		_merge_tree(root, {
+			"Control Panel": {
+				"Desktop": {
+					"ScreenSaveActive": (REG_SZ, utf16le_z("0")),
+					"Wallpaper": (REG_SZ, utf16le_z("")),
+				},
+			},
+			"Keyboard Layout": {
+				"Preload": {
+					"1": (REG_SZ, utf16le_z("00000409")),
+				},
+			},
+			"Software": {
+				"Microsoft": {
+					"Media Player": {
+						"Options": {
+							"Ignore Registry Check": (REG_DWORD, struct.pack("<I", 1)),
+						},
+					},
+					"Windows": {
+						"CurrentVersion": {
+							"Explorer": {
+								"Advanced": {
+									"Hidden": (REG_DWORD, struct.pack("<I", 1)),
+									"HideFileExt": (REG_DWORD, struct.pack("<I", 0)),
+									"Start_ShowMyComputer": (REG_DWORD, struct.pack("<I", 1)),
+									"Start_ShowMyDocs": (REG_DWORD, struct.pack("<I", 1)),
+									"Start_ShowRun": (REG_DWORD, struct.pack("<I", 1)),
+									"Start_ShowControlPanel": (REG_DWORD, struct.pack("<I", 1)),
+									"Start_LargeMFUIcons": (REG_DWORD, struct.pack("<I", 1)),
+									"TaskbarGlomming": (REG_DWORD, struct.pack("<I", 0)),
+									"TaskbarSizeMove": (REG_DWORD, struct.pack("<I", 1)),
+									"ListviewShadow": (REG_DWORD, struct.pack("<I", 1)),
+									"StartButtonBalloonTip": (REG_DWORD, struct.pack("<I", 2)),
+								},
+								"HideDesktopIcons": {
+									"ClassicStartMenu": {
+										"{20D04FE0-3AEA-1069-A2D8-08002B30309D}": (REG_DWORD, struct.pack("<I", 0)),
+										"{450D8FBA-AD25-11D0-98A8-0800361B1103}": (REG_DWORD, struct.pack("<I", 0)),
+										"{645FF040-5081-101B-9F08-00AA002F954E}": (REG_DWORD, struct.pack("<I", 0)),
+									},
+									"NewStartPanel": {
+										"{20D04FE0-3AEA-1069-A2D8-08002B30309D}": (REG_DWORD, struct.pack("<I", 0)),
+										"{450D8FBA-AD25-11D0-98A8-0800361B1103}": (REG_DWORD, struct.pack("<I", 0)),
+										"{645FF040-5081-101B-9F08-00AA002F954E}": (REG_DWORD, struct.pack("<I", 0)),
+									},
+								},
+								"Shell Folders": {
+									"Desktop": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User\\Desktop")),
+									"Start Menu": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User\\Start Menu")),
+									"Programs": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User\\Start Menu\\Programs")),
+									"Startup": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User\\Start Menu\\Programs\\Startup")),
+									"Personal": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User\\My Documents")),
+									"Favorites": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User\\Favorites")),
+									"Recent": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User\\Recent")),
+									"SendTo": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User\\SendTo")),
+									"AppData": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User\\Application Data")),
+									"Local AppData": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User\\Local Settings\\Application Data")),
+									"Cache": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User\\Local Settings\\Temporary Internet Files")),
+									"Cookies": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User\\Cookies")),
+									"History": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User\\Local Settings\\History")),
+								},
+								"User Shell Folders": {
+									"Desktop": (REG_EXPAND_SZ, utf16le_z("%USERPROFILE%\\Desktop")),
+									"Start Menu": (REG_EXPAND_SZ, utf16le_z("%USERPROFILE%\\Start Menu")),
+									"Programs": (REG_EXPAND_SZ, utf16le_z("%USERPROFILE%\\Start Menu\\Programs")),
+									"Startup": (REG_EXPAND_SZ, utf16le_z("%USERPROFILE%\\Start Menu\\Programs\\Startup")),
+									"Personal": (REG_EXPAND_SZ, utf16le_z("%USERPROFILE%\\My Documents")),
+									"Favorites": (REG_EXPAND_SZ, utf16le_z("%USERPROFILE%\\Favorites")),
+									"Recent": (REG_EXPAND_SZ, utf16le_z("%USERPROFILE%\\Recent")),
+									"SendTo": (REG_EXPAND_SZ, utf16le_z("%USERPROFILE%\\SendTo")),
+									"AppData": (REG_EXPAND_SZ, utf16le_z("%USERPROFILE%\\Application Data")),
+									"Local AppData": (REG_EXPAND_SZ, utf16le_z("%USERPROFILE%\\Local Settings\\Application Data")),
+								},
+							},
+						},
+					},
+				},
+			},
+		})
+	write_hive_from_tree(out_path, root, hive_name=hive_name)
+
+
+def make_xp_system_hive(
+	out_path: Path,
+	boot_drivers: list[tuple[str, str, str, int]] | None = None,
+	initial_process: str | None = None,
+	boot_execute: list[str] | None = None,
+	subsystems: dict | None = None,
+) -> None:
+	"""Build minimal Windows XP SP1 SYSTEM hive.
+
+	boot_drivers: list of (ServiceName, Group, ImagePath, Type) with Start=0.
+	"""
+	if boot_drivers is None:
+		boot_drivers = [
+			("Ramdisk", "Boot Bus Extender", "system32\\drivers\\ramdisk.sys", 1),
+			("Fastfat", "Boot File System", "system32\\drivers\\fastfat.sys", 2),
+		]
+
+	services: dict = {}
+	for svc_name, group, img_path, svc_type in boot_drivers:
+		entry: dict = {
+			"Type": (REG_DWORD, struct.pack("<I", svc_type)),
+			"Start": (REG_DWORD, struct.pack("<I", 0)),         # SERVICE_BOOT_START
+			"ErrorControl": (REG_DWORD, struct.pack("<I", 1)),  # Normal
+			"Group": (REG_SZ, utf16le_z(group)),
+			"ImagePath": (REG_EXPAND_SZ, utf16le_z(img_path)),
+		}
+		if svc_name.lower() == "ramdisk":
+			# Required for RAM-disk boot so DriverEntry calls IoReportDetectedDevice + RamdiskAddDevice early.
+			entry["Parameters"] = {
+				"ReportDetectedDevice": (REG_DWORD, struct.pack("<I", 1)),
+			}
+		elif svc_name.lower() == "r128mp":
+			entry["ErrorControl"] = (REG_DWORD, struct.pack("<I", 0))  # Ignore on non-Rage128 machines
+			entry["Device0"] = {
+				"InstalledDisplayDrivers": (REG_MULTI_SZ, utf16le_multi(["r128disp"])),
+				"Device Description": (REG_SZ, utf16le_z("ATI Rage 128 / Rage 128 Pro")),
+				"VgaCompatible": (REG_DWORD, struct.pack("<I", 0)),
+				"Attach.ToDesktop": (REG_DWORD, struct.pack("<I", 1)),
+				"Attach.PrimaryDevice": (REG_DWORD, struct.pack("<I", 1)),
+				"DefaultSettings.BitsPerPel": (REG_DWORD, struct.pack("<I", 32)),
+				"DefaultSettings.XResolution": (REG_DWORD, struct.pack("<I", 1024)),
+				"DefaultSettings.YResolution": (REG_DWORD, struct.pack("<I", 768)),
+				"DefaultSettings.VRefresh": (REG_DWORD, struct.pack("<I", 60)),
+			}
+		elif svc_name.lower() == "macfb":
+			entry["ErrorControl"] = (REG_DWORD, struct.pack("<I", 0))  # Ignore when r128mp claims Video0
+			entry["Device0"] = {
+				"InstalledDisplayDrivers": (REG_MULTI_SZ, utf16le_multi(["framebuf"])),
+				"Device Description": (REG_SZ, utf16le_z("Mac99 Linear Framebuffer")),
+				"VgaCompatible": (REG_DWORD, struct.pack("<I", 0)),
+				"Attach.ToDesktop": (REG_DWORD, struct.pack("<I", 1)),
+				"Attach.PrimaryDevice": (REG_DWORD, struct.pack("<I", 1)),
+				"DefaultSettings.BitsPerPel": (REG_DWORD, struct.pack("<I", 32)),
+				"DefaultSettings.XResolution": (REG_DWORD, struct.pack("<I", 800)),
+				"DefaultSettings.YResolution": (REG_DWORD, struct.pack("<I", 600)),
+				"DefaultSettings.VRefresh": (REG_DWORD, struct.pack("<I", 60)),
+			}
+		elif svc_name.lower() == "macsnd":
+			entry["ErrorControl"] = (REG_DWORD, struct.pack("<I", 0))  # Ignore on machines without AWACS/Screamer
+		elif svc_name.lower() in ("kbdclass", "mouclass"):
+			# Legacy non-PnP port binding: both class drivers and win32k open
+			# \Device\KeyboardClass0 / \Device\PointerClass0 when this is 1.
+			entry["Parameters"] = {
+				"ConnectMultiplePorts": (REG_DWORD, struct.pack("<I", 1)),
+			}
+		services[svc_name] = entry
+
+	session_mgr: dict = {
+		"BootExecute": (REG_MULTI_SZ, utf16le_multi(boot_execute or [])),
+		"ObjectDirectories": (REG_MULTI_SZ, utf16le_multi(["\\Windows", "\\RPC Control"])),
+		"Memory Management": {
+			"PagingFiles": (REG_MULTI_SZ, utf16le_multi([])),
+		},
+		"DOS Devices": {
+			"NUL": (REG_SZ, utf16le_z("\\Device\\Null")),
+			"UNC": (REG_SZ, utf16le_z("\\Device\\Mup")),
+			"PIPE": (REG_SZ, utf16le_z("\\Device\\NamedPipe")),
+			"MAILSLOT": (REG_SZ, utf16le_z("\\Device\\MailSlot")),
+		},
+		"Environment": {
+			"ComSpec": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\system32\\cmd.exe")),
+			"Path": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\system32;%SystemRoot%")),
+			"SystemRoot": (REG_EXPAND_SZ, utf16le_z("C:\\WINDOWS")),
+			"SystemDrive": (REG_SZ, utf16le_z("C:")),
+			"windir": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%")),
+			"TEMP": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\Temp")),
+			"TMP": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\Temp")),
+			"USERPROFILE": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User")),
+			"ALLUSERSPROFILE": (REG_SZ, utf16le_z("C:\\Documents and Settings\\All Users")),
+			"HOMEDRIVE": (REG_SZ, utf16le_z("C:")),
+			"HOMEPATH": (REG_SZ, utf16le_z("\\Documents and Settings\\Default User")),
+			"OS": (REG_SZ, utf16le_z("Windows_NT")),
+		},
+		"KnownDLLs": {
+			"DllDirectory": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\system32")),
+		},
+		"SubSystems": subsystems if subsystems is not None else {
+			"Required": (REG_MULTI_SZ, utf16le_multi([])),
+		},
+	}
+	if initial_process:
+		session_mgr["Initial Process"] = (REG_SZ, utf16le_z(initial_process))
+
+	# Root/PCI arbiter resource ordering lists required by ArbInitializeArbiterInstance in PnP phase 0.
+	root_alloc_order = pack_req_list([
+		(0x0100, 0, 0, 0, 0x0500, 0, 0xFFFF, 0),            # Port
+		(0x0200, 0, 0x01, 0x3F, 0, 0, 0, 0),                # Interrupt
+		(0x0300, 0, 0, 0, 0x00100000, 0, 0xFFFFFFFF, 0),    # Memory
+		(0x0400, 0, 0x00, 0x0F, 0, 0, 0, 0),                # DMA
+	])
+	pci_alloc_order = pack_req_list([
+		(0x0100, 0, 0, 0, 0x00010000, 0, 0xFFFFFFFF, 0),    # Port
+		(0x0300, 0, 0, 0, 0x00100000, 0, 0xFFFFFFFF, 0),    # Memory
+	])
+	pc_reserved = pack_req_list([
+		(0x0300, 0, 0, 0, 0xFFF00000, 0, 0xFFFFFFFF, 0),    # Top ROM window
+	])
+
+	cs001 = {
+		"Control": {
+			"Arbiters": {
+				"AllocationOrder": {
+					"Root": (REG_RESOURCE_REQUIREMENTS_LIST, root_alloc_order),
+					"Pci": (REG_RESOURCE_REQUIREMENTS_LIST, pci_alloc_order),
+				},
+				"ReservedResources": {
+					"PCStandard": (REG_RESOURCE_REQUIREMENTS_LIST, pc_reserved),
+					"Root": (REG_SZ, utf16le_z("PCStandard")),
+					"Pci": (REG_SZ, utf16le_z("PCStandard")),
+				},
+			},
+			"COM Name Arbiter": {},
+			"DeviceClasses": {},
+			"PnP": {},
+			"NLS": {
+				"CodePage": {
+					"ACP": (REG_SZ, utf16le_z("1252")),
+					"OEMCP": (REG_SZ, utf16le_z("437")),
+					"MACCP": (REG_SZ, utf16le_z("10000")),
+					"OEMHAL": (REG_SZ, utf16le_z("vgaoem.fon")),
+					"1252": (REG_SZ, utf16le_z("c_1252.nls")),
+					"437": (REG_SZ, utf16le_z("c_437.nls")),
+				},
+				"Language": {
+					"Default": (REG_SZ, utf16le_z("0409")),
+					"InstallLanguage": (REG_SZ, utf16le_z("0409")),
+					"0409": (REG_SZ, utf16le_z("l_intl.nls")),
+				},
+				"Language Groups": {
+					"1": (REG_SZ, utf16le_z("1")),
+				},
+			},
+			"ProductOptions": {
+				"ProductType": (REG_SZ, utf16le_z("WinNT")),
+				"ProductSuite": (REG_MULTI_SZ, utf16le_multi([])),
+			},
+			"ServiceGroupOrder": {
+				"List": (
+					REG_MULTI_SZ,
+					utf16le_multi([
+						"System Reserved",
+						"EMS",
+						"WdfLoadGroup",
+						"Boot Bus Extender",
+						"System Bus Extender",
+						"SCSI miniport",
+						"Port",
+						"Primary Disk",
+						"SCSI Class",
+						"SCSI CDROM Class",
+						"FSFilter Infrastructure",
+						"FSFilter System",
+						"Boot File System",
+						"Base",
+						"Pointer Port",
+						"Keyboard Port",
+						"Pointer Class",
+						"Keyboard Class",
+						"Video Init",
+						"Video",
+						"Video Save",
+						"File System",
+					]),
+				),
+			},
+			"GroupOrderList": {},
+			"Class": {},
+			"CriticalDeviceDatabase": {},
+			"Session Manager": session_mgr,
+			"TimeZoneInformation": {
+				"Bias": (REG_DWORD, struct.pack("<I", 0)),
+				"ActiveTimeBias": (REG_DWORD, struct.pack("<I", 0)),
+				"StandardBias": (REG_DWORD, struct.pack("<I", 0)),
+				"DaylightBias": (REG_DWORD, struct.pack("<I", 0)),
+				"StandardName": (REG_SZ, utf16le_z("UTC")),
+				"DaylightName": (REG_SZ, utf16le_z("UTC")),
+			},
+			"ComputerName": {
+				"ComputerName": {
+					"ComputerName": (REG_SZ, utf16le_z("MAC99-XP-PPC")),
+				},
+			},
+			"GraphicsDrivers": {
+				"DCI": {
+					"Timeout": (REG_DWORD, struct.pack("<I", 7)),
+				},
+			},
+			"Keyboard Layouts": {
+				"00000409": {
+					"Layout File": (REG_SZ, utf16le_z("KBDUS.DLL")),
+					"Layout Text": (REG_SZ, utf16le_z("US")),
+				},
+			},
+			"Windows": {
+				"CSDVersion": (REG_DWORD, struct.pack("<I", 0x00000100)),
+				"Directory": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%")),
+				"ErrorMode": (REG_DWORD, struct.pack("<I", 0)),
+				"NoInteractiveServices": (REG_DWORD, struct.pack("<I", 0)),
+				"ShellErrorMode": (REG_DWORD, struct.pack("<I", 1)),
+				"SystemDirectory": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\system32")),
+			},
+			"SystemStartOptions": (REG_SZ, utf16le_z("")),
+		},
+		"Enum": {
+			"Root": {},
+		},
+		"Hardware Profiles": {
+			"0001": {},
+		},
+		"Services": services,
+	}
+
+	root = {
+		"ControlSet001": cs001,
+		"Select": {
+			"Current": (REG_DWORD, struct.pack("<I", 1)),
+			"Default": (REG_DWORD, struct.pack("<I", 1)),
+			"Failed": (REG_DWORD, struct.pack("<I", 0)),
+			"LastKnownGood": (REG_DWORD, struct.pack("<I", 1)),
+		},
+		"Setup": {
+			"SystemSetupInProgress": (REG_DWORD, struct.pack("<I", 0)),
+		},
+	}
+
+	write_hive_from_tree(out_path, root, hive_name="SYSTEM")
+
+
+if __name__ == "__main__":
+	dst = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/tmp/test_system_hive")
+	make_xp_system_hive(dst)
+	print(f"Wrote XP SYSTEM hive: {dst} ({dst.stat().st_size} bytes)")

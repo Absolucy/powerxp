@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Headless QEMU Mac99 boot runner for Windows XP SP1 PowerPC with serial log + QMP screenshots."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+BOOT_ISO = Path("/home/lucy/Code/compiler-stuff/nt5-kernel-build/out/arc_boot.img")
+
+
+class SimpleQmp:
+	def __init__(self, sock_path: Path) -> None:
+		self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+		self.sock.settimeout(5.0)
+		self.sock.connect(str(sock_path))
+		self.fp = self.sock.makefile("rwb", buffering=0)
+		self._recv()  # greeting
+		self.cmd("qmp_capabilities")
+
+	def _recv(self) -> dict:
+		while True:
+			line = self.fp.readline()
+			if not line:
+				raise EOFError("QMP closed")
+			msg = json.loads(line.decode("utf-8"))
+			if "event" not in msg:
+				return msg
+
+	def cmd(self, execute: str, **arguments: object) -> dict:
+		req: dict = {"execute": execute}
+		if arguments:
+			req["arguments"] = arguments
+		self.fp.write((json.dumps(req) + "\n").encode("utf-8"))
+		return self._recv()
+
+	def screenshot(self, path: Path) -> None:
+		self.cmd("screendump", filename=str(path), format="png")
+
+	def key(self, *qcodes: str) -> None:
+		self.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in qcodes])
+
+	def mouse_rel(self, dx: int, dy: int) -> None:
+		events = []
+		if dx != 0:
+			events.append({"type": "rel", "data": {"axis": "x", "value": dx}})
+		if dy != 0:
+			events.append({"type": "rel", "data": {"axis": "y", "value": dy}})
+		if events:
+			self.cmd("input-send-event", events=events)
+
+	def mouse_btn(self, button: str, down: bool) -> None:
+		self.cmd("input-send-event", events=[{"type": "btn", "data": {"button": button, "down": down}}])
+
+	def quit(self) -> None:
+		try:
+			self.cmd("quit")
+		except Exception:
+			pass
+		try:
+			self.sock.close()
+		except Exception:
+			pass
+
+
+def main() -> int:
+	ap = argparse.ArgumentParser()
+	ap.add_argument("disk", type=Path, nargs="?", default=None, help="Optional IDE disk image (index=0)")
+	ap.add_argument("--usb-disk", type=Path, default=None, help="Optional USB mass storage disk image")
+	ap.add_argument("--arc-setup", type=int, default=0, help="If >0, select 'Start Windows NT Setup' in ARC menu at this second")
+	ap.add_argument("--case-dir", type=Path, default=Path("/tmp/nt5_qemu"))
+	ap.add_argument("--seconds", type=int, default=35)
+	ap.add_argument("--mem", type=int, default=512)
+	ap.add_argument("--boot-iso", type=Path, default=BOOT_ISO)
+	ap.add_argument("--cpu", default="", help="Optional QEMU -cpu model (e.g. 750 for G3)")
+	ap.add_argument("--shots", default="10,16,22,30", help="Comma-separated screenshot timestamps")
+	ap.add_argument("--gdb", type=int, default=0, help="Optional GDB TCP port (0 = disabled)")
+	ap.add_argument("--test-input", type=int, default=0, help="If >0, send USB mouse/kbd events at this second")
+	ap.add_argument("--ati", action="store_true", help="Attach QEMU ati-vga Rage 128 Pro instead of default VGA")
+	args = ap.parse_args()
+
+	case = args.case_dir
+	case.mkdir(parents=True, exist_ok=True)
+	qmp_path = case / "qmp.sock"
+	qmp_path.unlink(missing_ok=True)
+	serial_path = case / "serial.log"
+	serial_path.unlink(missing_ok=True)
+	qemu_log = case / "qemu.log"
+
+	cmd = [
+		"qemu-system-ppc-nt",
+		"-M", "mac99,via=pmu",
+		"-m", str(args.mem),
+		"-display", "none",
+		"-qmp", f"unix:{qmp_path},server=on,wait=off",
+		"-serial", f"file:{serial_path}",
+	]
+	if args.ati:
+		cmd += ["-vga", "none", "-device", "ati-vga,model=rage128p,vgamem_mb=16,guest_hwcursor=on"]
+	if args.disk is not None:
+		cmd += ["-drive", f"file={args.disk},format=raw,if=ide,index=0"]
+	cmd += [
+		"-drive", f"file={args.boot_iso},format=raw,media=cdrom,if=ide,index=2,readonly=on",
+		"-boot", "d",
+	]
+	if args.usb_disk is not None:
+		cmd += [
+			"-drive", f"if=none,id=usbstick,file={args.usb_disk},format=raw",
+			"-device", "usb-storage,drive=usbstick",
+		]
+	if args.cpu:
+		cmd += ["-cpu", args.cpu]
+	if args.gdb:
+		cmd += ["-gdb", f"tcp::127.0.0.1:{args.gdb}"]
+
+	print(f"[qemu] launching: {' '.join(cmd)}")
+	proc = subprocess.Popen(cmd, stdout=open(qemu_log, "w"), stderr=subprocess.STDOUT)
+
+	qmp: SimpleQmp | None = None
+	try:
+		for _ in range(100):
+			if qmp_path.exists():
+				break
+			time.sleep(0.1)
+		qmp = SimpleQmp(qmp_path)
+
+		shot_times = {int(s) for s in args.shots.split(",") if s.strip()} | {args.seconds - 1}
+		for sec in range(1, args.seconds + 1):
+			time.sleep(1)
+			if proc.poll() is not None:
+				print(f"[qemu] exited early with code {proc.returncode}")
+				break
+			if args.arc_setup > 0 and sec == args.arc_setup:
+				print(f"[qemu] t={sec}s selecting 'Start Windows NT Setup' in ARC menu...")
+				# When no NVRAM boot entries exist: 0=Run a program, 1=Run Setup, 2=Start Windows NT Setup.
+				for k in ("down", "down", "ret"):
+					qmp.key(k)
+					time.sleep(0.25)
+			if args.test_input > 0 and sec == args.test_input:
+				print(f"[qemu] t={sec}s injecting USB keyboard + mouse test events...")
+				# Type into the focused EDIT box first.
+				for k in ("h", "e", "l", "l", "o", "spc", "x", "p"):
+					qmp.key(k)
+					time.sleep(0.08)
+				# Slam mouse to top-left (0,0), then move in small steps (below XP accel threshold)
+				# to Refresh Info button (~190, 442 on 800x600).
+				for _ in range(16):
+					qmp.mouse_rel(-80, -80)
+					time.sleep(0.02)
+				# Small 5px steps scaled by ~1.22 for XP default pointer curve.
+				for _ in range(47):
+					qmp.mouse_rel(5, 0)
+					time.sleep(0.015)
+				for _ in range(100):
+					qmp.mouse_rel(0, 5)
+					time.sleep(0.015)
+				qmp.mouse_btn("left", True)
+				time.sleep(0.1)
+				qmp.mouse_btn("left", False)
+				time.sleep(0.25)
+				qmp.mouse_btn("left", True)
+				time.sleep(0.1)
+				qmp.mouse_btn("left", False)
+				time.sleep(0.3)
+				# Move right to About XP PPC button (~320, 442) and click!
+				for _ in range(32):
+					qmp.mouse_rel(5, 0)
+					time.sleep(0.015)
+				qmp.mouse_btn("left", True)
+				time.sleep(0.1)
+				qmp.mouse_btn("left", False)
+			if sec in shot_times:
+				shot = case / f"t{sec:02d}.png"
+				try:
+					qmp.screenshot(shot)
+					print(f"[qemu] t={sec}s screenshot -> {shot}")
+				except Exception as e:
+					print(f"[qemu] screenshot failed at t={sec}s: {e}")
+			if sec % 5 == 0 and serial_path.exists():
+				sz = serial_path.stat().st_size
+				print(f"[qemu] t={sec}s serial.log = {sz} bytes")
+		try:
+			regs = qmp.cmd("human-monitor-command", **{"command-line": "info registers"})
+			reg_txt = regs.get("return", "")
+			print("\n=== QEMU info registers ===")
+			print(reg_txt)
+			for line in reg_txt.splitlines():
+				if line.startswith("GPR00 "):
+					parts = line.split()
+					if len(parts) >= 3:
+						sp = int(parts[2], 16)
+						if 0x80000000 <= sp < 0x90000000:
+							phys_sp = sp & 0x1FFFFFFF
+							stk = qmp.cmd("human-monitor-command", **{"command-line": f"xp /64wx 0x{phys_sp:x}"})
+							print(f"\n=== Stack dump @ VA 0x{sp:08x} (PA 0x{phys_sp:08x}) ===")
+							print(stk.get("return", ""))
+		except Exception as e:
+			print(f"[qemu] info registers failed: {e}")
+	finally:
+		if qmp is not None:
+			qmp.quit()
+		try:
+			proc.wait(timeout=10)
+		except subprocess.TimeoutExpired:
+			proc.kill()
+
+	if serial_path.exists():
+		print("\n=== serial.log ===")
+		print(serial_path.read_text(errors="replace"))
+	else:
+		print("\n[qemu] no serial.log created")
+	return 0
+
+
+if __name__ == "__main__":
+	sys.exit(main())
