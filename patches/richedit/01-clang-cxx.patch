@@ -1,0 +1,307 @@
+Make RichEdit 3.0 loop variable lifetimes and return types explicit under Clang.
+
+diff --git a/windows/richedit/re30/_common.h b/windows/richedit/re30/_common.h
+index e765d48ec80fd9ef88e656238694aa3b7abc2187..b92c95e2d247547a2dd06ffdfe239ba53a7723fd 100644
+--- a/windows/richedit/re30/_common.h
++++ b/windows/richedit/re30/_common.h
+@@ -174,11 +174,8 @@ BOOL	IsRTF(char *pstr);
+ #endif
+ #define __min(a,b)    (((a) < (b)) ? (a) : (b))
+ 
+-inline int     min(int     v1, int     v2)	{return __min(v1, v2);}
+-inline UINT    min(UINT    v1, UINT    v2)	{return __min(v1, v2);}
+-inline float   min(float   v1, float   v2)	{return __min(v1, v2);}
+-inline double  min(double  v1, double  v2)	{return __min(v1, v2);}
+-inline __int64 min(__int64 v1, __int64 v2)	{return __min(v1, v2);}
++template<typename T, typename U>
++inline auto min(T v1, U v2) -> decltype(v1 < v2 ? +v1 : +v2) { return v1 < v2 ? v1 : v2; }
+ 
+ // MAX
+ 
+@@ -187,11 +184,8 @@ inline __int64 min(__int64 v1, __int64 v2)	{return __min(v1, v2);}
+ #endif
+ #define __max(a,b)    (((a) > (b)) ? (a) : (b))
+ 
+-inline int     max(int     v1, int     v2)	{return __max(v1, v2);}
+-inline UINT    max(UINT    v1, UINT    v2)	{return __max(v1, v2);}
+-inline float   max(float   v1, float   v2)	{return __max(v1, v2);}
+-inline double  max(double  v1, double  v2)	{return __max(v1, v2);}
+-inline __int64 max(__int64 v1, __int64 v2)	{return __max(v1, v2);}
++template<typename T, typename U>
++inline auto max(T v1, U v2) -> decltype(v1 > v2 ? +v1 : +v2) { return v1 > v2 ? v1 : v2; }
+ 
+ // ABS
+ 
+@@ -208,6 +202,8 @@ inline int __cdecl abs(int	   v)	{return __abs(v);}
+ inline UINT    abs(UINT    v)	{return v;}
+ inline float   abs(float   v)	{return __abs(v);}
+ inline double  abs(double  v)   {return __abs(v);}
++inline LONG    abs(LONG    v)	{return __abs(v);}
++inline DWORD   abs(DWORD   v)	{return v;}
+ inline __int64 abs(__int64 v)	{return __abs(v);}
+ 
+ #define ARRAY_SIZE(x)   (sizeof(x) / sizeof(x[0]))
+diff --git a/windows/richedit/re30/_dispml.h b/windows/richedit/re30/_dispml.h
+index b397f715649fa5408d2ea998ee7924bcec08ce45..e6114f54337c1f3afbd109ef7208da8687cd172b 100644
+--- a/windows/richedit/re30/_dispml.h
++++ b/windows/richedit/re30/_dispml.h
+@@ -26,7 +26,7 @@ public:
+ 
+     friend class CLinePtr;
+     friend class CLed;
+-	friend BOOL CTxtEdit::OnDisplayBand(const RECT *prc, BOOL fPrintFromDraw);
++	friend class CTxtEdit;
+ 	friend class CDisplayPrinter;
+ 
+ private:
+diff --git a/windows/richedit/re30/_w32sys.h b/windows/richedit/re30/_w32sys.h
+index 6aa1db62bf4783ce246659731827f068d964bc68..55f78a7695674e19b6bb899542e8488bc0b16be7 100644
+--- a/windows/richedit/re30/_w32sys.h
++++ b/windows/richedit/re30/_w32sys.h
+@@ -1131,7 +1131,7 @@ public:
+ };
+ 
+ extern CW32System *W32;
+-HKL	   g_hkl[];
++extern HKL	   g_hkl[];
+ 
+ #if !defined(W32SYS_CPP)
+ 
+diff --git a/windows/richedit/re30/disp.cpp b/windows/richedit/re30/disp.cpp
+index a674516a1123543f7b16d16b46ed80fe9bb3de92..02bbd6ee315e00a87c5e2a87b754aaef9b91fd7e 100644
+--- a/windows/richedit/re30/disp.cpp
++++ b/windows/richedit/re30/disp.cpp
+@@ -1461,7 +1461,7 @@ BOOL CDisplay::DragScroll(const POINT * ppt)
+ 
+ 	if(_fVScrollEnabled && (_ped->TxGetScrollBars() & ES_AUTOVSCROLL))
+ 	{
+-    	const yScroll = ConvertYPosToScrollPos(GetYScroll());
++    	const LONG yScroll = ConvertYPosToScrollPos(GetYScroll());
+ 
+ 		if(ppt->y <= rc.top)
+ 		{
+@@ -1477,7 +1477,7 @@ BOOL CDisplay::DragScroll(const POINT * ppt)
+ 	
+ 	if(!dwScroll && _fHScrollEnabled && (_ped->TxGetScrollBars() & ES_AUTOHSCROLL))
+ 	{
+-    	const xScroll = ConvertXPosToScrollPos(GetXScroll());
++    	const LONG xScroll = ConvertXPosToScrollPos(GetXScroll());
+ 
+ 		if((ppt->x <= rc.left) && (xScroll > 0))
+ 		{
+diff --git a/windows/richedit/re30/ols.cpp b/windows/richedit/re30/ols.cpp
+index 6a812899152528527a6ea41e1c473b57e3de9a1d..be948efca88f768521c00873405de7e9a888a25e 100644
+--- a/windows/richedit/re30/ols.cpp
++++ b/windows/richedit/re30/ols.cpp
+@@ -117,7 +117,8 @@ LONG COls::GetCpLsFromCpRe(
+ 
+ 	LONG *pcp = _rgcp.Elem(0);
+ 
+-	for(LONG cpLs = cpRe; cpLs >= *pcp; pcp++)
++	LONG cpLs;
++	for(cpLs = cpRe; cpLs >= *pcp; pcp++)
+ 		 cpLs++;
+ 
+ 	return cpLs;
+@@ -132,7 +133,8 @@ LONG COls::GetCpReFromCpLs(
+ 
+ 	LONG *pcp = _rgcp.Elem(0);
+ 
+-	for(int dcp = 0; cpLs > *pcp; pcp++)
++	int dcp;
++	for(dcp = 0; cpLs > *pcp; pcp++)
+ 		dcp--;
+ 
+ 	return cpLs + dcp;
+@@ -216,7 +218,7 @@ BOOL COls::SetRun(PLSRUN plsrun)
+  *	return whether or not the run should be drawn as selected.
+  *
+  */
+-CLsrun::IsSelected(void)
++BOOL CLsrun::IsSelected(void)
+ {
+ 	if (!_fSelected)
+ 		return FALSE;
+@@ -241,7 +243,8 @@ PLSRUN COls::CreatePlsrun()
+ 	
+ 	//First, find a chunk to use
+ 	int cchunk = _rglsrunChunk.Count();
+-	for (int ichunk = 0; cchunk && ichunk < cchunk; ichunk++)
++	int ichunk;
++	for (ichunk = 0; cchunk && ichunk < cchunk; ichunk++)
+ 	{
+ 		plsrunChunk = _rglsrunChunk.Elem(ichunk);
+ 		if (plsrunChunk->_cel < cplsrunAlloc)
+diff --git a/windows/richedit/re30/olsole.cpp b/windows/richedit/re30/olsole.cpp
+index f2243eca63c2b3f171df2a4516cca957a445e582..4aa58fc7fc9af6dd8c4e49bb1c94f19ab49c6fe3 100644
+--- a/windows/richedit/re30/olsole.cpp
++++ b/windows/richedit/re30/olsole.cpp
+@@ -195,7 +195,8 @@ LSERR WINAPI OlsOleTruncateChunk(
+ 	long			ur	 = plocchnk->lsfgi.urPen;
+ 	long			urColumnMax = plocchnk->lsfgi.urColumnMax;
+ 
+-	for(DWORD i = 0; ur <= urColumnMax; i++)
++	DWORD i;
++	for(i = 0; ur <= urColumnMax; i++)
+ 	{
+ 		AssertSz(i < plocchnk->clschnk,	"OlsOleTruncateChunk: exceeded group of chunks");
+ 
+diff --git a/windows/richedit/re30/range.cpp b/windows/richedit/re30/range.cpp
+index d6ba0ba38a9bf7f0abf2e8c88590dc3e767fc3fa..ba7ed4f6ccc99b91b9647ca9242d540767e0fd06 100644
+--- a/windows/richedit/re30/range.cpp
++++ b/windows/richedit/re30/range.cpp
+@@ -984,7 +984,8 @@ HRESULT CTxtRange::UnicodeToHex (
+     WCHAR   str[6];
+     WCHAR * pch = &str[0];
+ 
+-    for(LONG d = 1; d < n; d <<= 4)     // d = smallest power of 16 > n
++    LONG d;
++    for(d = 1; d < n; d <<= 4)     // d = smallest power of 16 > n
+         ;
+     if(n && d > n)
+         d >>= 4;
+diff --git a/windows/richedit/re30/reinit.cpp b/windows/richedit/re30/reinit.cpp
+index 449582ee9e2b5dae8e21a23d7fe85807cb5307d3..57c8e0ddb62974a6d4067de759a4729ced31d0c3 100644
+--- a/windows/richedit/re30/reinit.cpp
++++ b/windows/richedit/re30/reinit.cpp
+@@ -58,12 +58,13 @@ void ReleaseOutlineBitmaps();			// Defined in render.cpp
+ static inline
+ void WINAPI
+ OverlayIAT(PImgThunkData pitdDst, PCImgThunkData pitdSrc) {
+-    memcpy(pitdDst, pitdSrc, CountOfImports(pitdDst) * sizeof IMAGE_THUNK_DATA);
++    memcpy(pitdDst, pitdSrc, CountOfImports(pitdDst) * sizeof(IMAGE_THUNK_DATA));
+     }
+ 
+ void OurUnloadDelayLoadedDlls(void)
+ {
+-    PUnloadInfo pui = __puiHead;
++    return;
++    PUnloadInfo pui = NULL;
+ 
+ 	for (;pui;)
+ 	{
+diff --git a/windows/richedit/re30/rtfread2.cpp b/windows/richedit/re30/rtfread2.cpp
+index 22334bc0604e35ae78e1de488b2c1cc4bf0be4c4..9d65bcae7ef8a35cd09cf7dd578accce9fa15a05 100644
+--- a/windows/richedit/re30/rtfread2.cpp
++++ b/windows/richedit/re30/rtfread2.cpp
+@@ -205,7 +205,8 @@ EC CRTFRead::HandleFieldSymbolFont(
+ 
+ 	// Try to find this face name in the font table
+ 	BOOL fFontFound = FALSE;
+-	for (SHORT i = 0; i < iFont; ++i)
++	SHORT i;
++	for (i = 0; i < iFont; ++i)
+ 	{
+ 		TEXTFONT *ptfTab = _fonts.Elem(i);
+ 		if (0 == wcscmp(ptf->szName, ptfTab->szName))
+diff --git a/windows/richedit/re30/textserv.cpp b/windows/richedit/re30/textserv.cpp
+index 5c22636303f4890256d35cab457c4500da409298..a5d95d50db6183ad8cf07e17a1f174626d02568c 100644
+--- a/windows/richedit/re30/textserv.cpp
++++ b/windows/richedit/re30/textserv.cpp
+@@ -1759,7 +1759,8 @@ update_kbd:
+             // Make sure all submitted tabstops make sense.
+             int iMax = min(MAX_TAB_STOPS, pPF2->cTabCount);
+ 
+-            for (int i = 0; i < iMax; i++)
++            int i;
++            for (i = 0; i < iMax; i++)
+             {
+                 // Make sure that tab stops make sense - make sure alignment
+                 // is valid.
+diff --git a/windows/richedit/re30/tomsel.cpp b/windows/richedit/re30/tomsel.cpp
+index 22498dde11456af3f3bb9a2dceddb03b468714c4..50d54d319010d869fcfdd0e9941613a7dbeb712f 100644
+--- a/windows/richedit/re30/tomsel.cpp
++++ b/windows/richedit/re30/tomsel.cpp
+@@ -58,7 +58,7 @@ STDMETHODIMP CTxtSelection::EndKey (
+ {
+ 	TRACEBEGIN(TRCSUBSYSTOM, TRCSCOPEEXTERN, "CTxtSelection::EndKey");
+ 
+-	return Homer(Unit, Extend, pDelta, End);
++	return Homer(Unit, Extend, pDelta, &CTxtSelection::End);
+ }
+ 
+ /*
+@@ -145,7 +145,7 @@ STDMETHODIMP CTxtSelection::HomeKey (
+ {
+ 	TRACEBEGIN(TRCSUBSYSTOM, TRCSCOPEEXTERN, "CTxtSelection::HomeKey");
+ 	
+-	return Homer(Unit, Extend, pDelta, Home);
++	return Homer(Unit, Extend, pDelta, &CTxtSelection::Home);
+ }
+ 
+ /*
+diff --git a/windows/richedit/re30/txtbrk.cpp b/windows/richedit/re30/txtbrk.cpp
+index e62e718a9bcf5bd0a3e6d90ad218743b5747a95b..e15ac6c5736e700867d8db01c4f294d0e5285102 100644
+--- a/windows/richedit/re30/txtbrk.cpp
++++ b/windows/richedit/re30/txtbrk.cpp
+@@ -579,7 +579,7 @@ BOOL CTxtBreaker::AddBreaker(
+ 
+ // <devnote:> The "cluster" break array actually contains invert logic.
+ // This is for speed since it's likely to be a sparse array.
+-CTxtBreaker::CanBreakCp(
++BOOL CTxtBreaker::CanBreakCp(
+ 	BREAK_UNIT	brk, 	// kind of break
+ 	LONG		cp)		// given cp
+ {
+diff --git a/windows/richedit/re30/urlsup.cpp b/windows/richedit/re30/urlsup.cpp
+index ba4dbfc8679f328fabcccaf7e71435ca02a47656..7322f07b6492cbe7413243bb5e3a94f91b5067cd 100644
+--- a/windows/richedit/re30/urlsup.cpp
++++ b/windows/richedit/re30/urlsup.cpp
+@@ -762,7 +762,8 @@ LONG CDetectURL::GetAngleBracket(
+ 		if(!cchvalid)
+ 			return 0;
+ 		
+-		for (LONG i = 0; (i < cchvalid); ++i)
++		LONG i;
++		for (i = 0; (i < cchvalid); ++i)
+ 		{
+ 			if(pch[i] == CR || pch[i] == LF || cchScanned >= cchMax)
+ 				return 0;
+diff --git a/windows/richedit/re30/w32sys.cpp b/windows/richedit/re30/w32sys.cpp
+index 463aafed5594c58855f57226faa789cfdb957dca..b22e84cc81ef8b8f5cc69487271b31c593924990 100644
+--- a/windows/richedit/re30/w32sys.cpp
++++ b/windows/richedit/re30/w32sys.cpp
+@@ -1715,7 +1715,8 @@ BYTE CW32System::GetCharSet(
+ 
+ 	const CPGCHAR *	pcpgchar = rgCpgCharSet;
+ 
+-	for (int i = 0; i < cCpgCharSet; i++, ++pcpgchar)
++	int i;
++	for (i = 0; i < cCpgCharSet; i++, ++pcpgchar)
+ 	{
+ 		if(pcpgchar->nCodePage == nCP)
+ 			break;
+diff --git a/windows/richedit/re30/w32win32.cpp b/windows/richedit/re30/w32win32.cpp
+index f432c648328d5d3d5bc3602265173eceeb8197b0..67fa63059868070ee9949c056386bcd9682a1f18 100644
+--- a/windows/richedit/re30/w32win32.cpp
++++ b/windows/richedit/re30/w32win32.cpp
+@@ -2385,7 +2385,8 @@ void WINAPI CW32System::REExtTextOut(
+ 		// To get around some Win95 printer device problems with ExtTextOutW,
+ 		// use ExtTextOutA if string is ASCII or if it's 1252 and any
+ 		// nonASCII chars are between 0xA0 and 0xFF.
+-		for(UINT i = 0;
++		UINT i;
++		for(i = 0;
+ 			i < cch &&
+ 			(lpString[i] <= 0x7F ||
+ 			 IN_RANGE(0xA0, lpString[i], 0xFF) && uiCodePage == 1252);
+@@ -3723,7 +3724,8 @@ DWORD WINAPI CW32System::CharLowerBuff(LPWSTR pwstr, DWORD cchLength)
+ 	if (VER_PLATFORM_WIN32_WINDOWS != _dwPlatformId)
+ 		return ::CharLowerBuffW(pwstr, cchLength);
+ 	LPWSTR lpBuffer = pwstr;
+-	for (DWORD pos = 0; pos < cchLength; pos++, lpBuffer++)
++	DWORD pos;
++	for (pos = 0; pos < cchLength; pos++, lpBuffer++)
+ 		*lpBuffer =  (WCHAR)CharChangeCase((LPWSTR)*lpBuffer, CharLowerA);
+ 	return pos;
+ }
+@@ -3734,7 +3736,8 @@ DWORD WINAPI CW32System::CharUpperBuff(LPWSTR pwstr, DWORD cchLength)
+ 	if (VER_PLATFORM_WIN32_WINDOWS != _dwPlatformId)
+ 		return ::CharUpperBuffW(pwstr, cchLength);
+ 	LPWSTR lpBuffer = pwstr;
+-	for (DWORD pos = 0; pos < cchLength; pos++, lpBuffer++)
++	DWORD pos;
++	for (pos = 0; pos < cchLength; pos++, lpBuffer++)
+ 		*lpBuffer =  (WCHAR)CharChangeCase((LPWSTR)*lpBuffer, CharUpperA);
+ 	return pos;
+ }

@@ -1,0 +1,99 @@
+diff --git a/shell/comctl32/v6/combo.h b/shell/comctl32/v6/combo.h
+index 79cff8767357047fe09a82af69846497fcd48118..cd3997b702b7a27d7621f8fc7414b749aba26991 100644
+--- a/shell/comctl32/v6/combo.h
++++ b/shell/comctl32/v6/combo.h
+@@ -151,7 +151,7 @@ VOID    ComboBox_InternalUpdateEditWindow(PCBOX, HDC);
+ // Defined in comboini.c
+ LONG    ComboBox_NcCreateHandler(PCBOX, HWND);
+ LRESULT ComboBox_CreateHandler(PCBOX, HWND);
+-VOID    ComboBox_NcDestroyHandler(PWND, PCBOX);
++VOID    ComboBox_NcDestroyHandler(HWND, PCBOX);
+ VOID    ComboBox_SetFontHandler(PCBOX, HANDLE, BOOL);
+ LONG    ComboBox_SetEditItemHeight(PCBOX, int);
+ VOID    ComboBox_SizeHandler(PCBOX);
+diff --git a/shell/comctl32/v6/edit.h b/shell/comctl32/v6/edit.h
+index 2b6659fc1d32e2af32c01a06b76f6ade6bf79208..1e69e6909f014046cd184be25613c7fc044fd2f3 100644
+--- a/shell/comctl32/v6/edit.h
++++ b/shell/comctl32/v6/edit.h
+@@ -423,7 +423,7 @@ ICH     Edit_AdjustIchNext(PED, LPSTR, ICH);
+ VOID    Edit_UpdateFormat(PED, DWORD, DWORD);
+ BOOL    Edit_IsFullWidth(DWORD,WCHAR);
+ 
+-__inline LRESULT Edit_ShowBalloonTipWrap(HWND, DWORD, DWORD, DWORD);
++LRESULT Edit_ShowBalloonTipWrap(HWND, DWORD, DWORD, DWORD);
+ 
+ 
+ //
+diff --git a/shell/comctl32/v6/image.h b/shell/comctl32/v6/image.h
+index aa8953e0b9fbff38f11d5d01393f6d69d525084e..76cd687b7e37a8a052a549147a1ff42303540057 100644
+--- a/shell/comctl32/v6/image.h
++++ b/shell/comctl32/v6/image.h
+@@ -72,7 +72,7 @@ typedef struct _ILFILEHEADER
+ 
+ 
+ 
+-#include "../CommonImageList.h"
++#include "commonimagelist.h"
+ 
+ class CImageList : public CImageListBase, 
+                    public IImageList, 
+diff --git a/shell/comctl32/v6/listview.h b/shell/comctl32/v6/listview.h
+index 645682baf3b881b637eb542e1f7a11d27f3eaf80..a77c22b5bbd370b3fc24720c59700bc9b2cca3e2 100644
+--- a/shell/comctl32/v6/listview.h
++++ b/shell/comctl32/v6/listview.h
+@@ -780,7 +780,7 @@ BOOL ListView_OnSetColumn(LV* plv, int iCol, const LV_COLUMN* pcol);
+ BOOL ListView_ROnEnsureVisible(LV* plv, int i, BOOL fPartialOK);
+ void ListView_RInitialize(LV* plv, BOOL fInval);
+ BOOL ListView_OnGetSubItemRect(LV* plv, int i, LPRECT lprc);
+-int ListView_RYHitTest(plv, cy);
++int ListView_RYHitTest(LV* plv, int cy);
+ 
+ BOOL ListView_SetSubItem(LV* plv, const LV_ITEM* plvi);
+ void ListView_RAfterRedraw(LV* plv, HDC hdc);
+diff --git a/shell/comctl32/v6/pager.h b/shell/comctl32/v6/pager.h
+index bd635314b29d987bb28dba83bfe60dd0ff4ee061..327b1f4a3bf517f321aa293b898e6de918399775 100644
+--- a/shell/comctl32/v6/pager.h
++++ b/shell/comctl32/v6/pager.h
+@@ -43,7 +43,7 @@ protected:
+     void _GetChildSize();
+     RECT _GetButtonRect(int iButton);
+     void _OnMouseLeave();
+-    inline _GetButtonSize();
++    inline int _GetButtonSize();
+     DWORD  _GetButtonState(int iButton);
+     void _OnTimer(UINT id);
+     LRESULT _DragCallback(HWND hwnd, UINT code, WPARAM wp, LPARAM lp);
+diff --git a/shell/comctl32/v6/rcids.h b/shell/comctl32/v6/rcids.h
+index e0bdf3ec5316a2bde2cd0f90a85b72c8b91ede3c..5f0bb9b6122dbd749645b27f1896a54c0daf75ef 100644
+--- a/shell/comctl32/v6/rcids.h
++++ b/shell/comctl32/v6/rcids.h
+@@ -4,11 +4,11 @@
+ 
+ /* System MenuHelp
+  */
+-#define MH_SYSMENU      (0x8000U - MINSYSCOMMAND)
+-#define IDS_SYSMENU     (MH_SYSMENU-16)
+-#define IDS_HEADER      (MH_SYSMENU-15)
+-#define IDS_HEADERADJ   (MH_SYSMENU-14)
+-#define IDS_TOOLBARADJ  (MH_SYSMENU-13)
++#define MH_SYSMENU      (0x8000 - MINSYSCOMMAND)
++#define IDS_SYSMENU     0x8FF0
++#define IDS_HEADER      0x8FF1
++#define IDS_HEADERADJ   0x8FF2
++#define IDS_TOOLBARADJ  0x8FF3
+ 
+ /* Cursor ID's
+  */
+diff --git a/shell/comctl32/v6/usrctl32.h b/shell/comctl32/v6/usrctl32.h
+index b4a3803a2bebfde2d26306d34e3989b0fdcec740..b09d4d1789af3dd2b65758a82d27b0e883769628 100644
+--- a/shell/comctl32/v6/usrctl32.h
++++ b/shell/comctl32/v6/usrctl32.h
+@@ -72,7 +72,7 @@ typedef struct tagWW
+ //                                         C-D are reserved for window class designer.
+ //                                         E-F are reserved for WS_ styles.
+ //
+-// See windows\core\ntuser\inc\user.h definition of WND struct 
++// See windows\core\ntuser\inc\user.h definition of WND struct 
+ // See public\internal\windows\inc\wowuserp.h for WW struct
+ 
+ //

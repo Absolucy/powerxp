@@ -1,0 +1,164 @@
+Route local includes through the staged headers and use PowerPC function descriptors for tear-off dispatch.
+
+diff --git a/inetcore/mshtml/src/core/cdutil/tearoff.cxx b/inetcore/mshtml/src/core/cdutil/tearoff.cxx
+index 267d22b342e92ac79f3811118e5d7e95bb452813..1b0e4114937b213717f99180dcee7ccb4e00e4b9 100644
+--- a/inetcore/mshtml/src/core/cdutil/tearoff.cxx
++++ b/inetcore/mshtml/src/core/cdutil/tearoff.cxx
+@@ -486,6 +486,17 @@ BOOL g_fDoneTearoffCompression = FALSE;
+ DEBUG_TEAROFF_NOTE *g_pnoteFirst = NULL;
+ #endif
+ 
++extern "C" DWORD g_dwTearoffTlsOffset = 0;
++static void EnsureTearoffTls(void)
++{
++    if (!g_dwTearoffTlsOffset)
++    {
++        DWORD slot = TlsAlloc();
++        if (slot != TLS_OUT_OF_INDEXES && slot < 64)
++            g_dwTearoffTlsOffset = 0xE10 + slot * 4;
++    }
++}
++
+ HRESULT
+ CreateTearOffThunk(
+         void *      pvObject1,
+@@ -498,6 +509,7 @@ CreateTearOffThunk(
+         const IID * const * apIID,
+         void *      appropdescsInVtblOrder)
+ {
++    EnsureTearoffTls();
+     TEAROFF_THUNK * pthunk;
+ 
+     Assert(ppvThunk);
+diff --git a/inetcore/mshtml/src/core/include/always.h b/inetcore/mshtml/src/core/include/always.h
+index d93284bca1e7a1a49d2c48e9da35f70f38c1b3b8..6c253e086325e8a107d19f14144982d8e192e098 100644
+--- a/inetcore/mshtml/src/core/include/always.h
++++ b/inetcore/mshtml/src/core/include/always.h
+@@ -86,7 +86,7 @@
+ 
+ #ifndef X_CDUTIL_HXX_
+ #define X_CDUTIL_HXX_
+-#include "cdutil.hxx"
++#include <cdutil.hxx>
+ #endif
+ 
+ #ifndef X_CSTR_HXX_
+diff --git a/inetcore/mshtml/src/core/include/cdutil.hxx b/inetcore/mshtml/src/core/include/cdutil.hxx
+index 8c12fd7db4a0617e5b95954de47575bef57dd533..fdda32a40cc6a517a971137387ad81f005db9d49 100644
+--- a/inetcore/mshtml/src/core/include/cdutil.hxx
++++ b/inetcore/mshtml/src/core/include/cdutil.hxx
+@@ -1286,7 +1286,7 @@ HRESULT InitSurface();
+ 
+ #ifndef X_WINTOFF_HXX_
+ #define X_WINTOFF_HXX_
+-#include "wintoff.hxx"
++#include <wintoff.hxx>
+ #endif
+ 
+ #endif // !UNIX
+diff --git a/inetcore/mshtml/src/core/include/headers.hxx b/inetcore/mshtml/src/core/include/headers.hxx
+index 861468889af2a0f0e3ada2188c13699884c2cef3..200506d5e50121fd197d2709159f1772e1dcc3a3 100644
+--- a/inetcore/mshtml/src/core/include/headers.hxx
++++ b/inetcore/mshtml/src/core/include/headers.hxx
+@@ -12,5 +12,5 @@
+ 
+ #ifndef X_ALWAYS_H_
+ #define X_ALWAYS_H_
+-#include "always.h"
++#include <always.h>
+ #endif
+diff --git a/inetcore/mshtml/src/core/include/tearoff.hxx b/inetcore/mshtml/src/core/include/tearoff.hxx
+index a431d8fa18d897e11b9b8e1182ce5bf733aa106a..5ecdb6692cad0e883f7093ed21028bc3768bba80 100644
+--- a/inetcore/mshtml/src/core/include/tearoff.hxx
++++ b/inetcore/mshtml/src/core/include/tearoff.hxx
+@@ -33,7 +33,7 @@ struct TEAROFF_THUNK
+ asm TEAROFF_THUNK* GetThunk();
+ #endif
+ 
+-#if defined(_M_AMD64) || defined(_M_IA64)
++#if defined(_M_AMD64) || defined(_M_IA64) || defined(_M_PPC)
+     extern "C" void * _stdcall _GetTearoff();
+ #elif defined (UNIX)
+     extern "C" void * _GetTearoff();
+@@ -47,7 +47,7 @@ asm TEAROFF_THUNK* GetThunk();
+ {                               \
+     __asm mov pthunk, eax       \
+ }
+-#elif defined(_M_AMD64) || defined(_M_IA64) || defined(UNIX)
++#elif defined(_M_AMD64) || defined(_M_IA64) || defined(_M_PPC) || defined(UNIX)
+ #define GET_TEAROFF_THUNK           \
+     TEAROFF_THUNK *pthunk = (TEAROFF_THUNK *)_GetTearoff();
+ #elif defined(_MAC)
+diff --git a/inetcore/mshtml/src/core/include/wintoff.hxx b/inetcore/mshtml/src/core/include/wintoff.hxx
+index bb56d0f9237b3f60e54fcb12cb9ef9b5b552d97a..d34b15ca626e33addcd41ee9e12b66461286c2ff 100644
+--- a/inetcore/mshtml/src/core/include/wintoff.hxx
++++ b/inetcore/mshtml/src/core/include/wintoff.hxx
+@@ -17,7 +17,7 @@
+ 
+ // Ordinary tearoffs
+ 
+-#if defined(_M_AMD64) || defined(_M_IA64)
++#if defined(_M_AMD64) || defined(_M_IA64) || defined(_M_PPC)
+     extern "C" void * _stdcall _GetTearoff();
+ #endif
+ 
+@@ -68,9 +68,9 @@
+ 
+ #define BEGIN_TEAROFF_TABLE_SUB_(klass, subklass, itf)\
+     HRESULT (STDMETHODCALLTYPE  CVoid::*const klass::subklass::s_apfn##itf[])(void) = {\
+-    TEAROFF_METHOD (klass::subklass, klass::subklass::QueryInterface, klass::subklass::queryinterface, (REFIID, void **))\
+-    TEAROFF_METHOD_(klass::subklass, klass::subklass::AddRef, klass::subklass::addref, ULONG, ())\
+-    TEAROFF_METHOD_(klass::subklass, klass::subklass::Release, klass::subklass::release, ULONG, ())\
++    TEAROFF_METHOD (klass::subklass, QueryInterface, queryinterface, (REFIID, void **))\
++    TEAROFF_METHOD_(klass::subklass, AddRef, addref, ULONG, ())\
++    TEAROFF_METHOD_(klass::subklass, Release, release, ULONG, ())\
+ 
+ #define BEGIN_TEAROFF_TABLE_NAMED(klass, name)\
+     HRESULT (STDMETHODCALLTYPE  CVoid::*const klass::name[])(void) = {\
+@@ -79,19 +79,19 @@
+     };
+ 
+ #define _TEAROFF_METHOD(fn, FN, args)\
+-    (PFNTEAROFF)(HRESULT (STDMETHODCALLTYPE CVoid::*const)args)fn,
++    (PFNTEAROFF)(HRESULT (STDMETHODCALLTYPE CVoid::*const)args)&thisclass::fn,
+ 
+ #define _TEAROFF_METHOD_(fn, FN, ret, args)\
+-    (PFNTEAROFF)(ret (STDMETHODCALLTYPE CVoid::*const)args)fn,
++    (PFNTEAROFF)(ret (STDMETHODCALLTYPE CVoid::*const)args)&thisclass::fn,
+ 
+ #define TEAROFF_METHOD(klass, fn, FN, args)\
+-    (PFNTEAROFF)(HRESULT (STDMETHODCALLTYPE CVoid::*const)args)fn,
++    (PFNTEAROFF)(HRESULT (STDMETHODCALLTYPE CVoid::*const)args)&klass::fn,
+ 
+ #define TEAROFF_METHOD_(klass, fn, FN, ret, args)\
+-    (PFNTEAROFF)(ret (STDMETHODCALLTYPE CVoid::*const)args)fn,
++    (PFNTEAROFF)(ret (STDMETHODCALLTYPE CVoid::*const)args)&klass::fn,
+ 
+ #define TEAROFF_METHOD_SUB(klass, subklass, fn, FN, args)\
+-    TEAROFF_METHOD(klass::subklass, klass::subklass::fn, klass::subklass::FN, args)
++    TEAROFF_METHOD(klass::subklass, fn, FN, args)
+ 
+ #define TEAROFF_METHOD_NULL\
+     (PFNTEAROFF)NULL,
+@@ -195,7 +195,7 @@ int DeferDebugCheckTearoffTable(DEBUG_TEAROFF_NOTE *pnote, void *apfn, char *str
+ }
+ 
+ 
+-#elif !defined(UNIX) && (defined(_M_AMD64) || defined(_M_IA64))
++#elif !defined(UNIX) && (defined(_M_AMD64) || defined(_M_IA64) || defined(_M_PPC))
+ #define CONTEXTTHUNK_SETCONTEXT            \
+ {                                               \
+     pUnkContext = (IUnknown *)_GetTearoff();    \
+diff --git a/inetcore/mshtml/src/site/include/headers.hxx b/inetcore/mshtml/src/site/include/headers.hxx
+index 9678036ed7fe34a711d8bc7a3a5bb8b2d136a753..a0880a0da23b637ced5f6b4d4701175c8d7fb3c0 100644
+--- a/inetcore/mshtml/src/site/include/headers.hxx
++++ b/inetcore/mshtml/src/site/include/headers.hxx
+@@ -12,7 +12,7 @@
+ 
+ #ifndef X_ALWAYS_H_
+ #define X_ALWAYS_H_
+-#include "always.h"
++#include <always.h>
+ #endif
+ 
+ #ifndef X_MSHTMHST_H_

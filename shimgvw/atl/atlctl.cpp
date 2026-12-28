@@ -1,1 +1,0 @@
-/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT/public/sdk/inc/atl30/atlctl.cpp

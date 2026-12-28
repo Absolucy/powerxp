@@ -1,1 +1,0 @@
-drawglyphdata.hpp

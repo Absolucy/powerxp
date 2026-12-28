@@ -12,14 +12,15 @@ Builds:
 from __future__ import annotations
 
 import argparse
-import os
-import re
 import shlex
 import shutil
 import struct
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import prepare_sources
 
 WIN32_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = WIN32_DIR.parent
@@ -292,412 +293,16 @@ def write_if_changed(path: Path, text: str) -> None:
 		path.write_text(text)
 
 
-def replace_once(text: str, old: str, new: str, label: str) -> str:
-	if old not in text:
-		raise RuntimeError(f"Expected snippet not found for {label}: {old!r}")
-	if text.count(old) != 1:
-		raise RuntimeError(f"Snippet matched {text.count(old)} times for {label}: {old!r}")
-	return text.replace(old, new, 1)
-
-
-def write_overlay(src_path: Path, dst_rel: str, transform) -> Path:
-	dst_path = OVERLAY_DIR / dst_rel
-	original = src_path.read_text(errors="replace")
-	updated = transform(original)
-	if updated == original:
-		raise RuntimeError(f"Overlay transform made no changes to {dst_rel}")
-	write_if_changed(dst_path, updated)
-	return dst_path
-
-
-def generate_overlays() -> dict[str, Path]:
-	ov: dict[str, Path] = {}
-
-	# 0. inc/ntpsapi.h: match winnt.h:4773 (!defined(_PPC_) -> do not define WX86).
-	ov["inc/ntpsapi.h"] = write_overlay(
-		SRC_DIR / "public/sdk/inc/ntpsapi.h",
-		"inc/ntpsapi.h",
-		lambda t: replace_once(
-			t,
-			"#if !defined(_X86_) && !defined(_IA64_) && !defined(_AMD64_)\n#define WX86\n#endif",
-			"#if !defined(_X86_) && !defined(_IA64_) && !defined(_AMD64_) && !defined(_PPC_)\n#define WX86\n#endif",
-			"ntpsapi.h PPC WX86 guard",
-		),
-	)
-
-	# 0b. inc/SxsApi.h: case-preserving symlink for #include "SxsApi.h" on Linux.
-	sxsapi_link = OVERLAY_DIR / "inc/SxsApi.h"
-	sxsapi_target = (SRC_DIR / "public/internal/base/inc/sxsapi.h").resolve()
-	if not (sxsapi_link.is_symlink() and sxsapi_link.resolve() == sxsapi_target):
-		if sxsapi_link.is_symlink() or sxsapi_link.exists():
-			sxsapi_link.unlink()
-		sxsapi_link.symlink_to(sxsapi_target)
-	ov["inc/SxsApi.h"] = sxsapi_link
-
-	# 0c. inc/ntrtl.h: declare NlsMbCodePageTag/NlsMbOemCodePageTag as NTSYSAPI
-	# dllimport data so callers bind through __imp_* in ntdll.lib (DATA exports).
-	ov["inc/ntrtl.h"] = write_overlay(
-		SRC_DIR / "public/sdk/inc/ntrtl.h",
-		"inc/ntrtl.h",
-		lambda t: replace_once(
-			t,
-			"#ifdef _NTSYSTEM_\n"
-			"\n"
-			"#define NLS_MB_CODE_PAGE_TAG NlsMbCodePageTag\n"
-			"#define NLS_MB_OEM_CODE_PAGE_TAG NlsMbOemCodePageTag\n"
-			"\n"
-			"#else\n"
-			"\n"
-			"#define NLS_MB_CODE_PAGE_TAG (*NlsMbCodePageTag)\n"
-			"#define NLS_MB_OEM_CODE_PAGE_TAG (*NlsMbOemCodePageTag)\n"
-			"\n"
-			"#endif // _NTSYSTEM_\n"
-			"\n"
-			"extern BOOLEAN NLS_MB_CODE_PAGE_TAG;     // TRUE -> Multibyte CP, FALSE -> Singlebyte\n"
-			"extern BOOLEAN NLS_MB_OEM_CODE_PAGE_TAG; // TRUE -> Multibyte CP, FALSE -> Singlebyte",
-			"#ifdef _NTSYSTEM_\n"
-			"\n"
-			"#define NLS_MB_CODE_PAGE_TAG NlsMbCodePageTag\n"
-			"#define NLS_MB_OEM_CODE_PAGE_TAG NlsMbOemCodePageTag\n"
-			"extern BOOLEAN NLS_MB_CODE_PAGE_TAG;     // TRUE -> Multibyte CP, FALSE -> Singlebyte\n"
-			"extern BOOLEAN NLS_MB_OEM_CODE_PAGE_TAG; // TRUE -> Multibyte CP, FALSE -> Singlebyte\n"
-			"\n"
-			"#else\n"
-			"\n"
-			"extern __declspec(dllimport) BOOLEAN NlsMbCodePageTag;\n"
-			"extern __declspec(dllimport) BOOLEAN NlsMbOemCodePageTag;\n"
-			"#define NLS_MB_CODE_PAGE_TAG NlsMbCodePageTag\n"
-			"#define NLS_MB_OEM_CODE_PAGE_TAG NlsMbOemCodePageTag\n"
-			"\n"
-			"#endif // _NTSYSTEM_",
-			"ntrtl.h NlsMb* dllimport",
-		),
-	)
-
-	# 1. basesrv/srvsxs.c: include PPC in SxsSystemDefaultActivationContexts, and treat
-	# missing sxs.dll cleanly as no activation context so CreateProcessW succeeds without sxs.dll.
-	def patch_srvsxs(t: str) -> str:
-		t = replace_once(
-			t,
-			'    { NULL, RTL_CONSTANT_STRING(L"amd64"), PROCESSOR_ARCHITECTURE_AMD64 }\n};',
-			'    { NULL, RTL_CONSTANT_STRING(L"amd64"), PROCESSOR_ARCHITECTURE_AMD64 },\n'
-			'    { NULL, RTL_CONSTANT_STRING(L"ppc"), PROCESSOR_ARCHITECTURE_PPC }\n};',
-			"basesrv/srvsxs.c PPC arch entry",
-		)
-		t = replace_once(
-			t,
-			'    Status = BaseSrvSxsGetActivationContextGenerationFunction(&FunctionPointer, &Cookie);\n'
-			'    if (Status == STATUS_DLL_NOT_FOUND) {\n',
-			'    Status = BaseSrvSxsGetActivationContextGenerationFunction(&FunctionPointer, &Cookie);\n'
-			'    if (Status == STATUS_DLL_NOT_FOUND) {\n'
-			'        Status = (Struct->Flags & BASE_MSG_SXS_SYSTEM_DEFAULT_TEXTUAL_ASSEMBLY_IDENTITY_PRESENT)\n'
-			'            ? STATUS_SXS_SYSTEM_DEFAULT_ACTIVATION_CONTEXT_EMPTY\n'
-			'            : STATUS_SUCCESS;\n'
-			'        goto Exit;\n'
-			'    }\n'
-			'    if (0 && Status == STATUS_DLL_NOT_FOUND) {\n',
-			"basesrv/srvsxs.c optional sxs.dll fallback",
-		)
-		return t
-
-	ov["basesrv/srvsxs.c"] = write_overlay(
-		XP_ROOT / "base/win32/server/srvsxs.c",
-		"basesrv/srvsxs.c",
-		patch_srvsxs,
-	)
-
-	# 2. winnls/nls.h + string.c: remove redundant casts on lvalue sortkey/weight macros.
-	def patch_nls_h(t: str) -> str:
-		t = replace_once(
-			t,
-			"#define UNICODE_WT(pwt)           ( (WORD)(((PSORTKEY)(pwt))->UW.Unicode) )",
-			"#define UNICODE_WT(pwt)           ( ((PSORTKEY)(pwt))->UW.Unicode )",
-			"winnls/nls.h UNICODE_WT lvalue cast",
-		)
-		t = replace_once(
-			t,
-			"#define CASE_WT(pwt)              ( (BYTE)(((PSORTKEY)(pwt))->Case) )",
-			"#define CASE_WT(pwt)              ( ((PSORTKEY)(pwt))->Case )",
-			"winnls/nls.h CASE_WT lvalue cast",
-		)
-		t = replace_once(
-			t,
-			"#define GET_WT_FOUR(pwt)          ( (BYTE)(((PEXTRA_WT)(pwt))->Four) )\n"
-			"#define GET_WT_FIVE(pwt)          ( (BYTE)(((PEXTRA_WT)(pwt))->Five) )\n"
-			"#define GET_WT_SIX(pwt)           ( (BYTE)(((PEXTRA_WT)(pwt))->Six) )\n"
-			"#define GET_WT_SEVEN(pwt)         ( (BYTE)(((PEXTRA_WT)(pwt))->Seven) )",
-			"#define GET_WT_FOUR(pwt)          ( ((PEXTRA_WT)(pwt))->Four )\n"
-			"#define GET_WT_FIVE(pwt)          ( ((PEXTRA_WT)(pwt))->Five )\n"
-			"#define GET_WT_SIX(pwt)           ( ((PEXTRA_WT)(pwt))->Six )\n"
-			"#define GET_WT_SEVEN(pwt)         ( ((PEXTRA_WT)(pwt))->Seven )",
-			"winnls/nls.h GET_WT_* lvalue casts",
-		)
-		return t
-
-	ov["winnls/nls.h"] = write_overlay(
-		XP_ROOT / "base/win32/winnls/nls.h",
-		"winnls/nls.h",
-		patch_nls_h,
-	)
-	winnls_string_link = OVERLAY_DIR / "winnls/string.c"
-	winnls_string_target = (XP_ROOT / "base/win32/winnls/string.c").resolve()
-	if not (winnls_string_link.is_symlink() and winnls_string_link.resolve() == winnls_string_target):
-		if winnls_string_link.is_symlink() or winnls_string_link.exists():
-			winnls_string_link.unlink()
-		winnls_string_link.symlink_to(winnls_string_target)
-	ov["winnls/string.c"] = winnls_string_link
-
-	# 3. winnls/datetime.c: fix MSVC lvalue-cast += on AbsoluteDate.
-	ov["winnls/datetime.c"] = write_overlay(
-		XP_ROOT / "base/win32/winnls/datetime.c",
-		"winnls/datetime.c",
-		lambda t: replace_once(
-			t,
-			"    (LONG)AbsoluteDate += GetAdvanceHijriDate(dwFlags);",
-			"    AbsoluteDate = (DWORD)((LONG)AbsoluteDate + GetAdvanceHijriDate(dwFlags));",
-			"winnls/datetime.c AbsoluteDate lvalue cast",
-		),
-	)
-
-	# 4. ntcon/getset.c: remove stray trailing comma in CSR_MAKE_API_NUMBER.
-	ov["ntcon/getset.c"] = write_overlay(
-		XP_ROOT / "windows/core/ntcon/client/getset.c",
-		"ntcon/getset.c",
-		lambda t: replace_once(
-			t,
-			"CSR_MAKE_API_NUMBER( CONSRV_SERVERDLL_INDEX,\n"
-			"                                              ConsolepGetConsoleProcessList,\n"
-			"                                            ),",
-			"CSR_MAKE_API_NUMBER( CONSRV_SERVERDLL_INDEX,\n"
-			"                                              ConsolepGetConsoleProcessList\n"
-			"                                            ),",
-			"ntcon/getset.c trailing comma",
-		),
-	)
-
-	# 5. client/dllini.c: fix MSVC lvalue casts and signed/unsigned pointer differences.
-	def patch_dllini(t: str) -> str:
-		t = t.replace(
-			"            *((LPBYTE)lpStruct)++ = bStruct;",
-			"            *(LPBYTE)lpStruct = bStruct; lpStruct = (LPBYTE)lpStruct + 1;",
-		)
-		t = t.replace(
-			"        bStruct = *((LPBYTE)lpStruct)++;",
-			"        bStruct = *(LPBYTE)lpStruct; lpStruct = (LPBYTE)lpStruct + 1;",
-		)
-		t = replace_once(
-			t,
-			"                a->VariableName.Length = (USHORT)(s1 - a->VariableName.Buffer);",
-			"                a->VariableName.Length = (USHORT)((PCHAR)s1 - a->VariableName.Buffer);",
-			"client/dllini.c VariableName.Length ptr diff",
-		)
-		t = replace_once(
-			t,
-			"                a->ValueLength = (USHORT)(s - a->ValueBuffer);",
-			"                a->ValueLength = (USHORT)((PCHAR)s - a->ValueBuffer);",
-			"client/dllini.c ValueLength ptr diff",
-		)
-		t = replace_once(
-			t,
-			"                CurrentVariableLength = (ULONG)(s - (PCHAR)CurrentVariableStart);",
-			"                CurrentVariableLength = (ULONG)((PCHAR)s - (PCHAR)CurrentVariableStart);",
-			"client/dllini.c CurrentVariableLength ptr diff",
-		)
-		t = replace_once(
-			t,
-			"                ((PWCHAR)a->TextCurrent)++;",
-			"                a->TextCurrent = (PCHAR)((PWCHAR)a->TextCurrent + 1);",
-			"client/dllini.c BOM lvalue cast",
-		)
-		return t
-
-	ov["client/dllini.c"] = write_overlay(
-		XP_ROOT / "base/win32/client/dllini.c",
-		"client/dllini.c",
-		patch_dllini,
-	)
-
-	# 6. client/lmem.c: match winbase.h LPCVOID prototype for HeapValidate.
-	ov["client/lmem.c"] = write_overlay(
-		XP_ROOT / "base/win32/client/lmem.c",
-		"client/lmem.c",
-		lambda t: replace_once(
-			t,
-			"HeapValidate(\n    HANDLE hHeap,\n    DWORD dwFlags,\n    LPVOID lpMem\n    )\n{\n    return RtlValidateHeap( hHeap, dwFlags, lpMem );\n}",
-			"HeapValidate(\n    HANDLE hHeap,\n    DWORD dwFlags,\n    LPCVOID lpMem\n    )\n{\n    return RtlValidateHeap( hHeap, dwFlags, (PVOID)lpMem );\n}",
-			"client/lmem.c HeapValidate const",
-		),
-	)
-
-	# 7. client/toolhelp.c: match tlhelp32.h LPVOID prototype for Toolhelp32ReadProcessMemory.
-	ov["client/toolhelp.c"] = write_overlay(
-		XP_ROOT / "base/win32/client/toolhelp.c",
-		"client/toolhelp.c",
-		lambda t: replace_once(
-			t,
-			"Toolhelp32ReadProcessMemory(\n   IN DWORD th32ProcessID,\n   IN LPCVOID lpBaseAddress,\n   OUT PUCHAR lpBuffer,\n",
-			"Toolhelp32ReadProcessMemory(\n   IN DWORD th32ProcessID,\n   IN LPCVOID lpBaseAddress,\n   OUT LPVOID lpBuffer,\n",
-			"client/toolhelp.c Toolhelp32ReadProcessMemory prototype",
-		),
-	)
-
-	# 8. client/process.c: map IMAGE_FILE_MACHINE_POWERPC -> PROCESSOR_ARCHITECTURE_PPC and fix PUCHAR - PCHAR.
-	def patch_process(t: str) -> str:
-		t = replace_once(
-			t,
-			"        Ansi.Length = (USHORT)(s - Ansi.Buffer) + 1;",
-			"        Ansi.Length = (USHORT)((PCHAR)s - Ansi.Buffer) + 1;",
-			"client/process.c Ansi.Length ptr diff",
-		)
-		t = replace_once(
-			t,
-			"        case IMAGE_FILE_MACHINE_AMD64:\n"
-			"            a->ProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;\n"
-			"            break;\n",
-			"        case IMAGE_FILE_MACHINE_AMD64:\n"
-			"            a->ProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;\n"
-			"            break;\n\n"
-			"        case IMAGE_FILE_MACHINE_POWERPC:\n"
-			"            a->ProcessorArchitecture = PROCESSOR_ARCHITECTURE_PPC;\n"
-			"            break;\n",
-			"client/process.c PPC machine mapping",
-		)
-		return t
-
-	ov["client/process.c"] = write_overlay(
-		XP_ROOT / "base/win32/client/process.c",
-		"client/process.c",
-		patch_process,
-	)
-
-	# 9. client/sxs.c: add _PPC_ branch to BasepSxsGetProcessorArchitecture (avoids MS typo in #else).
-	ov["client/sxs.c"] = write_overlay(
-		XP_ROOT / "base/win32/client/sxs.c",
-		"client/sxs.c",
-		lambda t: replace_once(
-			t,
-			"#elif defined(_M_AMD64)\n"
-			"    Result = PROCESSOR_ARCHITECTURE_AMD64;\n",
-			"#elif defined(_M_AMD64)\n"
-			"    Result = PROCESSOR_ARCHITECTURE_AMD64;\n"
-			"#elif defined(_PPC_)\n"
-			"    Result = PROCESSOR_ARCHITECTURE_PPC;\n",
-			"client/sxs.c PPC arch",
-		),
-	)
-
-	# 10. client/updrsrc.h: remove redundant (ULONG) lvalue casts on DWORD export RVA fields.
-	ov["client/updrsrc.h"] = write_overlay(
-		XP_ROOT / "base/win32/client/updrsrc.h",
-		"client/updrsrc.h",
-		lambda t: replace_once(
-			t,
-			"        (ULONG)Exp.AddressOfFunctions += hdrdelta;\n"
-			"        (ULONG)Exp.AddressOfNames += hdrdelta;\n"
-			"        (ULONG)Exp.AddressOfNameOrdinals += hdrdelta;",
-			"        Exp.AddressOfFunctions += hdrdelta;\n"
-			"        Exp.AddressOfNames += hdrdelta;\n"
-			"        Exp.AddressOfNameOrdinals += hdrdelta;",
-			"client/updrsrc.h export RVA lvalue casts",
-		),
-	)
-
-	# 11. client/lcompat.c: enable portable C MulDiv on _PPC_.
-	ov["client/lcompat.c"] = write_overlay(
-		XP_ROOT / "base/win32/client/lcompat.c",
-		"client/lcompat.c",
-		lambda t: replace_once(
-			t,
-			"#if defined(_AMD64_) || defined(_IA64_)\n\nint\nWINAPI\nMulDiv (",
-			"#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)\n\nint\nWINAPI\nMulDiv (",
-			"client/lcompat.c PPC MulDiv",
-		),
-	)
-
-	# 8a. csrsrv/srvinit.c: load kernel32.dll inside csrss when running headless (no winsrv).
-	def patch_csrsrv_init(t: str) -> str:
-		return replace_once(
-			t,
-			"    Status = CsrParseServerCommandLine( argc, argv );\n",
-			"    Status = CsrParseServerCommandLine( argc, argv );\n"
-			"    if (NT_SUCCESS(Status) && CsrLoadedServerDll[3] == NULL) {\n"
-			"        UNICODE_STRING k32 = RTL_CONSTANT_STRING(L\"kernel32.dll\");\n"
-			"        PVOID hK32 = NULL;\n"
-			"        LdrLoadDll(NULL, NULL, &k32, &hK32);\n"
-			"    }\n",
-			"csrsrv headless kernel32 load",
-		)
-
-	ov["csrsrv/srvinit.c"] = write_overlay(XP_ROOT / "base/subsys/csr/server/srvinit.c", "csrsrv/srvinit.c", patch_csrsrv_init)
-
-	# 8b. csrsrv/apireqst.c: skip CsrConnectToUser() only when winsrv (slot 3) is not loaded.
-	def patch_csrsrv_apireqst(t: str) -> str:
-		return replace_once(
-			t,
-			"    while (!CsrConnectToUser()) {\n"
-			"        LARGE_INTEGER TimeOut;\n"
-			"\n"
-			"        //\n"
-			"        // The connect failed.  The best thing to do is sleep for\n"
-			"        // 30 seconds and retry the connect.  Clear the\n"
-			"        // initialized bit in the TEB so the retry can\n"
-			"        // succeed.\n"
-			"        //\n"
-			"\n"
-			"        Teb->Win32ClientInfo[0] = 0;\n"
-			"        TimeOut.QuadPart = Int32x32To64(30000, -10000);\n"
-			"        NtDelayExecution(FALSE, &TimeOut);\n"
-			"    }\n"
-			"    MyThread = Teb->CsrClientThread;\n",
-			"    if (CsrLoadedServerDll[3] != NULL) {\n"
-			"        while (!CsrConnectToUser()) {\n"
-			"            LARGE_INTEGER TimeOut;\n"
-			"            Teb->Win32ClientInfo[0] = 0;\n"
-			"            TimeOut.QuadPart = Int32x32To64(30000, -10000);\n"
-			"            NtDelayExecution(FALSE, &TimeOut);\n"
-			"        }\n"
-			"        MyThread = Teb->CsrClientThread;\n"
-			"    } else {\n"
-			"        AcquireProcessStructureLock();\n"
-			"        MyThread = CsrLocateThreadInProcess(NULL, &Teb->ClientId);\n"
-			"        ReleaseProcessStructureLock();\n"
-			"        if (MyThread) {\n"
-			"            Teb->CsrClientThread = MyThread;\n"
-			"        }\n"
-			"    }\n",
-			"csrsrv/apireqst.c guard CsrConnectToUser when winsrv absent",
-		)
-
-	ov["csrsrv/apireqst.c"] = write_overlay(
-		XP_ROOT / "base/subsys/csr/server/apireqst.c",
-		"csrsrv/apireqst.c",
-		patch_csrsrv_apireqst,
-	)
-
-	# 8c. csrsrv/srvloadr.c: allow CONSRV (slot 2) client connect to succeed as no-op ONLY when
-	# winsrv is not loaded (headless win32-base mode).
-	def patch_srvloadr(t: str) -> str:
-		return replace_once(
-			t,
-			"    if (CsrLoadedServerDll[ a->ServerDllIndex ] == NULL) {\n"
-			"        return( (ULONG)STATUS_INVALID_PARAMETER );\n"
-			"        }\n",
-			"    if (CsrLoadedServerDll[ a->ServerDllIndex ] == NULL) {\n"
-			"        if (a->ServerDllIndex == 2) {\n"
-			"            return( (ULONG)STATUS_SUCCESS );\n"
-			"        }\n"
-			"        return( (ULONG)STATUS_INVALID_PARAMETER );\n"
-			"        }\n",
-			"csrsrv/srvloadr.c allow headless CONSRV connect",
-		)
-
-	ov["csrsrv/srvloadr.c"] = write_overlay(
-		XP_ROOT / "base/subsys/csr/server/srvloadr.c",
-		"csrsrv/srvloadr.c",
-		patch_srvloadr,
-	)
-
-	return ov
+def generate_overlays(clean: bool = False) -> None:
+	# Keep the shared include path used by IE. Quoted includes in string.c
+	# must see the same NLS header as the patched conversion routines.
+	aliases = [
+		("inc/ntpsapi.h", "../public/sdk/inc/ntpsapi.h"),
+		("inc/ntrtl.h", "../@prepared/public/sdk/inc/ntrtl.h"),
+		("inc/SxsApi.h", str(SRC_DIR / "public/internal/base/inc/sxsapi.h")),
+		("base/win32/winnls/string.c", str(XP_ROOT / "base/win32/winnls/string.c")),
+	]
+	prepare_sources(BUILD_ROOT, XP_ROOT, OVERLAY_DIR, [], aliases, clean, layers=("win32-headers", "win32"))
 
 
 def include_flags(extra: list[Path] | None = None) -> list[str]:
@@ -810,7 +415,7 @@ def rel_or_abs(p: Path) -> str:
 		return str(p)
 
 
-def write_ninja(overlays: dict[str, Path], defs: dict[str, Path]) -> Path:
+def write_ninja(defs: dict[str, Path]) -> Path:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
 	LOCAL_LIB_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -899,20 +504,24 @@ def write_ninja(overlays: dict[str, Path], defs: dict[str, Path]) -> Path:
 			else:
 				rule = "cc"
 				flag_var = f"$cflags_{tag}"
-			lines.append(f"build {ninja_esc(obj_rel)}: {rule} {ninja_esc(str(src))}")
+			lines.append(f"build {ninja_esc(obj_rel)}: {rule} {ninja_esc(str(src))} | overlay.layers")
 			lines.append(f"  extra_flags = {flag_var}")
 		lines.append("")
 		return objs
 
+	def source(directory: Path, name: str) -> Path:
+		patched = OVERLAY_DIR / directory.relative_to(XP_ROOT) / name
+		return patched if patched.is_file() else directory / name
+
 	# 1. csrsrv.dll + csrsrv.lib
 	csrsrv_dir = XP_ROOT / "base/subsys/csr/server"
-	csrsrv_srcs = [overlays.get(f"csrsrv/{f}", csrsrv_dir / f) for f in CSRSRV_C_SRCS]
+	csrsrv_srcs = [source(csrsrv_dir, f) for f in CSRSRV_C_SRCS]
 	csrsrv_objs = emit_compile_group(
 		"csrsrv",
 		csrsrv_srcs,
 		["-D_CSRSRV_", "-D_NTDRIVER_"],
 		[
-			OVERLAY_DIR / "csrsrv",
+			OVERLAY_DIR / "base/subsys/csr/server",
 			csrsrv_dir,
 			XP_ROOT / "base/subsys/csr/inc",
 			XP_ROOT / "base/subsys/sm/inc",
@@ -931,7 +540,7 @@ def write_ninja(overlays: dict[str, Path], defs: dict[str, Path]) -> Path:
 
 	# 2. csrss.exe
 	csrss_srcs = [
-		overlays.get("csrss/csrss.c", XP_ROOT / "base/subsys/csr/csrss/csrss.c"),
+		source(XP_ROOT / "base/subsys/csr/csrss", "csrss.c"),
 		XP_ROOT / "base/urtl/startup.c",
 	]
 	csrss_objs = emit_compile_group(
@@ -939,7 +548,7 @@ def write_ninja(overlays: dict[str, Path], defs: dict[str, Path]) -> Path:
 		csrss_srcs,
 		["-ffreestanding", "-D_CSRSRV_"],
 		[
-			OVERLAY_DIR / "csrss",
+			OVERLAY_DIR / "base/subsys/csr/csrss",
 			XP_ROOT / "base/subsys/csr/csrss",
 			csrsrv_dir,
 			XP_ROOT / "base/subsys/csr/inc",
@@ -958,7 +567,7 @@ def write_ninja(overlays: dict[str, Path], defs: dict[str, Path]) -> Path:
 
 	# 3. basesrv.dll + basesrv.lib
 	basesrv_dir = XP_ROOT / "base/win32/server"
-	basesrv_srcs = [overlays.get(f"basesrv/{f}", basesrv_dir / f) for f in BASESRV_C_SRCS] + [
+	basesrv_srcs = [source(basesrv_dir, f) for f in BASESRV_C_SRCS] + [
 		PPC_DIR / "basesrv_guid.c",
 		PPC_DIR / "interlocked.c",
 	]
@@ -974,7 +583,7 @@ def write_ninja(overlays: dict[str, Path], defs: dict[str, Path]) -> Path:
 			"-D_NTDRIVER_",
 		],
 		[
-			OVERLAY_DIR / "basesrv",
+			OVERLAY_DIR / "base/win32/server",
 			basesrv_dir,
 			XP_ROOT / "base/win32/inc",
 			XP_ROOT / "windows/core/w32inc",
@@ -993,13 +602,13 @@ def write_ninja(overlays: dict[str, Path], defs: dict[str, Path]) -> Path:
 
 	# 4a. nlslib.lib (base/win32/winnls)
 	winnls_dir = XP_ROOT / "base/win32/winnls"
-	winnls_srcs = [overlays.get(f"winnls/{f}", winnls_dir / f) for f in WINNLS_C_SRCS]
+	winnls_srcs = [source(winnls_dir, f) for f in WINNLS_C_SRCS]
 	winnls_objs = emit_compile_group(
 		"winnls",
 		winnls_srcs,
 		["-DUNICODE", "-D_KERNEL32_"],
 		[
-			OVERLAY_DIR / "winnls",
+			OVERLAY_DIR / "base/win32/winnls",
 			winnls_dir,
 			XP_ROOT / "base/win32/inc",
 		],
@@ -1010,13 +619,13 @@ def write_ninja(overlays: dict[str, Path], defs: dict[str, Path]) -> Path:
 
 	# 4b. conlibk.lib (windows/core/ntcon/client)
 	ntcon_dir = XP_ROOT / "windows/core/ntcon/client"
-	ntcon_srcs = [overlays.get(f"ntcon/{f}", ntcon_dir / f) for f in NTCON_C_SRCS]
+	ntcon_srcs = [source(ntcon_dir, f) for f in NTCON_C_SRCS]
 	ntcon_objs = emit_compile_group(
 		"ntcon",
 		ntcon_srcs,
 		["-D_KERNEL32_", "-DFE_SB", "-DFE_IME"],
 		[
-			OVERLAY_DIR / "ntcon",
+			OVERLAY_DIR / "windows/core/ntcon/client",
 			ntcon_dir,
 			XP_ROOT / "windows/core/ntcon/inc",
 			XP_ROOT / "windows/core/w32inc",
@@ -1029,13 +638,13 @@ def write_ninja(overlays: dict[str, Path], defs: dict[str, Path]) -> Path:
 
 	# 4c. winlza.lib (base/win32/lz32/winlza)
 	winlza_dir = XP_ROOT / "base/win32/lz32/winlza"
-	winlza_srcs = [overlays.get(f"winlza/{f}", winlza_dir / f) for f in WINLZA_C_SRCS]
+	winlza_srcs = [source(winlza_dir, f) for f in WINLZA_C_SRCS]
 	winlza_objs = emit_compile_group(
 		"winlza",
 		winlza_srcs,
 		["-DWIN32", "-DLZA_DLL", "-D_KERNEL32_"],
 		[
-			OVERLAY_DIR / "winlza",
+			OVERLAY_DIR / "base/win32/lz32/winlza",
 			winlza_dir,
 			XP_ROOT / "base/win32/lz32",
 			SRC_DIR / "public/sdk/inc/crt",
@@ -1047,7 +656,7 @@ def write_ninja(overlays: dict[str, Path], defs: dict[str, Path]) -> Path:
 
 	# 4d. kernel32.dll + kernel32.lib + kernl32p.lib
 	client_dir = XP_ROOT / "base/win32/client"
-	client_srcs = [overlays.get(f"client/{f}", client_dir / f) for f in KERNEL32_CLIENT_SRCS] + [
+	client_srcs = [source(client_dir, f) for f in KERNEL32_CLIENT_SRCS] + [
 		PPC_DIR / "context.c",
 		PPC_DIR / "thunk.s",
 		PPC_DIR / "interlocked.c",
@@ -1058,7 +667,7 @@ def write_ninja(overlays: dict[str, Path], defs: dict[str, Path]) -> Path:
 		client_srcs,
 		["-D_KERNEL32_", "-DFE_SB", "-DFE_IME"],
 		[
-			OVERLAY_DIR / "client",
+			OVERLAY_DIR / "base/win32/client",
 			client_dir,
 			XP_ROOT / "base/win32/inc",
 			XP_ROOT / "base/win32/lz32/winlza",
@@ -1295,7 +904,7 @@ def main() -> int:
 	args = parser.parse_args()
 
 	if args.clean:
-		for d in (OBJ_DIR, LOCAL_LIB_DIR, GEN_DIR, OVERLAY_DIR):
+		for d in (OBJ_DIR, LOCAL_LIB_DIR, GEN_DIR):
 			if d.exists():
 				shutil.rmtree(d)
 
@@ -1304,9 +913,9 @@ def main() -> int:
 			print(f"[win32] missing prerequisite: {req}", file=sys.stderr)
 			return 1
 
-	overlays = generate_overlays()
+	generate_overlays(clean=args.clean)
 	defs = generate_defs()
-	write_ninja(overlays, defs)
+	write_ninja(defs)
 
 	ninja_cmd = ["ninja", "-C", str(WIN32_DIR), "-k", str(args.k), *args.targets]
 	rc = subprocess.run(ninja_cmd).returncode

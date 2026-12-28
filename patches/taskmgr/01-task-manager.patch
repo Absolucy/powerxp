@@ -1,0 +1,291 @@
+Give Task Manager explicit types and loop variable scopes. Initialize the pointer array in place and separate menu labels from their command IDs.
+
+diff --git a/shell/applets/taskmgr/main.cpp b/shell/applets/taskmgr/main.cpp
+index 2fbe39effa11164b9c3d0e3d00931a5623cb17ee..a9aa1cc848425b62ca25bd3887aad09459830e29 100644
+--- a/shell/applets/taskmgr/main.cpp
++++ b/shell/applets/taskmgr/main.cpp
+@@ -727,7 +727,7 @@ Revision History:
+ 
+ void MainWnd_OnTimer(HWND hwnd, UINT id)
+ {
+-    static const cchTipTextSize = (2 * SHORTSTRLEN);
++    static const int cchTipTextSize = (2 * SHORTSTRLEN);
+     
+     if (GetForegroundWindow() == hwnd && GetKeyState(VK_CONTROL) < 0)
+     {
+@@ -2868,7 +2868,8 @@ BOOL LoadGlobalResources()
+     g_hAccel = (HACCEL) LoadAccelerators(g_hInstance, MAKEINTRESOURCE(IDR_ACCELERATORS));
+     Assert(g_hAccel);
+ 
+-    for (UINT i = 0; i < g_cTrayIcons; i++)
++    UINT i;
++    for (i = 0; i < g_cTrayIcons; i++)
+     {
+         g_aTrayIcons[i] = (HICON) LoadImage(g_hInstance, 
+                                             MAKEINTRESOURCE(idTrayIcons[i]), 
+diff --git a/shell/applets/taskmgr/netpage.cpp b/shell/applets/taskmgr/netpage.cpp
+index 110a2e584e72815ffc4450f39b20d92046fbee04..0164f309be52dd89b0560b9914f04452800f4d95 100644
+--- a/shell/applets/taskmgr/netpage.cpp
++++ b/shell/applets/taskmgr/netpage.cpp
+@@ -100,7 +100,7 @@ struct
+ 
+ // List of the name of the columns. These strings appear in the column header
+ //
+-static const _aIDNetColNames[NUM_NETCOLUMN] =
++static const int _aIDNetColNames[NUM_NETCOLUMN] =
+ {
+     IDS_COL_ADAPTERNAME,
+     IDS_COL_ADAPTERDESC,   
+@@ -1756,7 +1756,8 @@ INT_PTR CALLBACK NetColSelectDlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPA
+ 
+             // Start with none of the boxes checked
+ 
+-            for (int i = 0; i < ARRAYSIZE(g_aNetDlgColIDs) /*NUM_NETCOLUMN*/; i++)
++            int i;
++            for (i = 0; i < ARRAYSIZE(g_aNetDlgColIDs) /*NUM_NETCOLUMN*/; i++)
+             {
+                 CheckDlgButton(hwndDlg, g_aNetDlgColIDs[i], BST_UNCHECKED);
+             }
+@@ -2197,7 +2198,8 @@ ULONG CNetPage::DrawAdapterGraphPaper(HDC hdcGraph, RECT * prcGraph, int Width,
+ 
+     // Draw the vertical lines 
+     //
+-    for (int i = (ulSquareSize) + 1; i < prcGraph->bottom - prcGraph->top; i+= ulSquareSize)
++    int i;
++    for (i = (ulSquareSize) + 1; i < prcGraph->bottom - prcGraph->top; i+= ulSquareSize)
+     {
+         MoveToEx(hdcGraph,
+                  Leftside,
+diff --git a/shell/applets/taskmgr/perfpage.cpp b/shell/applets/taskmgr/perfpage.cpp
+index cf2179092271cd2747840e9c91996d9518893a36..d499e6a99f3c8fd6f96693c3b7743bb11225f859 100644
+--- a/shell/applets/taskmgr/perfpage.cpp
++++ b/shell/applets/taskmgr/perfpage.cpp
+@@ -250,7 +250,7 @@ void CPerfPage::SizePerfPage()
+     Width /= cPanes;
+     Width = Width >= 0 ? Width : 0;
+ 
+-    for (i = 0; i < cPanes; i++)
++    for (int i = 0; i < cPanes; i++)
+     {
+         HWND hwndButton = GetDlgItem(m_hPage, IDC_CPUGRAPH + i);
+ 
+@@ -369,7 +369,8 @@ void DrawGraphPaper(HDC hdcGraph, RECT * prcGraph, int Width)
+ 
+     HGDIOBJ hOld = SelectObject(hdcGraph, hPen);
+ 
+-    for (int i = GRAPHPAPERSIZE - 1; i < prcGraph->bottom - prcGraph->top; i+= GRAPHPAPERSIZE)
++    int i;
++    for (i = GRAPHPAPERSIZE - 1; i < prcGraph->bottom - prcGraph->top; i+= GRAPHPAPERSIZE)
+     {
+         MoveToEx(hdcGraph,
+                  Leftside,
+@@ -531,7 +532,8 @@ void CPerfPage::DrawCPUGraph(LPDRAWITEMSTRUCT lpdi, UINT iPane)
+ 
+             DWORD dwSum = 0;
+ 
+-            for (int iCPU = 0; iCPU < g_cProcessors; iCPU++)
++            int iCPU;
++            for (iCPU = 0; iCPU < g_cProcessors; iCPU++)
+             {
+                 dwSum += g_pKernelHistory[iCPU][0];
+             }
+@@ -568,7 +570,8 @@ void CPerfPage::DrawCPUGraph(LPDRAWITEMSTRUCT lpdi, UINT iPane)
+ 
+         DWORD dwSum = 0;
+ 
+-        for (int iCPU = 0; iCPU < g_cProcessors; iCPU++)
++        int iCPU;
++        for (iCPU = 0; iCPU < g_cProcessors; iCPU++)
+         {
+             dwSum += g_pCPUHistory[iCPU][0];
+         }
+@@ -724,7 +727,8 @@ void CPerfPage::UpdateGraphs()
+ 
+     // Turn the extra windows on or off as required
+ 
+-    for (UINT i = 1; i < g_cProcessors && i < NUMPANES; i++)
++    UINT i;
++    for (i = 1; i < g_cProcessors && i < NUMPANES; i++)
+     {
+         ShowWindow(GetDlgItem(m_hPage, ID_FIRSTPANE + i),
+                    CM_PANES == g_Options.m_cmHistMode ? SW_SHOW : SW_HIDE);
+diff --git a/shell/applets/taskmgr/procpage.cpp b/shell/applets/taskmgr/procpage.cpp
+index c988660af2ad493c1a3a79762464dbf64cf423ce..56e7bd68feb03dd19390b75d6f66c789e336048e 100644
+--- a/shell/applets/taskmgr/procpage.cpp
++++ b/shell/applets/taskmgr/procpage.cpp
+@@ -352,7 +352,8 @@ INT_PTR CALLBACK ColSelectDlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM
+ 
+             // Start with none of the boxes checked
+ 
+-            for (int i = 0; i < NUM_COLUMN; i++)
++            int i;
++            for (i = 0; i < NUM_COLUMN; i++)
+             {
+                 CheckDlgButton(hwndDlg, g_aDlgColIDs[i], BST_UNCHECKED);
+             }
+@@ -600,7 +601,7 @@ Revision History:
+ 
+ --*/
+ 
+-static const _aIDColNames[NUM_COLUMN] =
++static const int _aIDColNames[NUM_COLUMN] =
+ {
+     IDS_COL_IMAGENAME,     
+     IDS_COL_PID,
+@@ -2208,7 +2209,8 @@ HRESULT CProcPage::UpdateProcListview ()
+ 
+ 
+ 
+-    for (int iCurrent = 0, iCurrListViewItem = 0;
++    int iCurrent, iCurrListViewItem;
++    for (iCurrent = 0, iCurrListViewItem = 0;
+           iCurrListViewItem < cListViewItems  && iCurrent < cProcArrayItems;
+          iCurrent++) // for each process
+     {
+diff --git a/shell/applets/taskmgr/ptrarray.cpp b/shell/applets/taskmgr/ptrarray.cpp
+index 1bf942c2e0c9856f02990eef6269dae4f5546333..de6afe1eb58ad77df44fdaf0525055a712972de4 100644
+--- a/shell/applets/taskmgr/ptrarray.cpp
++++ b/shell/applets/taskmgr/ptrarray.cpp
+@@ -20,7 +20,11 @@
+ 
+ CPtrArray::CPtrArray()
+ {
+-    CPtrArray::CPtrArray(GetProcessHeap());
++    m_hHeap = GetProcessHeap();
++    m_pData = NULL;
++    m_nSize = 0;
++    m_nMaxSize = 0;
++    m_nGrowBy = 0;
+ }
+ 
+ //
+diff --git a/shell/applets/taskmgr/taskmgr.rc b/shell/applets/taskmgr/taskmgr.rc
+index 30ee3eb4daf7c6a834681f3bc9c8e2ec444a809c..1b4b510bccc7421ba94ae823501e365c8c7a8324 100644
+--- a/shell/applets/taskmgr/taskmgr.rc
++++ b/shell/applets/taskmgr/taskmgr.rc
+@@ -592,7 +592,7 @@ BEGIN
+         MENUITEM "&Cascade",                    IDM_TASK_CASCADE
+         MENUITEM "&Bring To Front",             IDM_TASK_BRINGTOFRONT
+     END
+-    MENUITEM "Sh&ut Down"                       IDM_MENU_SHUTDOWN
++    MENUITEM "Sh&ut Down",                       IDM_MENU_SHUTDOWN
+     POPUP "&Help"
+     BEGIN
+         MENUITEM "Task Manager &Help Topics",   IDM_HELP
+@@ -684,7 +684,7 @@ BEGIN
+         END
+         MENUITEM "&Show Kernel Times",          IDM_KERNELTIMES
+     END
+-    MENUITEM "Sh&ut Down"                       IDM_MENU_SHUTDOWN
++    MENUITEM "Sh&ut Down",                       IDM_MENU_SHUTDOWN
+     POPUP "&Help"
+     BEGIN
+         MENUITEM "Task Manager &Help Topics",   IDM_HELP
+@@ -721,7 +721,7 @@ BEGIN
+         MENUITEM SEPARATOR
+         MENUITEM "&Select Columns...",          IDM_PROCCOLS
+     END
+-    MENUITEM "Sh&ut Down"                       IDM_MENU_SHUTDOWN
++    MENUITEM "Sh&ut Down",                       IDM_MENU_SHUTDOWN
+     POPUP "&Help"
+     BEGIN
+         MENUITEM "Task Manager &Help Topics",   IDM_HELP
+@@ -770,7 +770,7 @@ BEGIN
+         MENUITEM SEPARATOR
+         MENUITEM "&Select Columns...",          IDM_USERCOLS
+     END
+-    MENUITEM "Sh&ut Down"                       IDM_MENU_SHUTDOWN
++    MENUITEM "Sh&ut Down",                       IDM_MENU_SHUTDOWN
+     POPUP "&Help"
+     BEGIN
+         MENUITEM "Task Manager &Help Topics",   IDM_HELP
+@@ -794,15 +794,15 @@ END
+ 
+ IDR_POPUP_SHUTDOWN MENU DISCARDABLE
+ BEGIN
+-    MENUITEM "Stand &By"                    IDM_STANDBY
+-    MENUITEM "&Hibernate"                   IDM_HIBERNATE
+-    MENUITEM "T&urn Off"                    IDM_SHUTDOWN
+-    MENUITEM "&Restart"                     IDM_RESTART
+-    MENUITEM "&Log Off %s"                  IDM_LOGOFF_CURRENTUSER
+-    MENUITEM "&Switch User\tWinKey+L"       IDM_SWITCHUSER
+-    MENUITEM "&Disconnect"                  IDM_DISCONNECT_CURRENTUSER
+-    MENUITEM "&Eject Computer"              IDM_EJECT
+-    MENUITEM "Loc&k Computer\tWinKey+L"     IDM_LOCKWORKSTATION
++    MENUITEM "Stand &By",                    IDM_STANDBY
++    MENUITEM "&Hibernate",                   IDM_HIBERNATE
++    MENUITEM "T&urn Off",                    IDM_SHUTDOWN
++    MENUITEM "&Restart",                     IDM_RESTART
++    MENUITEM "&Log Off %s",                  IDM_LOGOFF_CURRENTUSER
++    MENUITEM "&Switch User\tWinKey+L",       IDM_SWITCHUSER
++    MENUITEM "&Disconnect",                  IDM_DISCONNECT_CURRENTUSER
++    MENUITEM "&Eject Computer",              IDM_EJECT
++    MENUITEM "Loc&k Computer\tWinKey+L",     IDM_LOCKWORKSTATION
+ END
+ 
+ IDR_MAINMENU_NET MENU DISCARDABLE 
+@@ -837,14 +837,14 @@ BEGIN
+         MENUITEM SEPARATOR  
+         POPUP "&Network Adapter History"
+         BEGIN
+-            MENUITEM "Bytes &Sent\t(Red)"         IDM_BYTESSENT
+-            MENUITEM "Bytes &Received\t(Yellow)"  IDM_BYTESRECEIVED
+-            MENUITEM "Bytes &Total\t(Green)"      IDM_BYTESTOTAL
++            MENUITEM "Bytes &Sent\t(Red)",         IDM_BYTESSENT
++            MENUITEM "Bytes &Received\t(Yellow)",  IDM_BYTESRECEIVED
++            MENUITEM "Bytes &Total\t(Green)",      IDM_BYTESTOTAL
+         END
+         MENUITEM SEPARATOR
+         MENUITEM "&Select Columns...",          IDM_NETCOL
+     END
+-    MENUITEM "Sh&ut Down"                       IDM_MENU_SHUTDOWN
++    MENUITEM "Sh&ut Down",                       IDM_MENU_SHUTDOWN
+     POPUP "&Help"
+     BEGIN
+         MENUITEM "Task Manager &Help Topics",   IDM_HELP
+diff --git a/shell/applets/taskmgr/taskpage.cpp b/shell/applets/taskmgr/taskpage.cpp
+index ed47eaef4ebd037c0ef5de5571d8e6fe257b8fcd..7458bc886018c756fbdc812a8d43ab574e0ed958 100644
+--- a/shell/applets/taskmgr/taskpage.cpp
++++ b/shell/applets/taskmgr/taskpage.cpp
+@@ -429,7 +429,8 @@ HRESULT CTaskPage::UpdateTaskListview()
+     //
+ 
+ 
+-    for (INT iCurrent = 0; 
++    INT iCurrent;
++    for (iCurrent = 0; 
+          iCurrent < cListViewItems && iCurrent < CTaskArrayItems; 
+          iCurrent++)
+     {
+diff --git a/shell/applets/taskmgr/userpage.cpp b/shell/applets/taskmgr/userpage.cpp
+index 0ebf73763a9a5a293d380d6351b0f550f00b03f8..8cf9af2fd17ce1db5b859f2279c4a6699b589559 100644
+--- a/shell/applets/taskmgr/userpage.cpp
++++ b/shell/applets/taskmgr/userpage.cpp
+@@ -393,7 +393,8 @@ HRESULT CUserPage::UpdateUserListview()
+     // Walk the existing lines in the listview and replace/update
+     // them as needed
+     //
+-    for (INT iCurrent = 0; 
++    INT iCurrent;
++    for (iCurrent = 0; 
+          iCurrent < cListViewItems && iCurrent < CUserArrayItems; 
+          iCurrent++)
+     {
+@@ -1117,7 +1118,7 @@ VOID CUserPage::TimerEvent()
+                             );
+ 
+                         hr = pUserInfo->SetData(
+-                                            (pszClientName == NULL) ? TEXT("") : pszClientName,
++                                            (pszClientName == NULL) ? (LPTSTR)TEXT("") : pszClientName,
+                                             pSession[j].pWinStationName,
+                                             pSession[j].State,
+                                             g_Options.m_fShowDomainNames,
+@@ -1217,7 +1218,7 @@ VOID CUserPage::TimerEvent()
+                     }
+ 
+                     hr = pNewUser->SetData(
+-                                       (pszClientName == NULL) ? TEXT("") : pszClientName,
++                                       (pszClientName == NULL) ? (LPTSTR)TEXT("") : pszClientName,
+                                        pSession[j].pWinStationName,
+                                        pSession[j].State,
+                                        g_Options.m_fShowDomainNames,

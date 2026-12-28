@@ -1,0 +1,134 @@
+diff --git a/multimedia/media/winmm/joy.c b/multimedia/media/winmm/joy.c
+index 9414483cffcc01a54657b82ee257ba0af9378d6e..a9a4e45c806164c8952959ea0e0b73571240ee3e 100644
+--- a/multimedia/media/winmm/joy.c
++++ b/multimedia/media/winmm/joy.c
+@@ -34,7 +34,6 @@
+ #include <stdlib.h>
+ #include <windows.h>
+ #include <regstr.h>
+-#include <winioctl.h>
+ #include "winmmi.h"
+ #include "joy.h"
+ 
+@@ -377,7 +376,7 @@ void JoyCleanup(void)
+             IDirectInput_Release(g_pdi);
+         }
+ 
+-        (void*)g_pdijc = (void*)g_pdi = NULL;
++        g_pdijc = NULL; g_pdi = NULL;
+         
+         CloseHandle( g_hEventWinmm );
+         g_hEventWinmm = NULL;
+@@ -1860,7 +1859,7 @@ HRESULT WINAPI joyOpen(UINT idJoy, LPJOYCAPSW pjc )
+                         hres = IDirectInputDevice_QueryInterface(pdidTemp, &IID_IDirectInputDevice2, &pdid);
+ 
+                         IDirectInputDevice_Release(pdidTemp);
+-                        (void*)pdidTemp = NULL;
++                        pdidTemp = NULL;
+ 
+                         if ( SUCCEEDED(hres) )
+                         {
+diff --git a/multimedia/media/winmm/mci.rc b/multimedia/media/winmm/mci.rc
+index 2d638d27d97e196c4f8604c20770aa9f95f8047f..e90f7dce01761029e2d702507b39cf8af88a3467 100644
+--- a/multimedia/media/winmm/mci.rc
++++ b/multimedia/media/winmm/mci.rc
+@@ -514,7 +514,7 @@ BEGIN
+    L"tempo\0",          MCI_SEQ_SET_TEMPO,              MCI_INTEGER,
+    L"port\0",           MCI_SEQ_SET_PORT,               MCI_CONSTANT,
+    L"none\0",           MCI_SEQ_NONE, 0,                MCI_INTEGER,
+-   L"mapper\0",         -1L, 0,                         MCI_INTEGER,
++   L"mapper\0",         0xFFFFFFFFL, 0,                         MCI_INTEGER,
+    L"\0",               0L,                             MCI_END_CONSTANT,
+    L"slave\0",          MCI_SEQ_SET_SLAVE,              MCI_CONSTANT,
+    L"smpte\0",          MCI_SEQ_SMPTE, 0                MCI_INTEGER,
+diff --git a/multimedia/media/winmm/mciparse.c b/multimedia/media/winmm/mciparse.c
+index 6386d76bd7a15905ffeac7efe5f1fc88bdfd45bc..9cf5624d2090ba9d352d4ebf346f95efed49d649 100644
+--- a/multimedia/media/winmm/mciparse.c
++++ b/multimedia/media/winmm/mciparse.c
+@@ -464,7 +464,7 @@ UINT  mciLoadCommandResource (
+ 
+     while (TRUE)
+     {
+-        (LPBYTE)lpScan = (LPBYTE)lpScan + mciEatCommandEntry(lpScan, NULL, &wID);
++        lpScan = (LPWSTR)((LPBYTE)lpScan + mciEatCommandEntry(lpScan, NULL, &wID));
+ 
+         // End of command?
+         if (wID == MCI_COMMAND_HEAD)
+@@ -524,7 +524,7 @@ UINT  mciLoadCommandResource (
+             *lpwScan = (UINT)MCI_TABLE_NOT_PRESENT;
+             break;
+         }
+-        (LPBYTE)lpScan = (LPBYTE)lpScan + wLen;
++        lpScan = (LPWSTR)((LPBYTE)lpScan + wLen);
+     }
+ 
+     UnlockResource (hResource);
+@@ -1313,8 +1313,7 @@ STATICFN BOOL mciParseConstant (
+     UINT wID;
+ 
+     // Skip past constant header
+-    (LPBYTE)lpItem = (LPBYTE)lpItem +
+-                     mciEatCommandEntry(lpItem, &dwValue, &wID);
++    lpItem = (LPWSTR)((LPBYTE)lpItem + mciEatCommandEntry(lpItem, &dwValue, &wID));
+ 
+     while (TRUE)
+     {
+@@ -1322,8 +1321,7 @@ STATICFN BOOL mciParseConstant (
+ 
+         lpPrev = lpItem;
+ 
+-        (LPBYTE)lpItem = (LPBYTE)lpItem +
+-                        mciEatCommandEntry (lpItem, &dwValue, &wID);
++        lpItem = (LPWSTR)((LPBYTE)lpItem + mciEatCommandEntry (lpItem, &dwValue, &wID));
+ 
+         if (wID == MCI_END_CONSTANT) {
+             break;
+@@ -1675,7 +1673,7 @@ UINT mciParseParams (
+     /* Make room in lpdwOutputParams for the return arguments if any */
+     if (wID == MCI_RETURN)
+     {
+-        (LPBYTE)lpFirstCommandItem = (LPBYTE)lpFirstCommandItem + uLen;
++        lpFirstCommandItem = (LPWSTR)((LPBYTE)lpFirstCommandItem + uLen);
+         wHeaderSize += mciGetParamSize (dwValue, wID);
+         if (wHeaderSize > wParamsSize) {
+             wErr = MCIERR_PARAM_OVERFLOW;
+@@ -1683,7 +1681,7 @@ UINT mciParseParams (
+         }
+     }
+ 
+-    (LPBYTE)lpOutputParams = (LPBYTE)lpOutputParams + wHeaderSize;  // Each output parameter is LPWSTR size
++    lpOutputParams = (LPDWORD)((LPBYTE)lpOutputParams + wHeaderSize);  // Each output parameter is LPWSTR size
+ 
+     // Scan the parameter string looking up each parameter in the given
+     // command list
+@@ -1731,15 +1729,14 @@ UINT mciParseParams (
+             wArgumentPosition += mciGetParamSize (dwValue, wID);
+ 
+             /* Go to next token */
+-            (LPBYTE)lpCurrentCommandItem = (LPBYTE)lpCurrentCommandItem + uLen;
++            lpCurrentCommandItem = (LPWSTR)((LPBYTE)lpCurrentCommandItem + uLen);
+ 
+             // Is this command parameter a constant?
+             if (wID == MCI_CONSTANT)
+             {
+                 // Skip constant list
+                 do
+-                    (LPBYTE)lpCurrentCommandItem = (LPBYTE)lpCurrentCommandItem
+-                           + mciEatCommandEntry (lpCurrentCommandItem, &dwValue, &wID);
++                    lpCurrentCommandItem = (LPWSTR)((LPBYTE)lpCurrentCommandItem + mciEatCommandEntry (lpCurrentCommandItem, &dwValue, &wID));
+                 while (wID != MCI_END_CONSTANT);
+             }
+ 
+diff --git a/multimedia/media/winmm/midiemu.c b/multimedia/media/winmm/midiemu.c
+index 9f1c2271b2b0c44d1715ff033395229d0f738362..0567c04eab30283f86464efdceeb7cb8968b8905 100644
+--- a/multimedia/media/winmm/midiemu.c
++++ b/multimedia/media/winmm/midiemu.c
+@@ -1050,7 +1050,7 @@ void NEAR PASCAL midiEmulatorInit
+         uRet = MMSYSERR_INVALPARAM;    \
+         goto CLEANUP;                  \
+     }                                   \
+-    ((LPBYTE)lpdwBuffer) += (x);       \
++    lpdwBuffer = (LPDWORD)((LPBYTE)lpdwBuffer + (x));       \
+     dwLength -= (x);                   \
+ }
+ 

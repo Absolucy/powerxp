@@ -1,0 +1,63 @@
+Correct NLS lvalues and console API macro syntax for Clang.
+
+diff --git a/base/win32/winnls/datetime.c b/base/win32/winnls/datetime.c
+index f3a7826202c3dab2f3ab94de3433de09dce63d3a..31d00cd214d550bd8721009796ce1a90cb9ef9b7 100644
+--- a/base/win32/winnls/datetime.c
++++ b/base/win32/winnls/datetime.c
+@@ -2603,7 +2603,7 @@ void GetHijriDate(
+     //
+     //  See how much we need to backup or advance
+     //
+-    (LONG)AbsoluteDate += GetAdvanceHijriDate(dwFlags);
++    AbsoluteDate = (DWORD)((LONG)AbsoluteDate + GetAdvanceHijriDate(dwFlags));
+ 
+     //
+     //  Calculate the Hijri Year.
+diff --git a/base/win32/winnls/nls.h b/base/win32/winnls/nls.h
+index 2b3c839f0eea0eb36646e8241c05d74163ba363b..970a4ae6016ce0ea1b409cf4660df192859d6ae1 100644
+--- a/base/win32/winnls/nls.h
++++ b/base/win32/winnls/nls.h
+@@ -1683,13 +1683,13 @@ typedef BOOL (CALLBACK* NLS_ENUMPROC4)(PVOID, LONG_PTR);
+         ((WORD)((((WORD)((pTblPtrs->SMWeight)[sm])) << 8) | (WORD)(aw))) : \
+         ((WORD)((((WORD)(sm)) << 8) | (WORD)(aw))) )
+ 
+-#define UNICODE_WT(pwt)           ( (WORD)(((PSORTKEY)(pwt))->UW.Unicode) )
++#define UNICODE_WT(pwt)           ( ((PSORTKEY)(pwt))->UW.Unicode )
+ 
+ #define GET_DIACRITIC(pwt)        ( (BYTE)(((PSORTKEY)(pwt))->Diacritic) )
+ 
+ #define GET_CASE(pwt)             ( (BYTE)((((PSORTKEY)(pwt))->Case) & CASE_MASK) )
+ 
+-#define CASE_WT(pwt)              ( (BYTE)(((PSORTKEY)(pwt))->Case) )
++#define CASE_WT(pwt)              ( ((PSORTKEY)(pwt))->Case )
+ 
+ #define GET_COMPRESSION(pwt)      ( (BYTE)((((PSORTKEY)(pwt))->Case) & COMPRESS_3_MASK) )
+ 
+@@ -1701,10 +1701,10 @@ typedef BOOL (CALLBACK* NLS_ENUMPROC4)(PVOID, LONG_PTR);
+ #define GET_POSITION_SW(pos)      ( (WORD)(((pos) << 2) | SW_POSITION_MASK) )
+ 
+ 
+-#define GET_WT_FOUR(pwt)          ( (BYTE)(((PEXTRA_WT)(pwt))->Four) )
+-#define GET_WT_FIVE(pwt)          ( (BYTE)(((PEXTRA_WT)(pwt))->Five) )
+-#define GET_WT_SIX(pwt)           ( (BYTE)(((PEXTRA_WT)(pwt))->Six) )
+-#define GET_WT_SEVEN(pwt)         ( (BYTE)(((PEXTRA_WT)(pwt))->Seven) )
++#define GET_WT_FOUR(pwt)          ( ((PEXTRA_WT)(pwt))->Four )
++#define GET_WT_FIVE(pwt)          ( ((PEXTRA_WT)(pwt))->Five )
++#define GET_WT_SIX(pwt)           ( ((PEXTRA_WT)(pwt))->Six )
++#define GET_WT_SEVEN(pwt)         ( ((PEXTRA_WT)(pwt))->Seven )
+ 
+ 
+ #define MAKE_SORTKEY_DWORD(wt)    ( (DWORD)(*((LPDWORD)(&(wt)))) )
+diff --git a/windows/core/ntcon/client/getset.c b/windows/core/ntcon/client/getset.c
+index 555ea487a57e7faeaff1a9b446a4604aee359579..678e3df13bd7d1133758f4c4bba91f52873cef4e 100644
+--- a/windows/core/ntcon/client/getset.c
++++ b/windows/core/ntcon/client/getset.c
+@@ -1721,7 +1721,7 @@ GetConsoleProcessList(
+     CsrClientCallServer( (PCSR_API_MSG)&m,
+                          CaptureBuffer,
+                          CSR_MAKE_API_NUMBER( CONSRV_SERVERDLL_INDEX,
+-                                              ConsolepGetConsoleProcessList,
++                                              ConsolepGetConsoleProcessList
+                                             ),
+                          sizeof( *a )
+                        );

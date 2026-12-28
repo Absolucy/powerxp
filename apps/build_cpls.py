@@ -24,6 +24,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import publish, stage_component
+
 APPS_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = APPS_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -269,14 +272,7 @@ def build_wrapped_rc(
 	lines = []
 	if preamble:
 		lines.append(preamble)
-	rc_text = rc_src.read_text(errors="replace")
-	for line in rc_text.splitlines():
-		stripped = line.strip()
-		if stripped.lower().startswith("rcinclude "):
-			inc_target = stripped.split(None, 1)[1].strip().strip('"')
-			lines.append(f'#include "{inc_target}"')
-		else:
-			lines.append(line)
+	lines.extend(rc_src.read_text(errors="replace").splitlines())
 	if manifest_spec is not None:
 		asm_name, desc, res_id = manifest_spec
 		mpath = gdir / f"{tag}.manifest"
@@ -360,6 +356,7 @@ def main() -> int:
 	parser.add_argument("--regen-rc", action="store_true")
 	parser.add_argument("--only", nargs="*", help="Subset of targets (e.g. main access intl)")
 	args = parser.parse_args()
+	sources = stage_component(BUILD_ROOT, XP_ROOT, "apps-cpls")
 
 	if args.clean:
 		for p in (OBJ_DIR, GEN_LOCAL_DIR):
@@ -442,12 +439,7 @@ def main() -> int:
 			force=args.regen_rc,
 		)
 		main_gen = GEN_LOCAL_DIR / "main"
-		main_h_txt = (src_dir / "main.h").read_text(errors="replace").replace(
-			"#include <windows.h>",
-			"#include <windows.h>\n#include <winuserp.h>",
-			1,
-		)
-		write_if_changed(main_gen / "main.h", main_h_txt)
+		publish(sources / "shell/cpls/main/main.h", main_gen / "main.h")
 		flags = (
 			BASE_FLAGS + C_ONLY_FLAGS
 			+ ["-DUNICODE", "-D_UNICODE", "-D_COMCTL32_", "-D_COMDLG32_", f"-I{main_gen}", f"-I{src_dir}", "-include", str(main_gen / "main.h")]
@@ -462,8 +454,7 @@ def main() -> int:
 			]
 		]
 		objs.append(cpl_stubs_obj)
-		main_def = main_gen / "main.def"
-		write_if_changed(main_def, "LIBRARY MAIN\nEXPORTS\n\tCPlApplet\n")
+		main_def = sources / "shell/cpls/main/main.def"
 		lflags = [
 			"/machine:ppc", "/nodefaultlib", "/dll",
 			"/subsystem:windows,5.01", "/version:5.01",
@@ -570,15 +561,7 @@ def main() -> int:
 		regdlg_c = intl_gen / "regdlg.c"
 		write_if_changed(util_utf8, (src_dir / "util.c").read_bytes().decode("cp1252"))
 		write_if_changed(intl_h_utf8, (src_dir / "intl.h").read_bytes().decode("cp1252"))
-		# Fix XP SP1 bug in regdlg.c:680 (`while(dwIndex >= dwItemCount)` spins 2^32 times when list is empty).
-		write_if_changed(
-			regdlg_c,
-			(src_dir / "regdlg.c").read_text(errors="replace").replace(
-				"while(dwIndex >= dwItemCount)",
-				"while(dwIndex < dwItemCount)",
-				1,
-			),
-		)
+		publish(sources / "shell/osshell/cpls/intl/regdlg.c", regdlg_c)
 		flags = (
 			BASE_FLAGS + C_ONLY_FLAGS
 			+ ["-DUNICODE", "-D_UNICODE", f"-I{intl_gen}", f"-I{src_dir}"]
@@ -645,24 +628,8 @@ def main() -> int:
 		)
 		sys_gen = GEN_LOCAL_DIR / "sysdm"
 		sys_gen.mkdir(parents=True, exist_ok=True)
-		syspart_c = sys_gen / "syspart.c"
-		write_if_changed(
-			syspart_c,
-			(src_dir / "syspart.c").read_text(errors="replace")
-			.replace("(PVOID)DriveLayout = p;", "DriveLayout = (PDRIVE_LAYOUT_INFORMATION)p;")
-			.replace("(FARPROC)NtOpenSymLinkRoutine =", "NtOpenSymLinkRoutine = (PVOID)")
-			.replace("(FARPROC)NtQuerSymLinkRoutine =", "NtQuerSymLinkRoutine = (PVOID)")
-			.replace("(FARPROC)NtOpenDirRoutine =", "NtOpenDirRoutine = (PVOID)")
-			.replace("(FARPROC)NtQuerDirRoutine =", "NtQuerDirRoutine = (PVOID)"),
-		)
-		virtual_c = sys_gen / "virtual.c"
-		write_if_changed(
-			virtual_c,
-			(src_dir / "virtual.c").read_text(errors="replace").replace(
-				"((LPBYTE) pCurrentPagefile) += pCurrentPagefile->NextEntryOffset;",
-				"pCurrentPagefile = (PSYSTEM_PAGEFILE_INFORMATION)((LPBYTE)pCurrentPagefile + pCurrentPagefile->NextEntryOffset);",
-			),
-		)
+		syspart_c = sources / "shell/cpls/system/syspart.c"
+		virtual_c = sources / "shell/cpls/system/virtual.c"
 		sys_incs = [f"-I{sys_gen}", f"-I{src_dir}"] + inc_sdk_flags
 		c_flags = BASE_FLAGS + C_ONLY_FLAGS + ["-DUNICODE", "-D_UNICODE", "-D_WINSCARD_H_"] + sys_incs
 		cxx_flags = BASE_FLAGS + CXX_ONLY_FLAGS + ["-DUNICODE", "-D_UNICODE", "-D_WINSCARD_H_"] + sys_incs
@@ -737,14 +704,7 @@ def main() -> int:
 		] + inc_sdk_flags
 		c_flags = BASE_FLAGS + C_ONLY_FLAGS + ["-DUNICODE", "-D_UNICODE", "-DFIX_BUG_15451"] + mm_incs
 		cxx_flags = BASE_FLAGS + CXX_ONLY_FLAGS + ["-DUNICODE", "-D_UNICODE", "-DFIX_BUG_15451"] + mm_incs
-		mmse_c = mm_gen / "mmse.c"
-		write_if_changed(
-			mmse_c,
-			(src_dir / "mmse.c").read_text(errors="replace").replace(
-				"(LPSHELLPROPSHEETEXT)*ppvOut = &this->pse;",
-				"*ppvOut = &this->pse;",
-			),
-		)
+		mmse_c = sources / "shell/osshell/control/mmsys/mmse.c"
 		objs = []
 		for f in [
 			"mmcpl.c", "scheme.c", "sound.c", "sndfile.c", "sndsel.c", "mmse.c",
@@ -950,56 +910,13 @@ def main() -> int:
 			manifest_spec=("Microsoft.Windows.Shell.ThemeUI", "Windows Theme API", 124),
 			force=args.regen_rc,
 		)
-		# Symlink-stage themeui sources so local patches to priv.h and 3 .cpp files take effect
+		# All translation units need to see the patched priv.h beside their source.
 		tui_stage = tui_gen / "src"
-		tui_stage.mkdir(parents=True, exist_ok=True)
-		tui_overrides = {
-			"priv.h": (src_dir / "priv.h").read_text(errors="replace").replace(
-				"#include <atlbase.h>",
-				"#include <windows.h>\n#include <ole2.h>\n#include <cguid.h>\n#include <atlbase.h>",
-				1,
-			),
-			"baseappearpg.cpp": (src_dir / "baseappearpg.cpp").read_text(errors="replace").replace(
-				"        for (int nIndex = 0; nIndex < nCount; nIndex++)",
-				"        int nIndex;\n        for (nIndex = 0; nIndex < nCount; nIndex++)",
-				1,
-			),
-			"screensaverpg.cpp": (src_dir / "screensaverpg.cpp").read_text(errors="replace").replace(
-				"    static idCtrls[] =",
-				"    static int idCtrls[] =",
-				1,
-			),
-			"settingspg.cpp": (src_dir / "settingspg.cpp").read_text(errors="replace").replace("\r\n", "\n").replace(
-				"    int i;\n\n    for (ULONG iDevice = 0; iDevice < _NumDevices; iDevice++)",
-				"    int i;\n    ULONG iDevice;\n\n    for (iDevice = 0; iDevice < _NumDevices; iDevice++)",
-				1,
-			).replace(
-				"CSettingsPage::_HandleHScroll(HWND hwndTB, int iCode, int iPos)",
-				"BOOL CSettingsPage::_HandleHScroll(HWND hwndTB, int iCode, int iPos)",
-				1,
-			),
-			"themepg.cpp": (src_dir / "themepg.cpp").read_text(errors="replace").replace(
-				"wnsprintf(szDisplayName, ARRAYSIZE(szDisplayName), szTemplate, bstrDisplayName);",
-				"wnsprintf(szDisplayName, ARRAYSIZE(szDisplayName), szTemplate, (BSTR)bstrDisplayName);",
-				1,
-			).replace(
-				"EMPTYSTR_FORNULL(bstrPath)",
-				"EMPTYSTR_FORNULL((BSTR)bstrPath)",
-			),
-			"dllmain.cpp": (src_dir / "dllmain.cpp").read_text(errors="replace").replace(
-				"    static s_hresOle = E_FAIL;",
-				"    static HRESULT s_hresOle = E_FAIL;",
-				1,
-			),
-		}
-		ov_l = {k.lower() for k in tui_overrides}
-		for e in src_dir.iterdir():
-			if e.is_file() and e.name.lower() not in ov_l:
-				dst = tui_stage / e.name
-				if not dst.exists() and not dst.is_symlink():
-					dst.symlink_to(e)
-		for k, text in tui_overrides.items():
-			write_if_changed(tui_stage / k, text)
+		theme = sources / "shell/themes/themeui"
+		for entry in src_dir.iterdir():
+			if entry.is_file() and entry.suffix.lower() in (".h", ".cpp", ".c"):
+				patched = theme / entry.name
+				publish(patched if patched.exists() else entry, tui_stage / entry.name)
 
 		tui_incs = [
 			f"-I{tui_gen / 'ci'}", f"-I{tui_stage}", f"-I{tui_gen}", f"-I{src_dir}",
@@ -1139,26 +1056,7 @@ def main() -> int:
 		pwrmn_link = bm_gen / "PwrMn_cs.h"
 		if not pwrmn_link.exists():
 			pwrmn_link.symlink_to(XP_ROOT / "shell/osshell/cpls/powercfg/pwrmn_cs.h")
-		batmeter_c = bm_gen / "batmeter.c"
-		write_if_changed(
-			batmeter_c,
-			(src_dir / "batmeter.c").read_text(errors="replace").replace(
-				'#include "..\\powercfg\\PwrMn_cs.h"',
-				'#include "PwrMn_cs.h"',
-			).replace(
-				"        else {\n"
-				"            if (SystemParametersInfo(SPI_GETLOWPOWERACTIVE, 0, &dummy, 0)) {\n"
-				"                return TRUE;\n"
-				"            }\n"
-				"        }\n"
-				"    }\n"
-				"    return FALSE;",
-				"        return TRUE;\n"
-				"    }\n"
-				"    return FALSE;",
-				1,
-			),
-		)
+		batmeter_c = sources / "shell/osshell/cpls/batmeter/batmeter.c"
 		flags = (
 			BASE_FLAGS + C_ONLY_FLAGS
 			+ ["-DUNICODE", "-D_UNICODE", "-D_COMCTL32_", "-D_COMDLG32_", "-D_WINSCARD_H_", f"-I{bm_gen}", f"-I{src_dir}", f"-I{XP_ROOT / 'shell/osshell/cpls/powrprof'}"]
@@ -1228,22 +1126,8 @@ def main() -> int:
 		pwrmn_link2 = pc_gen / "PwrMn_cs.h"
 		if not pwrmn_link2.exists():
 			pwrmn_link2.symlink_to(src_dir / "pwrmn_cs.h")
-		prshthlp_c = pc_gen / "prshthlp.c"
-		write_if_changed(
-			prshthlp_c,
-			(src_dir / "prshthlp.c").read_text(errors="replace").replace(
-				"(PPOWER_PAGES)psp.lParam    = &(PowerPages[uPage]);",
-				"psp.lParam = (LPARAM)&(PowerPages[uPage]);",
-			),
-		)
-		alarm_c = pc_gen / "alarm.c"
-		write_if_changed(
-			alarm_c,
-			(src_dir / "alarm.c").read_text(errors="replace").replace(
-				"&(IUnknown *)pITask",
-				"(IUnknown **)&pITask",
-			),
-		)
+		prshthlp_c = sources / "shell/osshell/cpls/powercfg/prshthlp.c"
+		alarm_c = sources / "shell/osshell/cpls/powercfg/alarm.c"
 		flags = (
 			BASE_FLAGS + C_ONLY_FLAGS
 			+ [

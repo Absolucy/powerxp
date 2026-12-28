@@ -1,0 +1,169 @@
+diff --git a/shell/shell32/unicpp/dcomp.cpp b/shell/shell32/unicpp/dcomp.cpp
+index 4db6114cc1d282c7990f61e8f9b4a34e935db035..4998b94c647bf2c97b0f7ac59182e7f621a27271 100644
+--- a/shell/shell32/unicpp/dcomp.cpp
++++ b/shell/shell32/unicpp/dcomp.cpp
+@@ -467,7 +467,8 @@ void CCompPropSheetPage::_SetUIFromDeskState(BOOL fEmpty)
+     //
+     int cComp;
+     g_pActiveDeskAdv->GetDesktopItemCount(&cComp, 0);
+-    for (int i=0; i<cComp; i++)
++    int i;
++    for (i=0; i<cComp; i++)
+     {
+         COMPONENT comp;
+         comp.dwSize = sizeof(comp);
+@@ -1246,7 +1247,8 @@ void CCompPropSheetPage::_SelectComponent(LPWSTR pwszUrl)
+     int cComp;
+     COMPONENT comp = { sizeof(comp) };
+     g_pActiveDeskAdv->GetDesktopItemCount(&cComp, 0);
+-    for (int i=0; i<cComp; i++)
++    int i;
++    for (i=0; i<cComp; i++)
+     {
+         if (SUCCEEDED(g_pActiveDeskAdv->GetDesktopItem(i, &comp, 0)))
+         {
+diff --git a/shell/shell32/unicpp/deskstat.cpp b/shell/shell32/unicpp/deskstat.cpp
+index 9038d2c70bcf861b2309036f4e608da9e7be35f5..b108af5e68adaa2576923ad32445b293bb99420a 100644
+--- a/shell/shell32/unicpp/deskstat.cpp
++++ b/shell/shell32/unicpp/deskstat.cpp
+@@ -49,8 +49,8 @@ extern DWORD g_dwDeskStatTrace;
+ #else
+ #ifndef CCOVER
+ #pragma warning(disable:4002)
+-#define ENTERPROC()
+-#define EXITPROC()
++#define ENTERPROC(...)
++#define EXITPROC(...)
+ #else // ccover buildi
+ // these are needed because of a bug in cl.exe that results in improper processing
+ // of #pragma when run with cl -P, and then compiling
+@@ -5291,7 +5291,7 @@ HRESULT CActiveDesktop::SetSafeMode(DWORD dwFlags)
+                     if (dwFlags & SSM_UPDATE)
+                         dwSchemeFlags |= SCHEME_UPDATE;
+ 
+-                    lpwstr = fSetSafeMode ? REG_DESKCOMP_SAFEMODE_SUFFIX_L : wszEdit;
++                    lpwstr = fSetSafeMode ? (LPWSTR)REG_DESKCOMP_SAFEMODE_SUFFIX_L : wszEdit;
+ 
+                     SetScheme(lpwstr, dwSchemeFlags);
+                 }
+diff --git a/shell/shell32/unicpp/desktop.cpp b/shell/shell32/unicpp/desktop.cpp
+index 7b69530d7f20a41d719a0865f6d39ae331a09f63..43731f77dd6cdbc517a5e43d2c72636d9dd23319 100644
+--- a/shell/shell32/unicpp/desktop.cpp
++++ b/shell/shell32/unicpp/desktop.cpp
+@@ -517,7 +517,8 @@ CDesktopBrowser::~CDesktopBrowser()
+     SaveOldWorkAreas(_rcOldWorkAreas, _nOldWork);
+ 
+     //  cleanup for QueryHKCRChanged()
+-    for (int i = 0; i < ARRAYSIZE(_rghChangeEvents); i++)
++    int i;
++    for (i = 0; i < ARRAYSIZE(_rghChangeEvents); i++)
+     {
+         if (_rghChangeEvents[i])
+             CloseHandle(_rghChangeEvents[i]);
+@@ -571,7 +572,7 @@ HRESULT CDesktopBrowser::_Initialize(HWND hwnd, IUnknown* pauto)
+             
+                 // Perf: never fire events from the desktop.
+                 ASSERT(_pbbd->_pautoEDS);
+-                ATOMICRELEASE(const_cast<IExpDispSupport *>(_pbbd->_pautoEDS));
++                ATOMICRELEASE(const_cast<IExpDispSupport *&>(_pbbd->_pautoEDS));
+             
+                 _InitMonitors();
+             
+@@ -1324,7 +1325,8 @@ void UpdateGridSizes(BOOL fDesktop, HWND hwndListview, int nWorkAreas, LPRECT pr
+     }
+ 
+     //Get the primary work area.
+-    for(int iPrimary = 0; iPrimary < nWorkAreas; iPrimary++)
++    int iPrimary;
++    for(iPrimary = 0; iPrimary < nWorkAreas; iPrimary++)
+     {
+         //LATER: Is this check enough! What about when tray is at the top or left?
+         if((prcWork[iPrimary].left == 0) && (prcWork[iPrimary].top == 0))
+diff --git a/shell/shell32/unicpp/dutil.cpp b/shell/shell32/unicpp/dutil.cpp
+index d19d6632fd315ff391184f3e3bb58d142c7d2f17..a4f69b0afa8b892e3b287c3a2e8489c6bf421a07 100644
+--- a/shell/shell32/unicpp/dutil.cpp
++++ b/shell/shell32/unicpp/dutil.cpp
+@@ -1796,7 +1796,7 @@ TCHAR g_szNone[CCH_NONE] = {0};
+ 
+ void InitDeskHtmlGlobals(void)
+ {
+-    static fGlobalsInited = FALSE;
++    static BOOL fGlobalsInited = FALSE;
+ 
+     if (fGlobalsInited == FALSE)
+     {
+@@ -1988,7 +1988,7 @@ BOOL GetSavedStateInfo(LPTSTR pszCompId, LPCOMPSTATEINFO    pCompState, BOOL  fR
+     BOOL fRet = FALSE;
+     TCHAR szRegPath[MAX_PATH];
+     HKEY hkey;
+-    LPTSTR  lpValName = (fRestoredState ? REG_VAL_COMP_RESTOREDSTATEINFO : REG_VAL_COMP_ORIGINALSTATEINFO);
++    LPCTSTR lpValName = (fRestoredState ? REG_VAL_COMP_RESTOREDSTATEINFO : REG_VAL_COMP_ORIGINALSTATEINFO);
+ 
+     GetRegLocation(szRegPath, SIZECHARS(szRegPath), REG_DESKCOMP_COMPONENTS, NULL);
+     lstrcat(szRegPath, TEXT("\\"));
+diff --git a/shell/shell32/unicpp/dutil.h b/shell/shell32/unicpp/dutil.h
+index 3331552e85175c833b22f637cfc0243059c4e4ae..01de4c42f258a1a9895e29825fa11d5edcf8f421 100644
+--- a/shell/shell32/unicpp/dutil.h
++++ b/shell/shell32/unicpp/dutil.h
+@@ -118,7 +118,7 @@ void PathExpandEnvStringsWrap(LPTSTR pszString, DWORD cchSize);
+ #define REG_VAL_ADMINCOMP_ADD               TEXT("Add")
+ #define REG_VAL_ADMINCOMP_DELETE            TEXT("Delete")
+ 
+-TCHAR g_szNone[];
++extern TCHAR g_szNone[];
+ EXTERN_C const TCHAR c_szPatterns[];
+ EXTERN_C const TCHAR c_szComponentPreview[];
+ EXTERN_C const TCHAR c_szRegDeskHtmlProp[];
+diff --git a/shell/shell32/unicpp/dvoc.cpp b/shell/shell32/unicpp/dvoc.cpp
+index fb939c425abd02dfe04f033f855af7e0d6041a3f..f404674e147a349d99b026c458214a4a16c4975a 100644
+--- a/shell/shell32/unicpp/dvoc.cpp
++++ b/shell/shell32/unicpp/dvoc.cpp
+@@ -14,7 +14,7 @@ class ATL_NO_VTABLE CWebViewFolderContents
+                     , public CComCoClass<CWebViewFolderContents, &CLSID_WebViewFolderContents>
+                     , public CComControl<CWebViewFolderContents>
+                     , public IDispatchImpl<IShellFolderViewDual2, &IID_IShellFolderViewDual2, &LIBID_Shell32, 1, 0, CComTypeInfoHolder>
+-                    , public IProvideClassInfo2Impl<&CLSID_WebViewFolderContents, NULL, &LIBID_Shell32, 1, 0, CComTypeInfoHolder>
++                    , public IProvideClassInfo2Impl<&CLSID_WebViewFolderContents, (const IID *)NULL, &LIBID_Shell32, 1, 0, CComTypeInfoHolder>
+                     , public IPersistImpl<CWebViewFolderContents>
+                     , public IOleControlImpl<CWebViewFolderContents>
+                     , public IOleObjectImpl<CWebViewFolderContents>
+diff --git a/shell/shell32/unicpp/sendto.cpp b/shell/shell32/unicpp/sendto.cpp
+index 42e6c1f6e31a2c1d4cff2649d45861826d6f0a7b..87742abd45ac0890524a3f30d81f6cdff8f010f0 100644
+--- a/shell/shell32/unicpp/sendto.cpp
++++ b/shell/shell32/unicpp/sendto.cpp
+@@ -2525,7 +2525,8 @@ HRESULT CNewMenu::_MatchMenuItem(TCHAR ch, LRESULT* plRes)
+     int c = GetMenuItemCount(_hmenu);
+ 
+     // Pass 1: Locate the Selected Item
+-    for (int i = 0; i < c; i++) 
++    int i;
++    for (i = 0; i < c; i++) 
+     {
+         MENUITEMINFO mii = {0};
+         mii.cbSize = sizeof(mii);
+diff --git a/shell/shell32/unicpp/shfvocx.cpp b/shell/shell32/unicpp/shfvocx.cpp
+index f626c710c7de7a88405e11fb266374b06a7885a8..b79b84bfdf58c71270b5c65b43712a660c144790 100644
+--- a/shell/shell32/unicpp/shfvocx.cpp
++++ b/shell/shell32/unicpp/shfvocx.cpp
+@@ -29,7 +29,7 @@ class ATL_NO_VTABLE CShellFolderViewOC
+                     : public CComObjectRootEx<CComSingleThreadModel>
+                     , public CComCoClass<CShellFolderViewOC, &CLSID_ShellFolderViewOC>
+                     , public IDispatchImpl<IFolderViewOC, &IID_IFolderViewOC, &LIBID_Shell32>
+-                    , public IProvideClassInfo2Impl<&CLSID_ShellFolderView, NULL, &LIBID_Shell32>
++                    , public IProvideClassInfo2Impl<&CLSID_ShellFolderView, (const IID *)NULL, &LIBID_Shell32>
+                     , public IObjectSafetyImpl<CShellFolderViewOC, INTERFACESAFE_FOR_UNTRUSTED_CALLER>
+                     , public IConnectionPointContainerImpl<CShellFolderViewOC>
+                     , public IConnectionPointImpl<CShellFolderViewOC, &DIID_DShellFolderViewEvents>
+diff --git a/shell/shell32/unicpp/startmnu.cpp b/shell/shell32/unicpp/startmnu.cpp
+index 7e0c23b6c9c84cb87a4912cbaded934881777d68..46a0ff2b45db8aead8068f103b666e31b8d77d9a 100644
+--- a/shell/shell32/unicpp/startmnu.cpp
++++ b/shell/shell32/unicpp/startmnu.cpp
+@@ -126,7 +126,7 @@ BOOL AreIntelliMenusEnabled()
+                                FALSE, TRUE); // Don't ignore HKCU, Enable Menus by default
+ }
+ 
+-BOOL FeatureEnabled(LPTSTR pszFeature)
++BOOL FeatureEnabled(LPCTSTR pszFeature)
+ {
+     return SHRegGetBoolUSValue(REGSTR_EXPLORER_ADVANCED, pszFeature,
+                         FALSE, // Don't ignore HKCU

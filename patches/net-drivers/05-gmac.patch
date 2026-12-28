@@ -1,0 +1,40 @@
+Adapt the Mac99 GMAC miniport to the XP NDIS headers.
+
+diff --git a/@macintosh/gmacdrv/source/gmac_ndis.c b/@macintosh/gmacdrv/source/gmac_ndis.c
+index 39ad34f7559ffd1866fad56cb11084e072281bf6..52dba877fd4597c9df1a5e028e66ad0367c4686b 100644
+--- a/@macintosh/gmacdrv/source/gmac_ndis.c
++++ b/@macintosh/gmacdrv/source/gmac_ndis.c
+@@ -1,5 +1,7 @@
+ // Apple GMAC (SunGEM) NDIS 4 Miniport callbacks and OID handlers for Windows NT 4.0 PowerPC.
+ #include "gmac.h"
++#include <stdio.h>
++NTSYSAPI VOID NTAPI HalDisplayString(PUCHAR String);
+ 
+ static const NDIS_OID s_SupportedOids[] = {
+     OID_GEN_SUPPORTED_LIST,
+@@ -560,7 +562,7 @@ static NDIS_STATUS GmacInitialize(
+         );
+ 
+     if (!GmacFindPciAdapter(adapter)) {
+-        DbgPrint("[gmac] no Apple GMAC / SunGEM controller found on PCI\n");
++        HalDisplayString((PUCHAR)"[gmac] no Apple GMAC / SunGEM controller found\n");
+         GmacCleanupAdapter(adapter);
+         return NDIS_STATUS_ADAPTER_NOT_FOUND;
+     }
+@@ -605,6 +607,7 @@ static NDIS_STATUS GmacInitialize(
+         NdisInterruptLevelSensitive
+         );
+     if (status != NDIS_STATUS_SUCCESS) {
++        HalDisplayString((PUCHAR)"[gmac] NdisMRegisterInterrupt failed\n");
+         DbgPrint("[gmac] NdisMRegisterInterrupt(irq=%u) failed: %08x\n",
+             adapter->InterruptLine, status);
+         GmacCleanupAdapter(adapter);
+@@ -620,7 +623,7 @@ static NDIS_STATUS GmacInitialize(
+     NdisMSetPeriodicTimer(&adapter->LinkTimer, 1000u);
+ 
+     GmacEnableInterrupt((NDIS_HANDLE)adapter);
+-    DbgPrint("[gmac] initialized successfully (irq=%u)\n", adapter->InterruptLine);
++    { CHAR _m[96]; _snprintf(_m, sizeof(_m), "[gmac] ready %02x:%02x:%02x:%02x:%02x:%02x irq=%u %uMbps link=%u\n", adapter->CurrentAddress[0], adapter->CurrentAddress[1], adapter->CurrentAddress[2], adapter->CurrentAddress[3], adapter->CurrentAddress[4], adapter->CurrentAddress[5], adapter->InterruptLine, adapter->LinkSpeedMbps, adapter->LinkUp); HalDisplayString((PUCHAR)_m); }
+     return NDIS_STATUS_SUCCESS;
+ }
+ 

@@ -11,6 +11,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import publish, stage_component
+
 CC_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = CC_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -22,7 +25,6 @@ CRT_INC_DIR = BUILD_ROOT / "crt" / "inc"
 MSVCRT_GEN_INC = BUILD_ROOT / "msvcrt" / "gen" / "inc"
 OBJ_DIR = CC_DIR / "obj"
 GEN_LOCAL_DIR = CC_DIR / "gen"
-PATCHED_DIR = CC_DIR / "patched"
 INC_DIR = CC_DIR / "inc"
 
 XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
@@ -214,7 +216,6 @@ def preprocess_def(src: Path, dst: Path, extra_defs: list[str]) -> None:
 def stage_generated() -> tuple[Path, Path, Path]:
 	GEN_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
 	INC_DIR.mkdir(parents=True, exist_ok=True)
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
 
 	# Copy selfreg.inx -> selfreg_comctl32.inf for commctrl.rc
 	inf_dst = GEN_LOCAL_DIR / "selfreg_comctl32.inf"
@@ -225,61 +226,20 @@ def stage_generated() -> tuple[Path, Path, Path]:
 	priv_def = GEN_LOCAL_DIR / "comctlp.def"
 	preprocess_def(V5_SRC / "comctl32.src", pub_def, ["-DULTRAPRIVATE=PRIVATE"])
 	preprocess_def(V5_SRC / "comctl32.src", priv_def, ["-DPRIVATE=", "-DULTRAPRIVATE=PRIVATE"])
+	stage = stage_component(BUILD_ROOT, XP_ROOT, "comctl32")
+	for name in ("rcids.h", "pager.h"):
+		publish(stage / "shell/comctl32/v5" / name, INC_DIR / name)
+	# Compile pager.cpp outside v5 so its quoted include finds our pager.h first.
+	publish(V5_SRC / "pager.cpp", GEN_LOCAL_DIR / "pager.cpp")
+	publish(V5_SRC / "commctrl.rc", GEN_LOCAL_DIR / "commctrl.rc")
 
-	# Small Clang/llvm-rc compatibility overlays generated from nt5src
-	rcids_txt = (V5_SRC / "rcids.h").read_text(errors="replace")
-	rcids_txt = rcids_txt.replace(
-		"#define MH_SYSMENU      (0x8000U - MINSYSCOMMAND)\n"
-		"#define IDS_SYSMENU     (MH_SYSMENU-16)\n"
-		"#define IDS_HEADER      (MH_SYSMENU-15)\n"
-		"#define IDS_HEADERADJ   (MH_SYSMENU-14)\n"
-		"#define IDS_TOOLBARADJ  (MH_SYSMENU-13)",
-		"#define MH_SYSMENU      (0x8000 - MINSYSCOMMAND)\n"
-		"#define IDS_SYSMENU     0x8FF0\n"
-		"#define IDS_HEADER      0x8FF1\n"
-		"#define IDS_HEADERADJ   0x8FF2\n"
-		"#define IDS_TOOLBARADJ  0x8FF3",
-	)
-	(INC_DIR / "rcids.h").write_text(rcids_txt)
-
-	pager_txt = (V5_SRC / "pager.h").read_text(errors="replace")
-	(INC_DIR / "pager.h").write_text(pager_txt.replace("inline _GetButtonSize();", "inline int _GetButtonSize();"))
-	shutil.copy2(V5_SRC / "pager.cpp", PATCHED_DIR / "pager.cpp")
-	shutil.copy2(V5_SRC / "commctrl.rc", GEN_LOCAL_DIR / "commctrl.rc")
-
-	image_txt = (V5_SRC / "image.cpp").read_text(errors="replace")
-	image_txt = image_txt.replace('../CommonImageList.h', 'commonimagelist.h').replace('CommonControls.h', 'commoncontrols.h')
-	(PATCHED_DIR / "image.cpp").write_text(image_txt)
-
-	cc_txt = (V5_SRC / "commctrl.c").read_text(errors="replace")
-	cc_txt = cc_txt.replace(
-		"DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringA, (HIMC himc, DWORD dw1, LPCVOID p1, DWORD dw2, LPCVOID p2, DWORD dw3)",
-		"DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringA, (HIMC himc, DWORD dw1, LPVOID p1, DWORD dw2, LPVOID p2, DWORD dw3)",
-	).replace(
-		"DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringW, (HIMC himc, DWORD dw1, LPCVOID p1, DWORD dw2, LPCVOID p2, DWORD dw3)",
-		"DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringW, (HIMC himc, DWORD dw1, LPVOID p1, DWORD dw2, LPVOID p2, DWORD dw3)",
-	)
-	(PATCHED_DIR / "commctrl.c").write_text(cc_txt)
-
-	prp_txt = (V5_SRC / "prpage.c").read_text(errors="replace")
-	prp_txt = prp_txt.replace(
-		"ppi->pfd.PointSize = *((short *)pszT)++;",
-		"ppi->pfd.PointSize = *(short *)pszT; pszT += sizeof(short);",
-	).replace(
-		"((short *)pszT)++;",
-		"pszT += sizeof(short);",
-	)
-	(PATCHED_DIR / "prpage.c").write_text(prp_txt)
-
-	cutils_patched = PATCHED_DIR / "cutils.c"
-	if cutils_patched.exists():
-		cutils_patched.unlink()
-
-	return pub_def, priv_def, inf_dst
+	return pub_def, priv_def, stage / "shell/comctl32/v5"
 
 
-def resolve_src(name: str) -> Path:
-	p = PATCHED_DIR / name
+def resolve_src(patched: Path, name: str) -> Path:
+	if name == "pager.cpp":
+		return GEN_LOCAL_DIR / name
+	p = patched / name
 	if p.exists():
 		return p
 	return V5_SRC / name
@@ -287,7 +247,7 @@ def resolve_src(name: str) -> Path:
 
 def build(jobs: int, keep_going: int) -> int:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
-	pub_def, priv_def, _ = stage_generated()
+	pub_def, priv_def, patched = stage_generated()
 
 	incs = [
 		INC_DIR,
@@ -415,14 +375,14 @@ def build(jobs: int, keep_going: int) -> int:
 
 	objs: list[Path] = []
 	for name in NTC_SOURCES + NTCPP_SOURCES + DLL_SOURCES:
-		src = resolve_src(name)
+		src = resolve_src(patched, name)
 		obj = OBJ_DIR / (Path(name).stem + ".obj")
 		rule = "cxx" if name.endswith(".cpp") else "cc"
 		lines.append(f"build {esc(str(obj))}: {rule} {esc(str(src))}")
 		objs.append(obj)
 
 	for name in NT5API_SOURCES:
-		src = resolve_src(name)
+		src = resolve_src(patched, name)
 		obj = OBJ_DIR / (Path(name).stem + ".obj")
 		lines.append(f"build {esc(str(obj))}: cc_nt5 {esc(str(src))}")
 		objs.append(obj)
@@ -440,7 +400,7 @@ def build(jobs: int, keep_going: int) -> int:
 			objs.append(obj)
 
 	res = OBJ_DIR / "commctrl.res"
-	lines.append(f"build {esc(str(res))}: rc {esc(str(GEN_LOCAL_DIR / 'commctrl.rc'))}")
+	lines.append(f"build {esc(str(res))}: rc {esc(str(GEN_LOCAL_DIR / 'commctrl.rc'))} | {esc(str(INC_DIR / 'rcids.h'))}")
 	objs.append(res)
 
 	in_str = " ".join(esc(str(o)) for o in objs)

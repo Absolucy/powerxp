@@ -1,0 +1,42 @@
+Enable DLL data imports, portable EFLOAT and assignable callback size fields
+for both sides of the Win32 subsystem.
+
+diff --git a/@prepared/public/sdk/inc/ntdef.h b/@prepared/public/sdk/inc/ntdef.h
+index a896f1a2daee65b45929c96f362ad5e0a698928d..03ae54330b95ebb745884f26e227e13134892565 100644
+--- a/@prepared/public/sdk/inc/ntdef.h
++++ b/@prepared/public/sdk/inc/ntdef.h
+@@ -153,7 +153,7 @@ typedef unsigned long POINTER_64_INT;
+ 
+ // begin_winnt
+ 
+-#if (defined(_M_IX86) || defined(_M_IA64) || defined(_M_AMD64)) && !defined(MIDL_PASS)
++#if (defined(_M_IX86) || defined(_M_IA64) || defined(_M_AMD64) || defined(_M_PPC)) && !defined(MIDL_PASS)
+ #define DECLSPEC_IMPORT __declspec(dllimport)
+ #else
+ #define DECLSPEC_IMPORT
+diff --git a/public/internal/windows/inc/ntgdistr.h b/public/internal/windows/inc/ntgdistr.h
+index d18345f4ddcddfbc93e0812a3ff3ad9245d85bd1..3726d63b9a4650110172714c6baf48f3f7af706a 100644
+--- a/public/internal/windows/inc/ntgdistr.h
++++ b/public/internal/windows/inc/ntgdistr.h
+@@ -439,7 +439,7 @@ HANDLE WINAPI SetObjectOwner(HGDIOBJ, HANDLE);
+ // efloat.hxx should more or less disappear.
+ //
+ 
+-#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432)
++#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432) || defined(_PPC_)
+ 
+   typedef FLOAT EFLOAT_S;
+ 
+diff --git a/windows/core/ntuser/inc/ntcb.h b/windows/core/ntuser/inc/ntcb.h
+index 705b87dfcafd13a24bbb67d88b286e2739571e46..a3e5ace2a0167d17f7f8257dd2a2f4857555486d 100644
+--- a/windows/core/ntuser/inc/ntcb.h
++++ b/windows/core/ntuser/inc/ntcb.h
+@@ -7429,7 +7429,7 @@ SMESSAGECALL(GETDBCSTEXTLENGTHS)
+                                         /*
+                                          * Non-zero retval means some text to copy out.
+                                          */
+-                                        CALC_SIZE_STRING_OUT((LONG)retval);
++                                        { LONG _cchOut = (LONG)retval; CALC_SIZE_STRING_OUT(_cchOut); retval = (LRESULT)_cchOut; }
+                                     }
+                                 ENDCOPYOUT()
+ 

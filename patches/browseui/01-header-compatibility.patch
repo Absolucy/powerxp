@@ -1,0 +1,57 @@
+diff --git a/public/internal/shell/inc/iepriv.h b/public/internal/shell/inc/iepriv.h
+index 8625beb14ca9d037f4175d62deceb6fa5213e9b6..b1fff3b9808ea9961699e51eb2cda7275efb6a41 100644
+--- a/public/internal/shell/inc/iepriv.h
++++ b/public/internal/shell/inc/iepriv.h
+@@ -220,7 +220,7 @@ typedef struct SearchCompanionInfo SearchCompanionInfo;
+ #define __TrackShellMenu_FWD_DEFINED__
+ 
+ #ifdef __cplusplus
+-typedef class TrackShellMenu TrackShellMenu;
++typedef class TrackShellMenu TrackShellMenu_CoClass;
+ #else
+ typedef struct TrackShellMenu TrackShellMenu;
+ #endif /* __cplusplus */
+diff --git a/shell/browseui/autocomp.h b/shell/browseui/autocomp.h
+index 9f783986ae38d2970bbde16a8528bf6e3088bef4..bfb837f4db1a8280e58e910e59cafb9542498a3f 100644
+--- a/shell/browseui/autocomp.h
++++ b/shell/browseui/autocomp.h
+@@ -78,6 +78,7 @@ HRESULT SHUseDefaultAutoComplete(HWND hwndEdit,
+ // Forward references
+ class CAutoComplete;
+ class CACString* CreateACString(LPCWSTR pszStr);
++class CACString* CreateACString(LPCWSTR pszStr, int iIgnore, ULONG ulSortIndex);
+ 
+ //+-------------------------------------------------------------------------
+ // CACString - Autocomplete string shared by foreground & background threads
+diff --git a/shell/browseui/emclient/regdb.h b/shell/browseui/emclient/regdb.h
+index 5d6e69ed5f4011bbad9693497eb3fe21173b48d5..3c81833a34f1c07ed4c9e72df79f41cd3947f8b7 100644
+--- a/shell/browseui/emclient/regdb.h
++++ b/shell/browseui/emclient/regdb.h
+@@ -93,3 +93,5 @@ protected:
+ 
+ private:
+ };
++
++CEMDBLog *CEMDBLog_Create();
+diff --git a/shell/browseui/legacy/isfband.h b/shell/browseui/legacy/isfband.h
+index cbb833c0f260aeb5aff8dd5f5e708ab5e6ef126e..166226b696925775252357648716ce59c8ac8e88 100644
+--- a/shell/browseui/legacy/isfband.h
++++ b/shell/browseui/legacy/isfband.h
+@@ -190,3 +190,5 @@ HRESULT CExtractImageTask_Create( CLogoBase* plb,
+ HRESULT IUnknown_SetBandInfoSFB(IUnknown *punkBand, BANDINFOSFB *pbi);
+ 
+ #endif
++
++CISFBand * CISFBand_CreateEx(IShellFolder * psf, LPCITEMIDLIST pidl);
+diff --git a/shell/browseui/mbbehave.h b/shell/browseui/mbbehave.h
+index 043f985c511c52a86120cbebf776e90e2431d38a..63b6aa8d7e58a8df55a22895670261efef208749 100644
+--- a/shell/browseui/mbbehave.h
++++ b/shell/browseui/mbbehave.h
+@@ -321,3 +321,7 @@ private:
+ 
+ 
+ #endif // _MB_BEHAVE_H_
++
++class CMediaBehavior;
++class CMediaBand;
++CMediaBehavior* CMediaBehavior_CreateInstance(CMediaBand* pHost);

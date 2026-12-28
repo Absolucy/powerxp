@@ -1,0 +1,32 @@
+#include <windows.h>
+#include "resource.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 5,1,2600,1106
+PRODUCTVERSION 5,1,2600,1106
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS VOS__WINDOWS32
+FILETYPE VFT_DLL
+FILESUBTYPE 0x0L
+BEGIN
+	BLOCK "StringFileInfo"
+	BEGIN
+		BLOCK "040904b0"
+		BEGIN
+			VALUE "CompanyName", "Wine Project"
+			VALUE "FileDescription", "Wine OLE Automation"
+			VALUE "FileVersion", "5.1.2600.1106"
+			VALUE "InternalName", "oleaut32.dll"
+			VALUE "OriginalFilename", "oleaut32.dll"
+			VALUE "ProductName", "Wine OLE Automation"
+			VALUE "ProductVersion", "5.1.2600.1106"
+		END
+	END
+	BLOCK "VarFileInfo"
+	BEGIN
+		VALUE "Translation", 0x0409, 0x04b0
+	END
+END
+
+#include "lang/oleaut32_En.rc"

@@ -1,0 +1,150 @@
+Use portable EFLOAT in the bitmap, vector and TrueType font drivers.
+
+diff --git a/windows/core/ntgdi/fondrv/bmfd/cvt.h b/windows/core/ntgdi/fondrv/bmfd/cvt.h
+index 674eacdf51f52810a01ea28330a4be60003871e8..ea4b8ef79a8599feb730c1b4b1e1d559717570c9 100644
+--- a/windows/core/ntgdi/fondrv/bmfd/cvt.h
++++ b/windows/core/ntgdi/fondrv/bmfd/cvt.h
+@@ -270,7 +270,7 @@ typedef EFLOAT *PEFLOAT;
+ //  these could come from the real header files in math
+ //
+ 
+-#if defined(_AMD64_) || defined(_IA64_)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)
+ #define bFToLRound(e, pl) (bFToL(e, pl, 4+2))
+ extern BOOL bFToL(FLOAT e, PLONG pl, LONG lType);
+ #else
+diff --git a/windows/core/ntgdi/fondrv/bmfd/fd.h b/windows/core/ntgdi/fondrv/bmfd/fd.h
+index f944075f2ebd015b1c6585efed4076d84b00098d..c183cfe1ac7746dc16b5d153aeb19e4b8c07b75d 100644
+--- a/windows/core/ntgdi/fondrv/bmfd/fd.h
++++ b/windows/core/ntgdi/fondrv/bmfd/fd.h
+@@ -27,7 +27,7 @@
+ 
+ #define abs(x) max((x),-(x))
+ 
+-#if defined(_AMD64_) || defined(_IA64_)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)
+ 
+ #define  vLToE(pe,l)           (*(pe) = (FLOAT)(l))
+ 
+diff --git a/windows/core/ntgdi/fondrv/bmfd/fdcvt.c b/windows/core/ntgdi/fondrv/bmfd/fdcvt.c
+index 15dc619ff46a3e8fb032fc92dcb7e8aceb659922..bf18fd6dbfdc70309c31e1c19d7d72d859d2c86e 100644
+--- a/windows/core/ntgdi/fondrv/bmfd/fdcvt.c
++++ b/windows/core/ntgdi/fondrv/bmfd/fdcvt.c
+@@ -566,7 +566,7 @@ bVerifyFNT(
+ BOOL bBmfdLoadFont    // forward declaration
+ (
+ HFF        iFile,
+-PBYTE      pvView,
++PVOID      pvView,
+ ULONG      cjView,
+ ULONG      iType,
+ HFF        *phff
+diff --git a/windows/core/ntgdi/fondrv/tt/ttfd/fd.h b/windows/core/ntgdi/fondrv/tt/ttfd/fd.h
+index 61527ff686245474f88466b86b30ac2c44ecfc21..1632d81a0e95b95207988e3b1ea7e352893fc2b7 100644
+--- a/windows/core/ntgdi/fondrv/tt/ttfd/fd.h
++++ b/windows/core/ntgdi/fondrv/tt/ttfd/fd.h
+@@ -39,7 +39,7 @@ typedef ULONG W32PID;
+ #define RET_FALSE(x)  {WARNING((x)); return(FALSE);}
+ 
+ 
+-#if defined(_AMD64_) || defined(_IA64_)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)
+ 
+ #define  vLToE(pe,l)           (*(pe) = (FLOATL)(l))
+ 
+diff --git a/windows/core/ntgdi/fondrv/tt/ttfd/fdfc.c b/windows/core/ntgdi/fondrv/tt/ttfd/fdfc.c
+index ddab9a88f11c461f133ddbe5a7340bf9c117dbc5..84a06cd13ea2f5002fc9623d182efe4c54989399 100644
+--- a/windows/core/ntgdi/fondrv/tt/ttfd/fdfc.c
++++ b/windows/core/ntgdi/fondrv/tt/ttfd/fdfc.c
+@@ -1925,7 +1925,7 @@ STATIC BOOL bFloatToL(FLOATL e, PLONG pl)
+ 
+ LONG lFFF(LONG l)
+ {
+-#if defined(_AMD64_) || defined(_IA64_)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)
+     FLOAT e = ((FLOATL) l)/((FLOATL) 65536);
+     return(*(LONG*)&e);
+ #elif defined(_X86_)
+diff --git a/windows/core/ntgdi/fondrv/tt/ttfd/fdfon.c b/windows/core/ntgdi/fondrv/tt/ttfd/fdfon.c
+index d1a810d3ad3e295f894996032de8747261ec3a8a..165b3d312eea3c5b0c143d9deff67c9d6b97c42d 100644
+--- a/windows/core/ntgdi/fondrv/tt/ttfd/fdfon.c
++++ b/windows/core/ntgdi/fondrv/tt/ttfd/fdfon.c
+@@ -853,7 +853,7 @@ PBYTE pjTable(ULONG ulTag, PFONTFILE pff, ULONG *pcjTable)
+     (
+         pdire = &pofft->table[0];
+         pdire < pdireEnd;
+-        ((PBYTE)pdire) += SIZE_DIR_ENTRY
++        pdire = (sfnt_DirectoryEntry *)((PBYTE)pdire + SIZE_DIR_ENTRY)
+     )
+     {
+ 
+@@ -974,7 +974,7 @@ BOOL bGetTablePointers (
+     (
+         pdire = &pofft->table[0];
+         pdire < pdireEnd;
+-        ((PBYTE)pdire) += SIZE_DIR_ENTRY
++        pdire = (sfnt_DirectoryEntry *)((PBYTE)pdire + SIZE_DIR_ENTRY)
+     )
+     {
+         ULONG ulOffset = (ULONG)SWAPL(pdire->offset);
+diff --git a/windows/core/ntgdi/fondrv/tt/ttfd/xform.h b/windows/core/ntgdi/fondrv/tt/ttfd/xform.h
+index c85b49f302d0600291268cfb38adfe6ec88b130b..a26a12633865526857fda5d67d2ebf278602f319 100644
+--- a/windows/core/ntgdi/fondrv/tt/ttfd/xform.h
++++ b/windows/core/ntgdi/fondrv/tt/ttfd/xform.h
+@@ -11,7 +11,7 @@
+ \**************************************************************************/
+ 
+ 
+-#if defined(_AMD64_) || defined(_IA64_)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)
+ 
+ typedef FLOAT EFLOAT;
+ #ifndef TT_DEBUG_EXTENSIONS
+diff --git a/windows/core/ntgdi/fondrv/vtfd/fdfc.c b/windows/core/ntgdi/fondrv/vtfd/fdfc.c
+index b2a5f5503a5add5b725159857552f1bb37b5ca10..0f857cf3bc1d61ba5f14f02efeffd0187053942f 100644
+--- a/windows/core/ntgdi/fondrv/vtfd/fdfc.c
++++ b/windows/core/ntgdi/fondrv/vtfd/fdfc.c
+@@ -11,7 +11,7 @@
+ #define MIN(A,B)    ((A) < (B) ?  (A) : (B))
+ #define MAX(A,B)    ((A) > (B) ?  (A) : (B))
+ 
+-#if defined(_AMD64_) || defined(_IA64_)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)
+ #define MUL16(ef)   {ef *= 16; }
+ #define lCvt(ef, l) ((LONG) (ef * l))
+ #else
+diff --git a/windows/core/ntgdi/fondrv/vtfd/fdquery.c b/windows/core/ntgdi/fondrv/vtfd/fdquery.c
+index eeaec454ddbe07fc73c6f669e66ae8fa05d53346..8055683780869a9021498524a5674962ccefd95d 100644
+--- a/windows/core/ntgdi/fondrv/vtfd/fdquery.c
++++ b/windows/core/ntgdi/fondrv/vtfd/fdquery.c
+@@ -50,7 +50,7 @@ vFill_GlyphData (
+     UINT iIndex
+     );
+ 
+-#if defined(_AMD64_) || defined(_IA64_)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)
+ #define lCvt(ef, l) ((LONG) (ef * l))
+ #else
+ LONG lCvt(EFLOAT ef,LONG l);
+diff --git a/windows/core/ntgdi/fondrv/vtfd/service.h b/windows/core/ntgdi/fondrv/vtfd/service.h
+index 06ed0d003de90925d1dc1208942125e3cab2193e..fe311f008a290c9b9c979fbbcc44e3201d49cea6 100644
+--- a/windows/core/ntgdi/fondrv/vtfd/service.h
++++ b/windows/core/ntgdi/fondrv/vtfd/service.h
+@@ -9,7 +9,7 @@
+ * Copyright (c) 1990 Microsoft Corporation
+ \**************************************************************************/
+ 
+-#if defined(_AMD64_) || defined(_IA64_)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)
+ 
+ typedef FLOAT EFLOAT;
+ 
+@@ -36,7 +36,7 @@ typedef struct _VECTORFL
+ 
+ VOID vLTimesVtfl(LONG l, VECTORFL *pvtfl, POINTQF *pptq);
+ 
+-#if defined(_AMD64_) || defined(_IA64_)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)
+ #define vEToEF(e, pef)	    ( *pef = e)
+ #define bIsZero(ef)         ( ef == 0 )
+ #define bPositive(ef)       ( ef >= 0 )

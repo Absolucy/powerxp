@@ -1,0 +1,106 @@
+Align loader and activation context prototypes with the XP headers and remove
+MSVC-only syntax.
+
+diff --git a/base/ntdll/ldrapi.c b/base/ntdll/ldrapi.c
+index 4d4f79e1c8e9e5ec6c660c0ed70e41e2eb397a2d..3ecbe9cd344244c4ddd6f66cd167d1c94316447d 100644
+--- a/base/ntdll/ldrapi.c
++++ b/base/ntdll/ldrapi.c
+@@ -67,7 +67,7 @@ LONG LdrpLoaderLockAcquisitionCount;
+ 
+ // Note the case inconsistency is due to preserving case from earlier versions.
+ WCHAR DllExtension[] = L".dll";
+-static UNICODE_STRING DefaultExtension = RTL_CONSTANT_STRING(L".DLL");
++/* DefaultExtension is defined in ldrsnap.c */
+ 
+ PLDR_MANIFEST_PROBER_ROUTINE LdrpManifestProberRoutine = NULL;
+ 
+diff --git a/base/ntdll/ldrinit.c b/base/ntdll/ldrinit.c
+index f4fc37c78959672281330ead1ef4b1e1d3ce3af8..461d50507a97480292ff4cbbd58ca48f23049a3b 100644
+--- a/base/ntdll/ldrinit.c
++++ b/base/ntdll/ldrinit.c
+@@ -3266,7 +3266,7 @@ Return Value:
+                     // Wasn't a match for some reason or another, goto next entry
+                     //
+                     TotalGooLength -= AppCompatEntry->dwEntryTotalSize;
+-                    (PUCHAR) AppCompatEntry += AppCompatEntry->dwEntryTotalSize;
++                    AppCompatEntry = (PVOID)((PUCHAR)AppCompatEntry + AppCompatEntry->dwEntryTotalSize);
+                     continue;
+                 }
+ 
+diff --git a/base/ntdll/resource.c b/base/ntdll/resource.c
+index 4ee1ebcdd99d4d8b4dbc7a2e33319a84a860a77f..fa27b3bd35e0cc81c0922ced5100a4d54aa3ccfb 100644
+--- a/base/ntdll/resource.c
++++ b/base/ntdll/resource.c
+@@ -2190,7 +2190,7 @@ Return Value:
+                                    CriticalSection, "Critical section address",
+                                    TraceAddress, "Initialization stack trace. Use dds to dump it if non-NULL.",
+                                    ((PLDR_DATA_TABLE_ENTRY)Information)->BaseDllName.Buffer, "DLL name address (use `du ADDRESS' to dump if not null)",
+-                                   StartAddress, "DLL base address",
++                                   StartAddress, "DLL base address"
+                                    );
+ 
+                 }
+diff --git a/base/ntdll/sxsactctx.c b/base/ntdll/sxsactctx.c
+index 606f8067946b91f5ee44c4d64956a0df03b4ec74..c42c61c3ed68cac7da55bc178c5923dd07ab8571 100644
+--- a/base/ntdll/sxsactctx.c
++++ b/base/ntdll/sxsactctx.c
+@@ -154,13 +154,14 @@ NTSTATUS
+ NTAPI
+ RtlCreateActivationContext(
+     IN ULONG Flags,
+-    IN PCACTIVATION_CONTEXT_DATA ActivationContextData,    
++    IN PVOID ActivationContextDataRaw,
+     IN ULONG ExtraBytes,
+     IN PACTIVATION_CONTEXT_NOTIFY_ROUTINE NotificationRoutine,
+     IN PVOID NotificationContext,
+     OUT PACTIVATION_CONTEXT *ActCtx
+     )
+ {
++    PCACTIVATION_CONTEXT_DATA ActivationContextData = (PCACTIVATION_CONTEXT_DATA)ActivationContextDataRaw;
+     PACTIVATION_CONTEXT NewActCtx = NULL;
+     NTSTATUS Status = STATUS_SUCCESS;
+     ULONG i;
+diff --git a/base/ntdll/sxsctxsrch.c b/base/ntdll/sxsctxsrch.c
+index c95287d1fc717aa7d2019ed8e3df56071daada15..00383e5e49c2eea675212604d0cbd17eb0c52815 100644
+--- a/base/ntdll/sxsctxsrch.c
++++ b/base/ntdll/sxsctxsrch.c
+@@ -74,7 +74,7 @@ RtlpLocateActivationContextSection(
+     PCACTIVATION_CONTEXT_DATA ActivationContextData,
+     const GUID *ExtensionGuid,
+     ULONG Id,
+-    PVOID *SectionData,
++    VOID CONST **SectionData,
+     ULONG *SectionLength
+     )
+ {
+@@ -294,7 +294,7 @@ Exit:
+ NTSTATUS
+ RtlpFindNextActivationContextSection(
+     PFINDFIRSTACTIVATIONCONTEXTSECTION Context,
+-    PVOID *SectionData,
++    VOID CONST **SectionData,
+     ULONG *SectionLength,
+     PACTIVATION_CONTEXT *ActivationContextOut
+     )
+diff --git a/base/ntdll/sxsp.h b/base/ntdll/sxsp.h
+index 1162cb02a8ef456b9be946135c553d7b579d35e2..14bab01f0f2723b2c6a56a18de99b44c1ec410a9 100644
+--- a/base/ntdll/sxsp.h
++++ b/base/ntdll/sxsp.h
+@@ -318,7 +318,7 @@ RtlpInsertAssemblyStorageMapEntry(
+     IN PASSEMBLY_STORAGE_MAP Map,
+     IN ULONG AssemblyRosterIndex,
+     IN PCUNICODE_STRING StorageLocation,
+-    IN HANDLE OpenDirectoryHandle
++    IN HANDLE *OpenDirectoryHandle
+     );
+ 
+ NTSTATUS
+@@ -329,7 +329,7 @@ RtlpProbeAssemblyStorageRootForAssembly(
+     OUT PUNICODE_STRING PreAllocatedString,
+     OUT PUNICODE_STRING DynamicString,
+     OUT PUNICODE_STRING *StringUsed,
+-    OUT HANDLE OpenDirectoryHandle
++    OUT HANDLE *OpenDirectoryHandle
+     );
+ 
+ NTSTATUS

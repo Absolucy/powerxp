@@ -1,0 +1,33 @@
+Pass BSTR values to the variadic formatting calls on the Themes page.
+
+diff --git a/shell/themes/themeui/themepg.cpp b/shell/themes/themeui/themepg.cpp
+index 2285b0c5513a30a7a30e537ae86c2b985ce0d90e..9f47de5eb1f926a86030d83cf75bd840089dba62 100644
+--- a/shell/themes/themeui/themepg.cpp
++++ b/shell/themes/themeui/themepg.cpp
+@@ -460,7 +460,7 @@ HRESULT CThemePage::_CustomizeTheme(void)
+                 TCHAR szDisplayName[MAX_PATH];
+ 
+                 LoadStringW(HINST_THISDLL, IDS_MODIFIED_TEMPLATE, szTemplate, ARRAYSIZE(szTemplate));
+-                wnsprintf(szDisplayName, ARRAYSIZE(szDisplayName), szTemplate, bstrDisplayName);
++                wnsprintf(szDisplayName, ARRAYSIZE(szDisplayName), szTemplate, (BSTR)bstrDisplayName);
+                 Str_SetPtr(&m_pszModifiedName, szDisplayName);
+             }
+         }
+@@ -1523,7 +1523,7 @@ HRESULT CThemePage::_OnThemeChange(HWND hDlg, BOOL fOnlySelect)
+                     // A common error will be that the service is not running.  Let's customize
+                     // that message to make it friendly.
+                     LoadString(HINST_THISDLL, IDS_ERROR_THEME_SERVICE_NOTRUNNING, szTemplate, ARRAYSIZE(szTemplate));
+-                    wnsprintf(szErrMsg, ARRAYSIZE(szErrMsg), szTemplate, EMPTYSTR_FORNULL(bstrPath));
++                    wnsprintf(szErrMsg, ARRAYSIZE(szErrMsg), szTemplate, EMPTYSTR_FORNULL((BSTR)bstrPath));
+                     MessageBox(_hwnd, szErrMsg, szTitle, (MB_OK | MB_ICONERROR));
+                 }
+                 if (HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) == hr)
+@@ -1534,7 +1534,7 @@ HRESULT CThemePage::_OnThemeChange(HWND hDlg, BOOL fOnlySelect)
+                     // Often a .theme file will be incorrectly installed and we can't find the other files
+                     // (like background, screensaver, icons, sounds, etc.).  Let's give a better message.
+                     LoadString(HINST_THISDLL, IDS_ERROR_THEME_FILE_NOTFOUND, szTemplate, ARRAYSIZE(szTemplate));
+-                    wnsprintf(szErrMsg, ARRAYSIZE(szErrMsg), szTemplate, EMPTYSTR_FORNULL(bstrPath));
++                    wnsprintf(szErrMsg, ARRAYSIZE(szErrMsg), szTemplate, EMPTYSTR_FORNULL((BSTR)bstrPath));
+                     MessageBox(_hwnd, szErrMsg, szTitle, (MB_OK | MB_ICONERROR));
+                 }
+                 else

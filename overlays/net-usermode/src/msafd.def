@@ -1,0 +1,17 @@
+LIBRARY MSAFD.DLL
+EXPORTS
+    WSPAccept
+    WSPBind
+    WSPCleanup
+    WSPCloseSocket
+    WSPConnect
+    WSPGetPeerName
+    WSPGetSockName
+    WSPGetSockOpt
+    WSPIoctl
+    WSPListen
+    WSPSelect
+    WSPSetSockOpt
+    WSPShutdown
+    WSPSocket
+    WSPStartup

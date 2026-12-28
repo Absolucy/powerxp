@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ie_common import (
+	stage_support,
 	BASE_DEFINES,
 	CLANG,
 	COMMON_WARNINGS,
@@ -31,7 +32,7 @@ from ie_common import (
 MOD_DIR = IE_DIR / "usp10"
 OBJ_DIR = MOD_DIR / "obj"
 GEN_DIR = MOD_DIR / "gen"
-INC_DIR = MOD_DIR / "inc"
+INC_DIR = GEN_DIR / "inc"
 
 REACTOS_ROOT = Path("/home/lucy/Code/sources/misc/reactos")
 USP10_SRC = REACTOS_ROOT / "dll/win32/usp10"
@@ -53,257 +54,11 @@ USP10_SOURCES = [
 	"usp10.c",
 ]
 
-USP10_COMPAT_H = """\
-#pragma once
-#include <stddef.h>
-#include <stdint.h>
-#include <string.h>
-#include <wchar.h>
-
-#ifndef ARRAY_SIZE
-#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
-#endif
-#ifndef ARRAYSIZE
-#define ARRAYSIZE(x) (sizeof(x) / sizeof((x)[0]))
-#endif
-
-static inline unsigned short usp10_bswap16(unsigned short x)
-{
-	return __builtin_bswap16(x);
-}
-static inline unsigned long usp10_bswap32(unsigned long x)
-{
-	return __builtin_bswap32(x);
-}
-#define RtlUshortByteSwap(x) usp10_bswap16((unsigned short)(x))
-#define RtlUlongByteSwap(x) usp10_bswap32((unsigned long)(x))
-
-#ifndef wcsicmp
-#define wcsicmp _wcsicmp
-#endif
-#ifndef wcsnicmp
-#define wcsnicmp _wcsnicmp
-#endif
-#ifndef stricmp
-#define stricmp _stricmp
-#endif
-#ifndef strnicmp
-#define strnicmp _strnicmp
-#endif
-#ifndef C_ASSERT
-#define C_ASSERT(e) typedef char __usp10_c_assert__[(e) ? 1 : -1]
-#endif
-#ifndef LANG_PERSIAN
-#define LANG_PERSIAN 0x29
-#endif
-#ifndef LANG_TIBETAN
-#define LANG_TIBETAN 0x51
-#endif
-#ifndef LANG_LAO
-#define LANG_LAO 0x54
-#endif
-#ifndef LANG_SINHALESE
-#define LANG_SINHALESE 0x5b
-#endif
-#ifndef IS_HIGH_SURROGATE
-#define IS_HIGH_SURROGATE(wch) (((wch) >= 0xd800) && ((wch) <= 0xdbff))
-#endif
-#ifndef IS_LOW_SURROGATE
-#define IS_LOW_SURROGATE(wch) (((wch) >= 0xdc00) && ((wch) <= 0xdfff))
-#endif
-#ifndef IS_SURROGATE_PAIR
-#define IS_SURROGATE_PAIR(hs, ls) (IS_HIGH_SURROGATE(hs) && IS_LOW_SURROGATE(ls))
-#endif
-"""
-
-WINE_DEBUG_H = """\
-#pragma once
-#include <stdarg.h>
-#include <stdio.h>
-#include <windef.h>
-
-#ifndef ARRAY_SIZE
-#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
-#endif
-
-struct __wine_debug_channel {
-	unsigned char flags;
-	char name[15];
-};
-
-#define WINE_DEFAULT_DEBUG_CHANNEL(ch) \
-	static struct __wine_debug_channel __wine_dbch_##ch = { 0, #ch }; \
-	static struct __wine_debug_channel * const __wine_dbch___default = &__wine_dbch_##ch
-
-#define WINE_DECLARE_DEBUG_CHANNEL(ch) \
-	static struct __wine_debug_channel __wine_dbch_##ch = { 0, #ch }
-
-#define TRACE_ON(ch) 0
-#define WARN_ON(ch) 0
-#define WINE_NO_LOG(...) do { } while (0)
-#define TRACE(...) WINE_NO_LOG(__VA_ARGS__)
-#define WARN(...) WINE_NO_LOG(__VA_ARGS__)
-#define FIXME(...) WINE_NO_LOG(__VA_ARGS__)
-#define ERR(...) WINE_NO_LOG(__VA_ARGS__)
-#define TRACE_(ch) WINE_NO_LOG
-#define WARN_(ch) WINE_NO_LOG
-#define FIXME_(ch) WINE_NO_LOG
-#define ERR_(ch) WINE_NO_LOG
-
-static inline const char *wine_dbg_sprintf(const char *fmt, ...) { (void)fmt; return ""; }
-static inline const char *debugstr_w(const WCHAR *s) { (void)s; return ""; }
-static inline const char *debugstr_wn(const WCHAR *s, int n) { (void)s; (void)n; return ""; }
-static inline const char *debugstr_a(const char *s) { (void)s; return ""; }
-static inline const char *debugstr_an(const char *s, int n) { (void)s; (void)n; return ""; }
-"""
-
-USP10_EXTRA_C = """\
-#include <windows.h>
-
-BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
-{
-	(void)reserved;
-	if (reason == DLL_PROCESS_ATTACH)
-		DisableThreadLibraryCalls(hinst);
-	return TRUE;
-}
-
-HRESULT WINAPI ScriptPositionSingleGlyph(
-	HDC hdc, void *psc, void *psa, unsigned long tagScript, unsigned long tagLangSys,
-	unsigned long tagFeature, unsigned long lParameter, unsigned short wGlyphId,
-	int iAdvance, int goOffsetX, int goOffsetY, int *piOutAdvance, int *pOutGoOffset)
-{
-	(void)hdc; (void)psc; (void)psa; (void)tagScript; (void)tagLangSys;
-	(void)tagFeature; (void)lParameter; (void)wGlyphId; (void)iAdvance;
-	(void)goOffsetX; (void)goOffsetY; (void)piOutAdvance; (void)pOutGoOffset;
-	return E_NOTIMPL;
-}
-
-HRESULT WINAPI ScriptSubstituteSingleGlyph(
-	HDC hdc, void *psc, void *psa, unsigned long tagScript, unsigned long tagLangSys,
-	unsigned long tagFeature, unsigned long lParameter, unsigned short wGlyphId,
-	unsigned short *pwOutGlyphId)
-{
-	(void)hdc; (void)psc; (void)psa; (void)tagScript; (void)tagLangSys;
-	(void)tagFeature; (void)lParameter; (void)wGlyphId;
-	if (pwOutGlyphId)
-		*pwOutGlyphId = wGlyphId;
-	return E_NOTIMPL;
-}
-
-HRESULT WINAPI UspAllocCache(int size, void **ptr)
-{
-	if (!ptr)
-		return E_INVALIDARG;
-	*ptr = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)(size > 0 ? size : 1));
-	return *ptr ? S_OK : E_OUTOFMEMORY;
-}
-
-HRESULT WINAPI UspAllocTemp(int size, void **ptr)
-{
-	return UspAllocCache(size, ptr);
-}
-
-HRESULT WINAPI UspFreeMem(void *ptr)
-{
-	if (ptr)
-		HeapFree(GetProcessHeap(), 0, ptr);
-	return S_OK;
-}
-"""
-
-USP10_DEF = """\
-LIBRARY usp10.dll
-EXPORTS
-	LpkPresent
-	ScriptApplyDigitSubstitution
-	ScriptApplyLogicalWidth
-	ScriptBreak
-	ScriptCPtoX
-	ScriptCacheGetHeight
-	ScriptFreeCache
-	ScriptGetCMap
-	ScriptGetFontAlternateGlyphs
-	ScriptGetFontFeatureTags
-	ScriptGetFontLanguageTags
-	ScriptGetFontProperties
-	ScriptGetFontScriptTags
-	ScriptGetGlyphABCWidth
-	ScriptGetLogicalWidths
-	ScriptGetProperties
-	ScriptIsComplex
-	ScriptItemize
-	ScriptItemizeOpenType
-	ScriptJustify
-	ScriptLayout
-	ScriptPlace
-	ScriptPlaceOpenType
-	ScriptPositionSingleGlyph
-	ScriptRecordDigitSubstitution
-	ScriptShape
-	ScriptShapeOpenType
-	ScriptStringAnalyse
-	ScriptStringCPtoX
-	ScriptStringFree
-	ScriptStringGetLogicalWidths
-	ScriptStringGetOrder
-	ScriptStringOut
-	ScriptStringValidate
-	ScriptStringXtoCP
-	ScriptString_pLogAttr
-	ScriptString_pSize
-	ScriptString_pcOutChars
-	ScriptSubstituteSingleGlyph
-	ScriptTextOut
-	ScriptXtoCP
-	UspAllocCache
-	UspAllocTemp
-	UspFreeMem
-"""
-
-USP10_RC = """\
-#include <windows.h>
-
-VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,420,2600,1106
-PRODUCTVERSION 1,420,2600,1106
-FILEFLAGSMASK 0x3fL
-FILEFLAGS 0x0L
-FILEOS VOS__WINDOWS32
-FILETYPE VFT_DLL
-FILESUBTYPE 0x0L
-BEGIN
-	BLOCK "StringFileInfo"
-	BEGIN
-		BLOCK "040904b0"
-		BEGIN
-			VALUE "CompanyName", "Wine Project"
-			VALUE "FileDescription", "Uniscribe Unicode script processor"
-			VALUE "FileVersion", "1.0420.2600.1106"
-			VALUE "InternalName", "usp10.dll"
-			VALUE "OriginalFilename", "usp10.dll"
-			VALUE "ProductName", "Uniscribe"
-			VALUE "ProductVersion", "1.0420.2600.1106"
-		END
-	END
-	BLOCK "VarFileInfo"
-	BEGIN
-		VALUE "Translation", 0x0409, 0x04b0
-	END
-END
-"""
-
-
 def stage_shims() -> None:
+	stage_support("usp10", GEN_DIR)
 	wine_dir = INC_DIR / "wine"
-	wine_dir.mkdir(parents=True, exist_ok=True)
-	write_if_changed(wine_dir / "debug.h", WINE_DEBUG_H)
 	write_if_changed(wine_dir / "list.h", f'#include "{REACTOS_WINE_INC / "list.h"}"\n')
 	write_if_changed(INC_DIR / "usp10.h", f'#include "{REACTOS_ROOT / "sdk/include/vcruntime/sal.h"}"\n#include "{REACTOS_PSDK_INC / "usp10.h"}"\n')
-	write_if_changed(INC_DIR / "usp10_compat.h", USP10_COMPAT_H)
-	write_if_changed(GEN_DIR / "usp10_extra.c", USP10_EXTRA_C)
-	write_if_changed(GEN_DIR / "usp10.def", USP10_DEF)
-	write_if_changed(GEN_DIR / "usp10_rsrc.rc", USP10_RC)
 
 
 def build(jobs: int) -> None:

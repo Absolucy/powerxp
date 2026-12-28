@@ -1,0 +1,45 @@
+diff --git a/shell/lib/cnctnpt.cpp b/shell/lib/cnctnpt.cpp
+index 66216dc8c164b0143b4313a701bf4d4221f9851e..ecc9dc38c51206fc5d5839c248673cd6616de5f1 100644
+--- a/shell/lib/cnctnpt.cpp
++++ b/shell/lib/cnctnpt.cpp
+@@ -305,6 +305,7 @@ STDMETHODIMP CConnectionPoint::Unadvise(DWORD dwCookie)
+ STDMETHODIMP CConnectionPoint::EnumConnections(IEnumConnections **ppEnumOut)
+ {
+ #if 1
++    extern HRESULT CConnectionPointEnum_Create(CConnectionPoint *pcp, int iPos, IEnumConnections **pecOut);
+     return CConnectionPointEnum_Create(this, 0, ppEnumOut);
+ #else
+     CONNECTDATA *rgConnectData = NULL;
+diff --git a/shell/lib/util.cpp b/shell/lib/util.cpp
+index 19a2c9d0dfb2312ebfd14d5171ba374b6d0e217d..aa1692f401e4a09b86553a115d8b9c9378113b18 100644
+--- a/shell/lib/util.cpp
++++ b/shell/lib/util.cpp
+@@ -748,7 +748,7 @@ STDAPI_(BOOL) ILRootedGetClsid(LPCITEMIDLIST pidl, CLSID *pclsid)
+ {
+     LPCIDREGITEM pidlr = _IsRooted(pidl);
+ 
+-    *pclsid = pidlr ? pidlr->clsid : CLSID_NULL;
++    if (pidlr) *pclsid = pidlr->clsid; else *pclsid = CLSID_NULL;
+ 
+     return (NULL != pidlr);
+ }
+@@ -1171,7 +1171,8 @@ STDAPI LoadFromIDList(REFCLSID clsid, LPCITEMIDLIST pidl, REFIID riid, void **pp
+ STDAPI_(UINT) GetMenuIndexForCanonicalVerb(HMENU hMenu, IContextMenu *pcm, UINT idCmdFirst, LPCWSTR pwszVerb)
+ {
+     int cMenuItems = GetMenuItemCount(hMenu);
+-    for (int iItem = 0; iItem < cMenuItems; iItem++)
++    int iItem;
++    for (iItem = 0; iItem < cMenuItems; iItem++)
+     {
+         MENUITEMINFO mii = {0};
+ 
+@@ -1495,7 +1496,8 @@ STDAPI_(HIDA) HIDA_Create(LPCITEMIDLIST pidlFolder, UINT cidl, LPCITEMIDLIST * a
+ {
+     UINT offset = sizeof(CIDA) + sizeof(UINT) * cidl;
+     UINT cbTotal = offset + ILGetSize(pidlFolder);
+-    for (UINT i = 0; i<cidl ; i++) 
++    UINT i;
++    for (i = 0; i<cidl ; i++) 
+     {
+         cbTotal += ILGetSize(apidl[i]);
+     }

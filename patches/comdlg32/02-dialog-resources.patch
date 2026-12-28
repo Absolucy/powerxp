@@ -1,0 +1,66 @@
+Correct resource expressions and punctuation rejected by llvm-rc.
+
+diff --git a/public/sdk/inc/color.dlg b/public/sdk/inc/color.dlg
+index cdde56d741d46e540ad17c6cccdf3b1108d0f574..6e7dff8819b95be11e49907c7ad090dbb8d1d3eb 100644
+--- a/public/sdk/inc/color.dlg
++++ b/public/sdk/inc/color.dlg
+@@ -34,7 +34,7 @@ ChooseColor DIALOG LOADONCALL MOVEABLE DISCARDABLE 2, 0, 298, 184
+ STYLE WS_BORDER | DS_MODALFRAME | WS_CAPTION | WS_POPUP | WS_SYSMENU |
+       DS_3DLOOK | DS_CONTEXTHELP
+ CAPTION "Color"
+-FONT 8 "MS Shell Dlg"
++FONT 8, "MS Shell Dlg"
+ BEGIN
+     LTEXT           "&Basic colors:", -1, 4, 4, 140, 9
+     CONTROL         "", COLOR_BOX1, "static",
+@@ -46,7 +46,7 @@ BEGIN
+                     SS_SIMPLE | WS_CHILD | WS_TABSTOP | WS_GROUP,
+                     4, 116, 140, 28
+ 
+-    PUSHBUTTON      "&Define Custom Colors >>" COLOR_MIX, 4, 150, 140, 14,
++    PUSHBUTTON      "&Define Custom Colors >>", COLOR_MIX, 4, 150, 140, 14,
+                     WS_TABSTOP | WS_GROUP
+ 
+     DEFPUSHBUTTON   "OK", IDOK, 4, 166, 44, 14, WS_GROUP | WS_TABSTOP
+@@ -67,22 +67,22 @@ BEGIN
+     LTEXT           "|S&olid", COLOR_SOLID_RIGHT, 172, 151, 20, 9
+ 
+     RTEXT           "Hu&e:", COLOR_HUEACCEL, 194, 126, 20, 9
+-    EDITTEXT,       COLOR_HUE, 216, 124, 18, 12, WS_GROUP | WS_TABSTOP
++    EDITTEXT        COLOR_HUE, 216, 124, 18, 12, WS_GROUP | WS_TABSTOP
+ 
+     RTEXT           "&Sat:", COLOR_SATACCEL, 194, 140, 20, 9
+-    EDITTEXT,       COLOR_SAT, 216, 138, 18, 12, WS_GROUP | WS_TABSTOP
++    EDITTEXT        COLOR_SAT, 216, 138, 18, 12, WS_GROUP | WS_TABSTOP
+ 
+     RTEXT           "&Lum:", COLOR_LUMACCEL, 194, 154, 20, 9
+-    EDITTEXT,       COLOR_LUM, 216, 152, 18, 12, WS_GROUP | WS_TABSTOP
++    EDITTEXT        COLOR_LUM, 216, 152, 18, 12, WS_GROUP | WS_TABSTOP
+ 
+     RTEXT           "&Red:", COLOR_REDACCEL, 243, 126, 24, 9
+-    EDITTEXT,       COLOR_RED, 269, 124, 18, 12, WS_GROUP | WS_TABSTOP
++    EDITTEXT        COLOR_RED, 269, 124, 18, 12, WS_GROUP | WS_TABSTOP
+ 
+     RTEXT           "&Green:", COLOR_GREENACCEL, 243, 140, 24, 9
+-    EDITTEXT,       COLOR_GREEN, 269, 138, 18, 12, WS_GROUP | WS_TABSTOP
++    EDITTEXT        COLOR_GREEN, 269, 138, 18, 12, WS_GROUP | WS_TABSTOP
+ 
+     RTEXT           "Bl&ue:", COLOR_BLUEACCEL, 243, 154, 24, 9
+-    EDITTEXT,       COLOR_BLUE, 269, 152, 18, 12, WS_GROUP | WS_TABSTOP
++    EDITTEXT        COLOR_BLUE, 269, 152, 18, 12, WS_GROUP | WS_TABSTOP
+ 
+     PUSHBUTTON      "&Add to Custom Colors", COLOR_ADD, 152, 166, 142, 14,
+                     WS_GROUP | WS_TABSTOP
+diff --git a/public/sdk/inc/fileopen.dlg b/public/sdk/inc/fileopen.dlg
+index 8b4e14e138690443a293cdc3558c380799e33cfb..9750bdaa5080fda77ad2be6aef7f6de87401d599 100644
+--- a/public/sdk/inc/fileopen.dlg
++++ b/public/sdk/inc/fileopen.dlg
+@@ -50,7 +50,7 @@ BEGIN
+                     CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS |
+                     WS_VSCROLL | WS_TABSTOP
+ 
+-    LTEXT           "", stc1, 248, 4, 80, 14, NOT WS_GROUP | NOT WS_VISIBLE,
++    LTEXT           "", stc1, 248, 4, 80, 14, NOT WS_GROUP | NOT WS_VISIBLE
+     CONTROL         "", ctl1, TOOLBARCLASSNAME,  WS_TABSTOP |
+                     CCS_NODIVIDER |CCS_NOPARENTALIGN | CCS_NORESIZE | TBSTYLE_WRAPABLE |
+                     TBSTYLE_FLAT | TBSTYLE_TOOLTIPS | TBSTYLE_CUSTOMERASE,

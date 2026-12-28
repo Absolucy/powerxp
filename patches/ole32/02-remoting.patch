@@ -1,0 +1,237 @@
+Make the remoting types, references and loop scopes explicit.
+
+diff --git a/com/ole32/com/dcomrem/callctrl.cxx b/com/ole32/com/dcomrem/callctrl.cxx
+index 8f6f998a7244e7ce22436a46b35c2c97d8b6add8..b17f0202b6df348c4607b4b4e9101e07138e9aa6 100644
+--- a/com/ole32/com/dcomrem/callctrl.cxx
++++ b/com/ole32/com/dcomrem/callctrl.cxx
+@@ -1678,7 +1678,7 @@ inline INTERNAL_(void) CCliModalLoop::MyDispatchMessage(MSG *pMsg)
+ INTERNAL_(DWORD) CCliModalLoop::GetElapsedTime()
+ {
+     // Define slow time factor to something invalid
+-    static dwSlowTimeFactor = 0;
++    static DWORD dwSlowTimeFactor = 0;
+ 
+     if (dwSlowTimeFactor == 0)
+     {
+diff --git a/com/ole32/com/dcomrem/channelb.cxx b/com/ole32/com/dcomrem/channelb.cxx
+index 269efaedadae86335ffaa429684483c5da972847..4d424fc3e0eec0ba1c11567f5fec983396d6757b 100644
+--- a/com/ole32/com/dcomrem/channelb.cxx
++++ b/com/ole32/com/dcomrem/channelb.cxx
+@@ -1986,7 +1986,7 @@ CRpcChannelBuffer::CRpcChannelBuffer(CStdIdentity *standard_identity,
+ 
+     // Initialize
+     _destObj.SetDestCtx(dwDestCtx);
+-    _destObj.SetComVersion(_pOXIDEntry->GetComVersion());
++    { COMVERSION _cv = _pOXIDEntry->GetComVersion(); _destObj.SetComVersion(_cv); }
+ }
+ 
+ /***************************************************************************/
+diff --git a/com/ole32/com/dcomrem/crossctx.cxx b/com/ole32/com/dcomrem/crossctx.cxx
+index 63aeadcbfb0f19a39c54974fc605f875ad80cccd..28799deb87f874d073d684dc8eb5ab22223052af 100644
+--- a/com/ole32/com/dcomrem/crossctx.cxx
++++ b/com/ole32/com/dcomrem/crossctx.cxx
+@@ -1571,7 +1571,7 @@ HRESULT SwitchForCallback(CPolicySet *pPS, PFNCTXCALLBACK pfnCallback,
+     //message.Buffer = pv;
+ 
+     // Create rpc call object on the stack
+-    CRpcCall rpcClient(pUnk, &message, riid, hrPolicy, CALLSOURCE_CROSSCTX);
++    CRpcCall rpcClient((const IUnknown *&)pUnk, &message, riid, hrPolicy, CALLSOURCE_CROSSCTX);
+ 
+     // Check if there is a client context
+     if(pPS->GetClientContext())
+@@ -1830,7 +1830,7 @@ HRESULT LeaveServiceDomain (IObjContext** ppObjContext)
+         IUnknown* pUnk = NULL;
+ 
+         // Initialize a 'fake' rpccall
+-        CRpcCall rpcCall (pUnk, &rpcoleMessage, IID_NULL, hrRet, CALLSOURCE_CROSSCTX);
++        CRpcCall rpcCall ((const IUnknown *&)pUnk, &rpcoleMessage, IID_NULL, hrRet, CALLSOURCE_CROSSCTX);
+ 
+         // Unwind the stack from the callback
+         hr = EnterAfterCallback (&rpcoleMessage, pPS, &hrCallback, S_OK, rpcCall, 
+@@ -1936,7 +1936,7 @@ HRESULT EnterForCallback(RPCOLEMESSAGE *pMessage, CPolicySet *pPS,
+     CObjectContext *pServerCtx, *pSavedCtx;
+ 
+     // Create rpc call object on the stack
+-    CRpcCall rpcServer(pUnk, pMessage, riid, hrPolicy, CALLSOURCE_CROSSCTX);
++    CRpcCall rpcServer((const IUnknown *&)pUnk, pMessage, riid, hrPolicy, CALLSOURCE_CROSSCTX);
+ 
+     // Obtain server side context call object
+     pCtxCall = (CCtxCall *) pMessage->reserved1;
+@@ -3405,7 +3405,8 @@ void CStdWrapper::Deactivate()
+ 
+     // Save references held on the server by IFaceEntries
+     IFaceEntry *pEntry = _pIFaceHead;
+-    for (ULONG i=0; i<cIFaces; i++)
++    ULONG i;
++    for (i=0; i<cIFaces; i++)
+     {
+         // Sanity checks
+         // Assert that either the RPC p/s mechanism or lightweight p/s
+@@ -3486,7 +3487,8 @@ void CStdWrapper::Reactivate(IUnknown *pServer)
+ 
+     // Obtain references held on the server by IFaceEntries
+     IFaceEntry *pEntry = _pIFaceHead;
+-    for (ULONG i=0; i<cIFaces; i++)
++    ULONG i;
++    for (i=0; i<cIFaces; i++)
+     {
+         // Sanity check
+         Win4Assert(pEntry->_pServer == NULL);
+diff --git a/com/ole32/com/dcomrem/events.cxx b/com/ole32/com/dcomrem/events.cxx
+index 7d6f08448ed158cf42c73a3a403268c95ef798f1..5442e5be3fce9cafd9b41a1542d3b9e8c689704e 100644
+--- a/com/ole32/com/dcomrem/events.cxx
++++ b/com/ole32/com/dcomrem/events.cxx
+@@ -185,7 +185,7 @@ public:
+     void  operator delete(void * pv)        { PrivMemFree(pv); }
+ 
+ protected:
+-    friend static void _CreateLoggerHelper(CDebugEventFire *);
++    friend void _CreateLoggerHelper(CDebugEventFire *);
+ 
+     unsigned long _cRef;                    // ref count
+     CRITICAL_SECTION _csEventFire;          // for thread safety
+diff --git a/com/ole32/com/dcomrem/marshal.cxx b/com/ole32/com/dcomrem/marshal.cxx
+index 46c76d59f98d15e74f2dd2749f84c2ea8a0a7b4d..e7d28e09d47583fe5c7c1cf2a5a864789d614ebb 100644
+--- a/com/ole32/com/dcomrem/marshal.cxx
++++ b/com/ole32/com/dcomrem/marshal.cxx
+@@ -7050,7 +7050,8 @@ INTERNAL ReadObjRefExtension(IStream *pStm, OBJREF &objref)
+             if (SUCCEEDED(hr))
+             {
+                 ULONG actualElms = 0;
+-                for (ULONG i=0; i<nElms; i++)
++                ULONG i;
++                for (i=0; i<nElms; i++)
+                 {
+                     if (buffer[i] == (DWORD) MARKER_SIGNATURE)
+                         ++actualElms;
+diff --git a/com/ole32/com/dcomrem/remoteu.cxx b/com/ole32/com/dcomrem/remoteu.cxx
+index bfd109cc4d27cea375ee1ccf05bf003d432147e1..09fb2f3ec6a28af19ee326f021e04a9288999154 100644
+--- a/com/ole32/com/dcomrem/remoteu.cxx
++++ b/com/ole32/com/dcomrem/remoteu.cxx
+@@ -1272,6 +1272,7 @@ STDMETHODIMP CRemoteUnknown::RundownOid(ULONG cOid, OID aOid[],
+             UNLOCK(gComLock);
+             ASSERT_LOCK_NOT_HELD(gComLock);
+ 
++            ULONG j;
+             for (j=0; i+j<cOid && j<cAlloc; j++)
+             {
+                 Win4Assert(i<cOid);
+diff --git a/com/ole32/com/dcomrem/service.cxx b/com/ole32/com/dcomrem/service.cxx
+index 7d4dbf4aeeac838c4ca814d7581a5bdc332ac338..2dc691870b7e62ef73deb1195669b503e68f6bd5 100644
+--- a/com/ole32/com/dcomrem/service.cxx
++++ b/com/ole32/com/dcomrem/service.cxx
+@@ -422,7 +422,7 @@ BOOL InquireStringBindings( WCHAR *pProtseq)
+                     }
+ 
+                     // copy in the strings
+-                    for (i=0; i<j; i++)
++                    for (ULONG i=0; i<j; i++)
+                     {
+                         lstrcpyW(pwszNext, apwszFullStringBinding[i]);
+                         pwszNext += aulStrLen[i];
+@@ -455,7 +455,7 @@ BOOL InquireStringBindings( WCHAR *pProtseq)
+             }
+ 
+             // free the full string bindings we allocated above
+-            for (i=0; i<j; i++)
++            for (ULONG i=0; i<j; i++)
+             {
+                 //  free the old strings
+                 RpcStringFree(&apwszFullStringBinding[i]);
+diff --git a/com/ole32/com/dcomrem/surract.cxx b/com/ole32/com/dcomrem/surract.cxx
+index 487c7821f910d23fe5fef502d642f230403939c7..466d3cb42717eb67507de27f9a998e894e21a1da 100644
+--- a/com/ole32/com/dcomrem/surract.cxx
++++ b/com/ole32/com/dcomrem/surract.cxx
+@@ -84,7 +84,7 @@ private:
+ public:
+     HANDLE m_hStopPingingSCM;
+ 
+-    static const PING_INTERVAL;
++    static const DWORD PING_INTERVAL;
+ 
+     // Methods and members that open the catalog, read from it, stash
+     // away data found there, and/or act on the data while it's available.
+@@ -139,7 +139,7 @@ private:
+     ULONG          m_ulServicesPing;
+     ULONG          m_ulInitTimeout;
+ 
+-    static const TIMEOUT_SERVICES;
++    static const DWORD TIMEOUT_SERVICES;
+ 
+ public:
+     STDMETHOD_(ULONG, AddRefOnProcess)(void);
+@@ -201,7 +201,7 @@ private:
+     DWORD m_cTimeoutPeriod;
+     BOOL  m_bPaused;
+ 
+-    static const TIMEOUT_SPINLOCK;
++    static const DWORD TIMEOUT_SPINLOCK;
+ 
+ public:
+     // These methods implement the IProcessInitControl interface, used by COM+
+@@ -253,9 +253,9 @@ private:
+ //
+ //-------------------------------------------------------------------------
+ 
+-const CSurrogateProcessActivator::TIMEOUT_SPINLOCK = 1000;
+-const CSurrogateProcessActivator::TIMEOUT_SERVICES = 20000;
+-const CSurrogateProcessActivator::PING_INTERVAL    = 30000;
++const DWORD CSurrogateProcessActivator::TIMEOUT_SPINLOCK = 1000;
++const DWORD CSurrogateProcessActivator::TIMEOUT_SERVICES = 20000;
++const DWORD CSurrogateProcessActivator::PING_INTERVAL    = 30000;
+ 
+ CSurrogateProcessActivator* s_pCSPA = NULL;
+ CSurrogateActivator* CSurrogateActivator::s_pCSA = NULL;
+diff --git a/com/ole32/stg/props/propapi.cxx b/com/ole32/stg/props/propapi.cxx
+index 7ca8e7f563356fffef69201c62a921dc5c32b579..83b64e279cbaf220fc35ef5aea663debc76fabe1 100644
+--- a/com/ole32/stg/props/propapi.cxx
++++ b/com/ole32/stg/props/propapi.cxx
+@@ -618,7 +618,7 @@ Exit:
+ //
+ //+----------------------------------------------------------------------------
+ 
+-CreateOrOpenDocfileOnHandle( IN BOOL fCreate,
++HRESULT CreateOrOpenDocfileOnHandle( IN BOOL fCreate,
+                              IN DWORD grfMode,
+                              IN HANDLE *phStream,
+                              IN  REFIID riid,
+@@ -721,7 +721,7 @@ Exit:
+ //  
+ //+----------------------------------------------------------------------------
+ 
+-CreateOrOpenStorageOnHandle( IN BOOL fCreate,
++HRESULT CreateOrOpenStorageOnHandle( IN BOOL fCreate,
+                              IN DWORD grfMode,
+                              IN DWORD stgfmt,
+                              IN HANDLE hStream,
+diff --git a/com/ole32/stg/props/propstm.cxx b/com/ole32/stg/props/propstm.cxx
+index cdb309e25d82756db94a79b0cb7829774f574a08..3a2a949db85d22fc5d438bc9f42d3f35a24212b8 100644
+--- a/com/ole32/stg/props/propstm.cxx
++++ b/com/ole32/stg/props/propstm.cxx
+@@ -2622,20 +2622,20 @@ CPropertySetStream::_LoadHeader(
+ 
+     if( 1 < _cSection )
+     {
+-        PROPERTYSECTIONHEADER *psh1;
++        PROPERTYSECTIONHEADER *psh_1;
+         ULONG oSection1 = 0;
+ 
+         oSection1 = _GetFormatidOffset(1)->dwOffset;
+ 
+-        psh1 = _GetSectionHeader( 1, pstatus );
++        psh_1 = _GetSectionHeader( 1, pstatus );
+         if( !NT_SUCCESS(*pstatus) ) goto Exit;
+ 
+         if (cbstm < oSection1 + CB_PROPERTYSECTIONHEADER ||
+-            psh1->cbSection < CB_PROPERTYSECTIONHEADER +
+-                psh1->cProperties * CB_PROPERTYIDOFFSET ||
++            psh_1->cbSection < CB_PROPERTYSECTIONHEADER +
++                psh_1->cProperties * CB_PROPERTYIDOFFSET ||
+             cbstm < oSection1 + CB_PROPERTYSECTIONHEADER +
+-                psh1->cProperties * CB_PROPERTYIDOFFSET ||
+-            cbstm < oSection1 + psh1->cbSection)
++                psh_1->cProperties * CB_PROPERTYIDOFFSET ||
++            cbstm < oSection1 + psh_1->cbSection)
+         {
+             _cSection = 0;
+             propDbg(( DEB_ITRACE, "_LoadHeader: too small for section\n"));

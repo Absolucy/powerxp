@@ -1,0 +1,166 @@
+Keep the initial program, heap and stack in the PPC direct mapping.
+
+diff --git a/base/boot/lib/blmemory.c b/base/boot/lib/blmemory.c
+index 4d81d75f6f94cf762274882ed15addf46c005cb2..769f99ecd5cb6ec77d28d4b16d9241fcb4de462d 100644
+--- a/base/boot/lib/blmemory.c
++++ b/base/boot/lib/blmemory.c
+@@ -91,6 +91,11 @@ ULONG BlUsableLimit=((16*1024*1024)/PAGE_SIZE);        // 16MB
+ ULONG BlUsableBase  = _16MB;
+ ULONG BlUsableLimit = _80MB;
+ 
++#elif defined(_PPC_)
++
++ULONG BlUsableBase = 0;
++ULONG BlUsableLimit = BL_PPC_MAX_KSEG0_PAGES;
++
+ #else
+ 
+ ULONG BlUsableBase = 0;
+@@ -261,6 +266,7 @@ Return Value:
+ 
+     PMEMORY_ALLOCATION_DESCRIPTOR AllocationDescriptor;
+     PMEMORY_DESCRIPTOR HeapDescriptor;
++    PMEMORY_DESCRIPTOR StackDescriptor = NULL;
+     PMEMORY_DESCRIPTOR MemoryDescriptor;
+     PMEMORY_DESCRIPTOR ProgramDescriptor;
+     ULONG EndPage;
+@@ -280,6 +286,71 @@ Return Value:
+     // the os loader for a stack and heap as under ARC.  Instead, we'll just
+     // search for any suitable place for a heap and stack
+     //
++#if defined(_PPC_)
++    ProgramDescriptor = NULL;
++    while ((ProgramDescriptor = ArcGetMemoryDescriptor(ProgramDescriptor)) != NULL) {
++        if ((ProgramDescriptor->MemoryType == MemoryLoadedProgram) &&
++            (ProgramDescriptor->BasePage < ((8 * 1024 * 1024) >> PAGE_SHIFT))) {
++            break;
++        }
++    }
++    if (ProgramDescriptor == NULL) {
++        return ENOMEM;
++    }
++    {
++        ULONG ContigPages = 0;
++        ULONG MaxBatPages = (128 * 1024) >> PAGE_SHIFT;
++        MemoryDescriptor = NULL;
++        while ((MemoryDescriptor = ArcGetMemoryDescriptor(MemoryDescriptor)) != NULL) {
++            if (MemoryDescriptor->BasePage == ContigPages) {
++                ContigPages += MemoryDescriptor->PageCount;
++            }
++        }
++        if (ContigPages > BL_PPC_MAX_KSEG0_PAGES) {
++            ContigPages = BL_PPC_MAX_KSEG0_PAGES;
++        }
++        while ((MaxBatPages << 1) <= ContigPages) {
++            MaxBatPages <<= 1;
++        }
++        BlUsableLimit = MaxBatPages;
++    }
++    StackPages = 0;
++    HeapAndStackPages = BL_HEAP_PAGES;
++    StackBasePage = 0;
++    StackDescriptor = NULL;
++    while ((StackDescriptor = ArcGetMemoryDescriptor(StackDescriptor)) != NULL) {
++        if (((StackDescriptor->MemoryType == MemoryFree) ||
++            (StackDescriptor->MemoryType == MemoryFreeContiguous)) &&
++            ((StackDescriptor->BasePage + StackDescriptor->PageCount) == ProgramDescriptor->BasePage)) {
++            if (StackDescriptor->PageCount >= BL_STACK_PAGES) {
++                StackPages = BL_STACK_PAGES;
++                StackBasePage = StackDescriptor->BasePage + StackDescriptor->PageCount - StackPages;
++            }
++            break;
++        }
++    }
++    HeapDescriptor = NULL;
++    MemoryDescriptor = NULL;
++    while ((MemoryDescriptor = ArcGetMemoryDescriptor(MemoryDescriptor)) != NULL) {
++        ULONG Needed = BL_HEAP_PAGES + ((MemoryDescriptor == StackDescriptor) ? StackPages : 0);
++        if (((MemoryDescriptor->MemoryType == MemoryFree) ||
++            (MemoryDescriptor->MemoryType == MemoryFreeContiguous)) &&
++            (MemoryDescriptor->PageCount >= Needed) &&
++            ((MemoryDescriptor->BasePage + MemoryDescriptor->PageCount) <= BlUsableLimit)) {
++            if ((HeapDescriptor == NULL) ||
++                (MemoryDescriptor->BasePage > HeapDescriptor->BasePage)) {
++                HeapDescriptor = MemoryDescriptor;
++            }
++        }
++    }
++    if (HeapDescriptor == NULL) {
++        return ENOMEM;
++    }
++    if (HeapDescriptor == StackDescriptor) {
++        HeapAndStackPages = BL_HEAP_PAGES + StackPages;
++        StackDescriptor = NULL;
++    }
++#else
+ #ifndef EFI
+     //
+     // Find the memory descriptor that describes the allocation for the OS
+@@ -289,7 +360,13 @@ Return Value:
+     ProgramDescriptor = NULL;
+     while ((ProgramDescriptor = ArcGetMemoryDescriptor(ProgramDescriptor)) != NULL) {
+         if (ProgramDescriptor->MemoryType == MemoryLoadedProgram) {
++#if defined(_PPC_)
++            if (ProgramDescriptor->BasePage < ((8 * 1024 * 1024) >> PAGE_SHIFT)) {
++                break;
++            }
++#else
+             break;
++#endif
+         }
+     }
+ 
+@@ -368,6 +445,7 @@ Return Value:
+     }
+ 
+     StackBasePage = HeapDescriptor->BasePage + HeapDescriptor->PageCount - BL_STACK_PAGES;
++#endif
+ 
+     //
+     // Compute the address of the loader heap, initialize the heap
+@@ -452,6 +530,9 @@ Return Value:
+         if (MemoryDescriptor == HeapDescriptor) {
+             AllocationDescriptor->PageCount -= HeapAndStackPages;
+         }
++        if (MemoryDescriptor == StackDescriptor) {
++            AllocationDescriptor->PageCount -= StackPages;
++        }
+ 
+         //
+         // [chuckl 11/19/2001, fixing a bug from 11/15/1993]
+@@ -703,6 +784,8 @@ retry:
+ 
+         if (BlMemoryAllocationPolicy == BlAllocateHighestFit) {
+             AlignedBasePage = (FreeBasePage + FreePageCount - PageCount) & ~(Alignment - 1);
++        } else {
++            AlignedBasePage = FreeBasePage;
+         }
+         *ActualBase = AlignedBasePage;
+         BlpTrackUsage (TypeToUse,*ActualBase,PageCount);
+@@ -928,7 +1011,12 @@ Return Value:
+                     (NextDescriptor->BasePage >= _16MB)) {                
+ #endif            
+                     if ((NextDescriptor->MemoryType == LoaderFree) &&
+-                        (NextDescriptor->PageCount >= NewHeapPages)) {
++                        (NextDescriptor->PageCount >= NewHeapPages)
++#if defined(_PPC_)
++                        && (NextDescriptor->BasePage >= BlUsableBase)
++                        && ((NextDescriptor->BasePage + NextDescriptor->PageCount) <= BlUsableLimit)
++#endif
++                    ) {
+     
+                         //
+                         // This block will work.  If the allocation policy is
+@@ -1663,6 +1751,12 @@ BlpDetermineAllocationPolicy (
+         return (LoaderFree);
+     }
+ 
++#if defined(_PPC_)
++    if (MemoryType == LoaderXIPRom || MemoryType == LoaderFirmwareTemporary) {
++        BlMemoryAllocationPolicy = BlAllocateHighestFit;
++    }
++    return LoaderFree;
++#endif
+     if (MemoryType == LoaderXIPRom) {
+ #ifndef EFI
+         if (PageCount <= (4*1024*1024 >> PAGE_SHIFT)) {

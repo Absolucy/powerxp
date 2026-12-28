@@ -1,1 +1,0 @@
-stringformat.hpp

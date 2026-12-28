@@ -1,0 +1,148 @@
+Use the MessageId spelling expected by windmc in the command processor message table.
+
+diff --git a/base/cmd/cmdmsg.mc b/base/cmd/cmdmsg.mc
+index 0b8ed0d3e9850477c3c4646a25e5f636e84c3294..1b6031cf49df2e4685d05f64dee2ff7b44f63cab 100644
+--- a/base/cmd/cmdmsg.mc
++++ b/base/cmd/cmdmsg.mc
+@@ -1045,7 +1045,7 @@ file association for that file extension.  Specify nothing for the file
+ type and the command will delete the association for the file extension.
+ .
+ 
+-MessageID= SymbolicName=MSG_ASSOC_NOT_FOUND
++MessageId= SymbolicName=MSG_ASSOC_NOT_FOUND
+ Language=English
+ File association not found for extension %1
+ .
+@@ -1088,23 +1088,23 @@ and the script could be invoked as follows:
+     script 1 2 3
+ .
+ 
+-MessageID= SymbolicName=MSG_FTYPE_NOT_FOUND
++MessageId= SymbolicName=MSG_FTYPE_NOT_FOUND
+ Language=English
+ File type '%1' not found or no open command associated with it.
+ .
+ 
+-MessageID= SymbolicName=MSG_SETLOCAL_BAD_ARG
++MessageId= SymbolicName=MSG_SETLOCAL_BAD_ARG
+ Language=English
+ Invalid parameter to SETLOCAL command
+ .
+ 
+-MessageID= SymbolicName=MSG_NO_COPYFILEEX
++MessageId= SymbolicName=MSG_NO_COPYFILEEX
+ Language=English
+ The restartable option to the COPY command is not supported by
+ this version of the operating system.
+ .
+ 
+-MessageID= SymbolicName=MSG_PATH_OPERATOR_INVALID
++MessageId= SymbolicName=MSG_PATH_OPERATOR_INVALID
+ Language=English
+ The following usage of the path operator in batch-parameter
+ substitution is invalid: %1
+@@ -1112,12 +1112,12 @@ substitution is invalid: %1
+ For valid formats type CALL /? or FOR /?
+ .
+ 
+-MessageID= SymbolicName=MSG_ENV_VAR_NOT_FOUND
++MessageId= SymbolicName=MSG_ENV_VAR_NOT_FOUND
+ Language=English
+ Environment variable %1 not defined
+ .
+ 
+-MessageID= SymbolicName=MSG_CALL_LABEL_INVALID
++MessageId= SymbolicName=MSG_CALL_LABEL_INVALID
+ Language=English
+ Invalid attempt to call batch label outside of batch script.
+ .
+@@ -1847,27 +1847,27 @@ directory.  Use POPD or EXIT to delete temporary drive
+ letter.
+ .
+ 
+-MessageID= SymbolicName=MSG_SHIFT_BAD_ARG
++MessageId= SymbolicName=MSG_SHIFT_BAD_ARG
+ Language=English
+ Invalid parameter to SHIFT command
+ .
+ 
+-MessageID= SymbolicName=MSG_SET_A_MISMATCHED_PARENS
++MessageId= SymbolicName=MSG_SET_A_MISMATCHED_PARENS
+ Language=English
+ Unbalanced parenthesis.
+ .
+ 
+-MessageID= SymbolicName=MSG_SET_A_MISSING_OPERAND
++MessageId= SymbolicName=MSG_SET_A_MISSING_OPERAND
+ Language=English
+ Missing operand.
+ .
+ 
+-MessageID= SymbolicName=MSG_SET_A_MISSING_OPERATOR
++MessageId= SymbolicName=MSG_SET_A_MISSING_OPERATOR
+ Language=English
+ Missing operator.
+ .
+ 
+-MessageID= SymbolicName=MSG_SET_A_INVALID_NUMBER
++MessageId= SymbolicName=MSG_SET_A_INVALID_NUMBER
+ Language=English
+ Invalid number.  Numeric constants are either decimal (17),
+ hexadecimal (0x11), or octal (021).
+@@ -1878,17 +1878,17 @@ Language=English
+ Invalid number.  Numbers are limited to 32-bits of precision.
+ .
+ 
+-MessageID= SymbolicName=MSG_SET_A_DIVIDE_BY_ZERO
++MessageId= SymbolicName=MSG_SET_A_DIVIDE_BY_ZERO
+ Language=English
+ Divide by zero error.
+ .
+ 
+-MessageID= SymbolicName=MSG_INVALID_COMSPEC
++MessageId= SymbolicName=MSG_INVALID_COMSPEC
+ Language=English
+ The COMSPEC environment variable does not point to CMD.EXE.
+ .
+ 
+-MessageID= SymbolicName=MSG_MOVE_COPY_OVERWRITE
++MessageId= SymbolicName=MSG_MOVE_COPY_OVERWRITE
+ Language=English
+ Overwrite %1? (Yes/No/All): %0
+ .
+@@ -1933,17 +1933,17 @@ Language=English
+ Cannot find ordinal %1!S!:%2!d!.
+ .
+ 
+-MessageID=10001 SymbolicName=MSG_FILE_NOT_FOUND
++MessageId=10001 SymbolicName=MSG_FILE_NOT_FOUND
+ Language=English
+ File Not Found
+ .
+ 
+-MessageID=10002 SymbolicName=MSG_NOT_FOUND
++MessageId=10002 SymbolicName=MSG_NOT_FOUND
+ Language=English
+ Could Not Find %1
+ .
+ 
+-MessageID=10003 SymbolicName=MSG_TIME_NOT_SUPPORTED
++MessageId=10003 SymbolicName=MSG_TIME_NOT_SUPPORTED
+ Language=English
+ The FAT File System only support Last Write Times
+ .
+@@ -2071,12 +2071,12 @@ Language=English
+ Enter the new date: (dd-mm-yy) %0
+ .
+ 
+-MessageID=10015 SymbolicName=MSG_VERIFY_FAIL
++MessageId=10015 SymbolicName=MSG_VERIFY_FAIL
+ Language=English
+ ERROR Verify - %1
+ .
+ 
+-MessageID=10016 SymbolicName=MSG_MOVE_MULTIPLE_FAIL
++MessageId=10016 SymbolicName=MSG_MOVE_MULTIPLE_FAIL
+ Language=English
+ Cannot move multiple files to a single file.
+ .

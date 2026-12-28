@@ -1,0 +1,4 @@
+#define SXS_ASSEMBLY_VERSION "5.1.0.0"
+#define SXS_ASSEMBLY_NAME "Microsoft.Windows.Shell.shell32"
+#include "shell32.rc"
+124 24 "shell32.manifest"

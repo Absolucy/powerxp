@@ -10,6 +10,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import stage_component
+
 DRV_DIR = Path(__file__).resolve().parent
 HARNESS_DIR = DRV_DIR.parent
 XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
@@ -28,7 +31,8 @@ GEN_DIR = OUT_DIR / "gen"
 LIB_DIR = OUT_DIR / "lib"
 
 DRV_INC = DRV_DIR / "inc"
-DRV_SRC = DRV_DIR / "src"
+DDK_INC = OUT_DIR / "components/driver-headers/public/ddk/inc"
+IFS_INC = OUT_DIR / "components/driver-headers/public/ifskit/inc"
 DRV_OBJ = DRV_DIR / "obj"
 
 COMMON_C_FLAGS = [
@@ -140,108 +144,6 @@ MACUSB_SOURCES = [
 	"tree.c",
 ]
 
-PPC_NTIFS_BLOCK = """
-#if defined(_PPC_)
-
-typedef ULONG PFN_COUNT;
-typedef LONG SPFN_NUMBER, *PSPFN_NUMBER;
-typedef ULONG PFN_NUMBER, *PPFN_NUMBER;
-
-#define PAGE_SIZE 0x1000
-#define PAGE_SHIFT 12L
-#define ALLOC_PRAGMA 1
-#define ALLOC_DATA_PRAGMA 1
-#define FLUSH_MULTIPLE_MAXIMUM 48
-
-#define PASSIVE_LEVEL 0
-#define LOW_LEVEL 0
-#define APC_LEVEL 1
-#define DISPATCH_LEVEL 2
-#define PROFILE_LEVEL 27
-#define CLOCK1_LEVEL 28
-#define CLOCK2_LEVEL 28
-#define CLOCK_LEVEL 28
-#define IPI_LEVEL 29
-#define POWER_LEVEL 30
-#define HIGH_LEVEL 31
-#define SYNCH_LEVEL (IPI_LEVEL - 1)
-
-#define MM_HIGHEST_USER_ADDRESS (PVOID)0x7FFEFFFF
-#define MM_USER_PROBE_ADDRESS 0x7FFF0000
-#define MM_LOWEST_USER_ADDRESS (PVOID)0x00010000
-#define MM_SYSTEM_RANGE_START (PVOID)0x80000000
-#define MM_LOWEST_SYSTEM_ADDRESS (PVOID)0x80000000
-
-#define MmGetProcedureAddress(Address) (*((PVOID *)(Address)))
-#define MmLockPagableCodeSection(Address) MmLockPagableDataSection(*((PVOID *)(Address)))
-
-#define KIPCR 0xffffd000
-#define KIPCR2 0xffffe000
-#define KI_USER_SHARED_DATA KIPCR2
-#define SharedUserData ((KUSER_SHARED_DATA * const)KIPCR2)
-
-// PcNumber = 0x506 in generated ksppc.h (KPCR.Number is CCHAR).
-#define KeGetCurrentProcessorNumber() ((ULONG)(*(volatile CCHAR * const)(KIPCR + 0x506)))
-
-NTHALAPI VOID KeLowerIrql(IN KIRQL NewIrql);
-NTHALAPI VOID KeRaiseIrql(IN KIRQL NewIrql, OUT PKIRQL OldIrql);
-NTKERNELAPI KIRQL KfRaiseIrql(IN KIRQL NewIrql);
-NTKERNELAPI KIRQL KeRaiseIrqlToDpcLevel(VOID);
-NTKERNELAPI KIRQL KeRaiseIrqlToSynchLevel(VOID);
-NTKERNELAPI KIRQL KeGetCurrentIrql(VOID);
-NTKERNELAPI struct _KTHREAD *KeGetCurrentThread(VOID);
-NTKERNELAPI VOID KeFlushIoBuffers(IN PMDL Mdl, IN BOOLEAN ReadOperation, IN BOOLEAN DmaOperation);
-
-#define KfLowerIrql(a) KeLowerIrql(a)
-
-#define ExAcquireSpinLock(Lock, OldIrql) KeAcquireSpinLock((Lock), (OldIrql))
-#define ExReleaseSpinLock(Lock, OldIrql) KeReleaseSpinLock((Lock), (OldIrql))
-#define ExAcquireSpinLockAtDpcLevel(Lock) KeAcquireSpinLockAtDpcLevel(Lock)
-#define ExReleaseSpinLockFromDpcLevel(Lock) KeReleaseSpinLockFromDpcLevel(Lock)
-
-NTKERNELAPI LONG InterlockedIncrement(IN LONG volatile *Addend);
-NTKERNELAPI LONG InterlockedDecrement(IN LONG volatile *Addend);
-NTKERNELAPI LONG InterlockedExchange(IN OUT LONG volatile *Target, IN LONG Value);
-NTKERNELAPI LONG InterlockedExchangeAdd(IN OUT LONG volatile *Addend, IN LONG Value);
-NTKERNELAPI LONG InterlockedCompareExchange(IN OUT LONG volatile *Destination, IN LONG Exchange, IN LONG Comperand);
-
-#define InterlockedExchangePointer(Target, Value) \\
-	((PVOID)InterlockedExchange((LONG volatile *)(Target), (LONG)(Value)))
-#define InterlockedCompareExchangePointer(Destination, Exchange, Comperand) \\
-	((PVOID)InterlockedCompareExchange((LONG volatile *)(Destination), (LONG)(Exchange), (LONG)(Comperand)))
-
-#define KeQueryTickCount(CurrentCount) { \\
-	volatile PKSYSTEM_TIME _TickCount = *((volatile PKSYSTEM_TIME *)(&KeTickCount)); \\
-	do { \\
-		(CurrentCount)->HighPart = _TickCount->High1Time; \\
-		(CurrentCount)->LowPart = _TickCount->LowPart; \\
-	} while ((CurrentCount)->HighPart != _TickCount->High2Time); \\
-}
-
-#define READ_REGISTER_UCHAR(x)  (*(volatile UCHAR * const)(x))
-#define READ_REGISTER_USHORT(x) (*(volatile USHORT * const)(x))
-#define READ_REGISTER_ULONG(x)  (*(volatile ULONG * const)(x))
-#define WRITE_REGISTER_UCHAR(x, y)  do { *(volatile UCHAR * const)(x) = (y); KeFlushWriteBuffer(); } while (0)
-#define WRITE_REGISTER_USHORT(x, y) do { *(volatile USHORT * const)(x) = (y); KeFlushWriteBuffer(); } while (0)
-#define WRITE_REGISTER_ULONG(x, y)  do { *(volatile ULONG * const)(x) = (y); KeFlushWriteBuffer(); } while (0)
-
-#define READ_PORT_UCHAR(x)  (*(volatile UCHAR * const)(x))
-#define READ_PORT_USHORT(x) (*(volatile USHORT * const)(x))
-#define READ_PORT_ULONG(x)  (*(volatile ULONG * const)(x))
-#define WRITE_PORT_UCHAR(x, y)  do { *(volatile UCHAR * const)(x) = (y); KeFlushWriteBuffer(); } while (0)
-#define WRITE_PORT_USHORT(x, y) do { *(volatile USHORT * const)(x) = (y); KeFlushWriteBuffer(); } while (0)
-#define WRITE_PORT_ULONG(x, y)  do { *(volatile ULONG * const)(x) = (y); KeFlushWriteBuffer(); } while (0)
-
-#endif // defined(_PPC_)
-"""
-
-
-def replace_once(text: str, old: str, new: str, label: str) -> str:
-	count = text.count(old)
-	if count != 1:
-		raise RuntimeError(f"{label}: expected 1 match, got {count}")
-	return text.replace(old, new, 1)
-
 
 def is_stale(out_path: Path, inputs: list[Path]) -> bool:
 	if not out_path.exists() or out_path.stat().st_size == 0:
@@ -250,14 +152,10 @@ def is_stale(out_path: Path, inputs: list[Path]) -> bool:
 	return any(p.exists() and p.stat().st_mtime > out_mtime for p in inputs)
 
 
-def prepare_overlays() -> None:
-	DRV_INC.mkdir(parents=True, exist_ok=True)
+def prepare_overlays() -> Path:
+	stage_component(HARNESS_DIR, XP_ROOT, "driver-headers")
+	tree = stage_component(HARNESS_DIR, XP_ROOT, "drivers")
 	(DRV_INC / "fastfat").mkdir(parents=True, exist_ok=True)
-	(DRV_SRC / "ramdisk").mkdir(parents=True, exist_ok=True)
-	(DRV_SRC / "fastfat").mkdir(parents=True, exist_ok=True)
-	(DRV_SRC / "kbdclass").mkdir(parents=True, exist_ok=True)
-	(DRV_SRC / "mouclass").mkdir(parents=True, exist_ok=True)
-	(DRV_SRC / "macusb").mkdir(parents=True, exist_ok=True)
 
 	# Case-sensitive header aliases for fastfat without touching out/src.
 	fat_src_dir = SRC_DIR / "base/fs/fastfat"
@@ -272,469 +170,13 @@ def prepare_overlays() -> None:
 			link.unlink()
 		link.symlink_to(want)
 
-	# Generate PPC-enabled ntifs.h inside drivers/inc/.
-	ntifs_src = XP_ROOT / "public/ifskit/inc/ntifs.h"
-	ntifs_dst = DRV_INC / "ntifs.h"
-	if is_stale(ntifs_dst, [ntifs_src, Path(__file__)]):
-		t = ntifs_src.read_text(errors="replace")
-		t = replace_once(
-			t,
-			"#endif // _IA64_\n",
-			"#endif // _IA64_\n\n#if defined(_PPC_)\n#include <ntppc.h>\n#endif\n",
-			"ntifs.h ntppc.h",
-		)
-		t = replace_once(t, "    (PRTL_SPLAY_LINKS)(Links)->Parent \\", "    ((Links)->Parent) \\", "ntifs.h RtlParent")
-		t = replace_once(t, "    (PRTL_SPLAY_LINKS)(Links)->LeftChild \\", "    ((Links)->LeftChild) \\", "ntifs.h RtlLeftChild")
-		t = replace_once(t, "    (PRTL_SPLAY_LINKS)(Links)->RightChild \\", "    ((Links)->RightChild) \\", "ntifs.h RtlRightChild")
-		t = replace_once(
-			t,
-			"#if defined(_X86_) || defined(_IA64_)\n\nDECLSPEC_DEPRECATED_DDK         // Use native __int64 math\nNTSYSAPI\nLARGE_INTEGER\nNTAPI\nRtlExtendedMagicDivide",
-			"#if defined(_X86_) || defined(_IA64_) || defined(_PPC_)\n\nDECLSPEC_DEPRECATED_DDK         // Use native __int64 math\nNTSYSAPI\nLARGE_INTEGER\nNTAPI\nRtlExtendedMagicDivide",
-			"ntifs.h RtlExtendedMagicDivide",
-		)
-		t = replace_once(
-			t,
-			"#endif // defined(_IA64_)\n",
-			"#endif // defined(_IA64_)\n" + PPC_NTIFS_BLOCK,
-			"ntifs.h PPC block",
-		)
-		t = replace_once(
-			t,
-			"#elif defined(_AMD64_)\n\n//\n// These function are defined in amd64.h for the AMD64 platform.\n//\n\n#else\n\n#error \"no target architecture\"",
-			"#elif defined(_AMD64_) || defined(_PPC_)\n\n// Defined in arch block.\n\n#else\n\n#error \"no target architecture\"",
-			"ntifs.h IRQL",
-		)
-		t = replace_once(
-			t,
-			"#if defined(_ALPHA_) || defined(_IA64_) || defined(_AMD64_)\n\nNTKERNELAPI\nVOID\nFASTCALL\nExAcquireFastMutex",
-			"#if defined(_ALPHA_) || defined(_IA64_) || defined(_AMD64_) || defined(_PPC_)\n\nNTKERNELAPI\nVOID\nFASTCALL\nExAcquireFastMutex",
-			"ntifs.h FastMutex",
-		)
-		t = replace_once(
-			t,
-			"#if defined(_WIN64)\n\n#define ExInterlockedPopEntrySList(Head, Lock)",
-			"#if defined(_WIN64) || defined(_PPC_)\n\n#define ExInterlockedPopEntrySList(Head, Lock)",
-			"ntifs.h SList",
-		)
-		t = replace_once(
-			t,
-			"#if defined(_ALPHA_) || defined(_IA64_)         \n                                                \nDECLSPEC_DEPRECATED_DDK                 // Use GetDmaRequirement\nNTHALAPI\nULONG\nHalGetDmaAlignmentRequirement",
-			"#if defined(_ALPHA_) || defined(_IA64_) || defined(_PPC_)\n                                                \nDECLSPEC_DEPRECATED_DDK                 // Use GetDmaRequirement\nNTHALAPI\nULONG\nHalGetDmaAlignmentRequirement",
-			"ntifs.h HalGetDmaAlignmentRequirement",
-		)
-		ntifs_dst.write_text(t)
-
-	# Generate PPC-enabled ntddk.h + wdm.h wrapper inside drivers/inc/.
-	ntddk_src = XP_ROOT / "public/ddk/inc/ntddk.h"
-	ntddk_dst = DRV_INC / "ntddk.h"
-	if is_stale(ntddk_dst, [ntddk_src, Path(__file__)]):
-		t = ntddk_src.read_text(errors="replace")
-		t = replace_once(
-			t,
-			"#endif // _IA64_\n",
-			"#endif // _IA64_\n\n#if defined(_PPC_)\n#include <ntppc.h>\n#endif\n",
-			"ntddk.h ntppc.h",
-		)
-		t = replace_once(
-			t,
-			"#if defined(_X86_) || defined(_IA64_)\n\nDECLSPEC_DEPRECATED_DDK         // Use native __int64 math\nNTSYSAPI\nLARGE_INTEGER\nNTAPI\nRtlExtendedMagicDivide",
-			"#if defined(_X86_) || defined(_IA64_) || defined(_PPC_)\n\nDECLSPEC_DEPRECATED_DDK         // Use native __int64 math\nNTSYSAPI\nLARGE_INTEGER\nNTAPI\nRtlExtendedMagicDivide",
-			"ntddk.h RtlExtendedMagicDivide",
-		)
-		t = replace_once(
-			t,
-			"#endif // defined(_IA64_)\n",
-			"#endif // defined(_IA64_)\n" + PPC_NTIFS_BLOCK,
-			"ntddk.h PPC block",
-		)
-		t = replace_once(
-			t,
-			"#elif defined(_AMD64_)\n\n//\n// These function are defined in amd64.h for the AMD64 platform.\n//\n\n#else\n\n#error \"no target architecture\"",
-			"#elif defined(_AMD64_) || defined(_PPC_)\n\n// Defined in arch block.\n\n#else\n\n#error \"no target architecture\"",
-			"ntddk.h IRQL",
-		)
-		t = replace_once(
-			t,
-			"#if defined(_ALPHA_) || defined(_IA64_) || defined(_AMD64_)\n\nNTKERNELAPI\nVOID\nFASTCALL\nExAcquireFastMutex",
-			"#if defined(_ALPHA_) || defined(_IA64_) || defined(_AMD64_) || defined(_PPC_)\n\nNTKERNELAPI\nVOID\nFASTCALL\nExAcquireFastMutex",
-			"ntddk.h FastMutex",
-		)
-		t = replace_once(
-			t,
-			"#if defined(_WIN64)\n\n#define ExInterlockedPopEntrySList(Head, Lock)",
-			"#if defined(_WIN64) || defined(_PPC_)\n\n#define ExInterlockedPopEntrySList(Head, Lock)",
-			"ntddk.h SList",
-		)
-		t = replace_once(
-			t,
-			"#if defined(_ALPHA_) || defined(_IA64_)         \n                                                \nDECLSPEC_DEPRECATED_DDK                 // Use GetDmaRequirement\nNTHALAPI\nULONG\nHalGetDmaAlignmentRequirement",
-			"#if defined(_ALPHA_) || defined(_IA64_) || defined(_PPC_)\n                                                \nDECLSPEC_DEPRECATED_DDK                 // Use GetDmaRequirement\nNTHALAPI\nULONG\nHalGetDmaAlignmentRequirement",
-			"ntddk.h HalGetDmaAlignmentRequirement",
-		)
-		ntddk_dst.write_text(t)
-
-	wdm_dst = DRV_INC / "wdm.h"
-	if is_stale(wdm_dst, [Path(__file__)]):
-		wdm_dst.write_text("#ifndef _WDMDDK_\n#define _WDMDDK_\n#include <ntddk.h>\n#endif\n")
-
-	# Local 1-line pointer-subtraction signedness fix for ramdisk.c (PUCHAR - PCHAR).
-	ramdisk_c_src = SRC_DIR / "drivers/storage/ramdisk/ramdisk.c"
-	ramdisk_c_dst = DRV_SRC / "ramdisk/ramdisk.c"
-	if is_stale(ramdisk_c_dst, [ramdisk_c_src, Path(__file__)]):
-		t = ramdisk_c_src.read_text(errors="replace")
-		t = replace_once(
-			t,
-			"originalDataBufferOffset = (ULONG)(originalDataBuffer -\n                                            (PCHAR)MmGetMdlVirtualAddress( irp->MdlAddress ));",
-			"originalDataBufferOffset = (ULONG)(originalDataBuffer -\n                                            (PUCHAR)MmGetMdlVirtualAddress( irp->MdlAddress ));",
-			"ramdisk.c PUCHAR subtraction",
-		)
-		ramdisk_c_dst.write_text(t)
-
-	# Local 1-line lvalue-cast fix for fastfat/allocsup.c (FatBuffer is PUSHORT).
-	allocsup_src = SRC_DIR / "base/fs/fastfat/allocsup.c"
-	allocsup_dst = DRV_SRC / "fastfat/allocsup.c"
-	if is_stale(allocsup_dst, [allocsup_src, Path(__file__)]):
-		t = allocsup_src.read_text(errors="replace")
-		t = replace_once(
-			t,
-			"                    FatEntry = *((PULONG)FatBuffer)++;",
-			"                    FatEntry = *(PULONG)FatBuffer;\n                    FatBuffer += 2;",
-			"allocsup.c lvalue cast",
-		)
-		allocsup_dst.write_text(t)
-
-	# Local fix for fastfat/dirctrl.c under -ftrivial-auto-var-init=zero:
-	# FatQueryDirectory declared `VBO NextVbo;` inside `while (TRUE)`, relying
-	# on MSVC leaving the stack slot intact across iterations so FatLocateDirent
-	# can read `*ByteOffset` as IN/OUT when `*Bcb != NULL`. Clang zeroes it
-	# every iteration, making FatLocateDirent advance `*Dirent` by CurrentVbo
-	# instead of (CurrentVbo - prev_NextVbo) and scramble LFN enumeration.
-	dirctrl_src = SRC_DIR / "base/fs/fastfat/dirctrl.c"
-	dirctrl_dst = DRV_SRC / "fastfat/dirctrl.c"
-	if is_stale(dirctrl_dst, [dirctrl_src, Path(__file__)]):
-		t = dirctrl_src.read_text(errors="replace")
-		t = replace_once(
-			t,
-			"    BOOLEAN InitialQuery;\n    VBO CurrentVbo;",
-			"    BOOLEAN InitialQuery;\n    VBO CurrentVbo;\n    VBO NextVbo = 0;",
-			"dirctrl.c hoist NextVbo",
-		)
-		t = replace_once(
-			t,
-			"        while ( TRUE ) {\n\n            VBO NextVbo;",
-			"        while ( TRUE ) {\n",
-			"dirctrl.c remove loop-local NextVbo",
-		)
-		dirctrl_dst.write_text(t)
-
-	# Local fix for XP SP1 fastfat FatToggleMediaEjectDisable use-after-return
-	# stack corruption: it passes Event=NULL + FatSpecialSyncCompletionRoutine
-	# (which wakes the caller at APC_LEVEL before IopCompleteRequest runs) with
-	# a stack-allocated Iosb, so the deferred IopCompleteRequest APC later writes
-	# 8 bytes into the popped stack frame (clobbering KeWaitForSingleObject's
-	# saved r30 in FatPerformDevIoCtrl on removable USB media).
-	deviosup_src = SRC_DIR / "base/fs/fastfat/deviosup.c"
-	deviosup_dst = DRV_SRC / "fastfat/deviosup.c"
-	if is_stale(deviosup_dst, [deviosup_src, Path(__file__)]):
-		t = deviosup_src.read_text(errors="replace")
-		t = replace_once(
-			t,
-			"{\n    PKEVENT Event = (PKEVENT)Contxt;\n\n"
-			"    DebugTrace(+1, Dbg, \"FatSpecialSyncCompletionRoutine, Context = %08lx\\n\", Contxt );\n\n"
-			"    KeSetEvent( Event, 0, FALSE );\n\n"
-			"    DebugTrace(-1, Dbg, \"FatSpecialSyncCompletionRoutine -> STATUS_SUCCESS\\n\", 0 );\n\n"
-			"    UNREFERENCED_PARAMETER( DeviceObject );\n\n"
-			"    return STATUS_SUCCESS;\n}",
-			"{\n"
-			"    struct { KEVENT Event; NTSTATUS Status; } *SyncCtx = Contxt;\n\n"
-			"    SyncCtx->Status = Irp->IoStatus.Status;\n"
-			"    KeSetEvent( &SyncCtx->Event, 0, FALSE );\n\n"
-			"    UNREFERENCED_PARAMETER( DeviceObject );\n\n"
-			"    return STATUS_SUCCESS;\n}",
-			"deviosup.c FatSpecialSyncCompletionRoutine status capture",
-		)
-		t = replace_once(
-			t,
-			"    PIRP Irp;\n"
-			"    KEVENT Event;\n"
-			"    KIRQL SavedIrql;\n"
-			"    NTSTATUS Status;\n"
-			"    IO_STATUS_BLOCK Iosb;\n"
-			"    PREVENT_MEDIA_REMOVAL Prevent;",
-			"    PIRP Irp;\n"
-			"    struct { KEVENT Event; NTSTATUS Status; } SyncCtx;\n"
-			"    KIRQL SavedIrql;\n"
-			"    NTSTATUS Status;\n"
-			"    static IO_STATUS_BLOCK JunkIosb;\n"
-			"    PREVENT_MEDIA_REMOVAL Prevent;",
-			"deviosup.c FatToggleMediaEjectDisable static junk IOSB",
-		)
-		t = replace_once(
-			t,
-			"    KeInitializeEvent( &Event, NotificationEvent, FALSE );\n\n"
-			"    //\n"
-			"    //  We build this IRP using a junk Iosb that will receive the final\n"
-			"    //  completion status since we won't be around for it.\n"
-			"    //\n\n"
-			"    Irp = IoBuildDeviceIoControlRequest( IOCTL_DISK_MEDIA_REMOVAL,\n"
-			"                                         Vcb->TargetDeviceObject,\n"
-			"                                         &Prevent,\n"
-			"                                         sizeof(PREVENT_MEDIA_REMOVAL),\n"
-			"                                         NULL,\n"
-			"                                         0,\n"
-			"                                         FALSE,\n"
-			"                                         NULL,\n"
-			"                                         &Iosb );\n\n"
-			"    if ( Irp != NULL ) {\n\n"
-			"        //\n"
-			"        //  Use our special completion routine which will remove the requirement that\n"
-			"        //  the caller must be below APC level.  All it tells us is that the Irp got\n"
-			"        //  back, but will not tell us if it was succesful or not.  We don't care,\n"
-			"        //  and there is of course no fallback if the attempt to prevent removal\n"
-			"        //  doesn't work for some mysterious reason.\n"
-			"        //\n"
-			"        //  Normally, all IO is done at passive level. However, MM needs to be able\n"
-			"        //  to issue IO with fast mutexes locked down, which raises us to APC.  The\n"
-			"        //  overlying IRP is set up to complete in yet another magical fashion even\n"
-			"        //  though APCs are disabled, and any IRPage we do in these cases has to do\n"
-			"        //  the same.  Marking media dirty (and toggling eject state) is one.\n"
-			"        //\n\n"
-			"        IoSetCompletionRoutine( Irp,\n"
-			"                                FatSpecialSyncCompletionRoutine,\n"
-			"                                &Event,\n"
-			"                                TRUE,\n"
-			"                                TRUE,\n"
-			"                                TRUE );\n\n"
-			"        Status = IoCallDriver( Vcb->TargetDeviceObject, Irp );\n\n"
-			"        if (Status == STATUS_PENDING) {\n"
-			"            \n"
-			"            (VOID) KeWaitForSingleObject( &Event,\n"
-			"                                          Executive,\n"
-			"                                          KernelMode,\n"
-			"                                          FALSE,\n"
-			"                                          NULL );\n\n"
-			"            Status = Iosb.Status;\n"
-			"        }",
-			"    SyncCtx.Status = STATUS_SUCCESS;\n"
-			"    KeInitializeEvent( &SyncCtx.Event, NotificationEvent, FALSE );\n\n"
-			"    Irp = IoBuildDeviceIoControlRequest( IOCTL_DISK_MEDIA_REMOVAL,\n"
-			"                                         Vcb->TargetDeviceObject,\n"
-			"                                         &Prevent,\n"
-			"                                         sizeof(PREVENT_MEDIA_REMOVAL),\n"
-			"                                         NULL,\n"
-			"                                         0,\n"
-			"                                         FALSE,\n"
-			"                                         NULL,\n"
-			"                                         &JunkIosb );\n\n"
-			"    if ( Irp != NULL ) {\n\n"
-			"        IoSetCompletionRoutine( Irp,\n"
-			"                                FatSpecialSyncCompletionRoutine,\n"
-			"                                &SyncCtx,\n"
-			"                                TRUE,\n"
-			"                                TRUE,\n"
-			"                                TRUE );\n\n"
-			"        Status = IoCallDriver( Vcb->TargetDeviceObject, Irp );\n\n"
-			"        if (Status == STATUS_PENDING) {\n"
-			"            \n"
-			"            (VOID) KeWaitForSingleObject( &SyncCtx.Event,\n"
-			"                                          Executive,\n"
-			"                                          KernelMode,\n"
-			"                                          FALSE,\n"
-			"                                          NULL );\n\n"
-			"            Status = SyncCtx.Status;\n"
-			"        }",
-			"deviosup.c FatToggleMediaEjectDisable wait and non-stack IOSB",
-		)
-		deviosup_dst.write_text(t)
-
-	# Local prototype/lvalue-cast fixes for kbdclass.c and mouclass.c.
-	kbd_c_src = XP_ROOT / "drivers/input/kbdclass/kbdclass.c"
-	kbd_c_dst = DRV_SRC / "kbdclass/kbdclass.c"
-	if is_stale(kbd_c_dst, [kbd_c_src, Path(__file__)]):
-		t = kbd_c_src.read_text(errors="replace")
-		t = replace_once(
-			t,
-			"NTSTATUS\nKeyboardCallAllPorts (\n   PDEVICE_OBJECT       Device,\n   PIRP                 Irp,\n   PKBD_CALL_ALL_PORTS  CallAll\n   )",
-			"NTSTATUS\nKeyboardCallAllPorts (\n   PDEVICE_OBJECT       Device,\n   PIRP                 Irp,\n   PVOID                CallAllArg\n   )",
-			"kbdclass KeyboardCallAllPorts sig",
-		)
-		t = replace_once(
-			t,
-			"{\n    PIO_STACK_LOCATION  nextSp;\n    NTSTATUS            status;\n    PDEVICE_EXTENSION   port;\n    BOOLEAN             firstTime;",
-			"{\n    PKBD_CALL_ALL_PORTS CallAll = (PKBD_CALL_ALL_PORTS)CallAllArg;\n    PIO_STACK_LOCATION  nextSp;\n    NTSTATUS            status;\n    PDEVICE_EXTENSION   port;\n    BOOLEAN             firstTime;",
-			"kbdclass KeyboardCallAllPorts body",
-		)
-		t = replace_once(
-			t,
-			"            (PNP_DEVICE_STATE) Irp->IoStatus.Information |=\n                PNP_DEVICE_NOT_DISABLEABLE;",
-			"            Irp->IoStatus.Information |=\n                (ULONG_PTR)PNP_DEVICE_NOT_DISABLEABLE;",
-			"kbdclass lvalue cast",
-		)
-		t = replace_once(
-			t,
-			"NTSTATUS\nKeyboardClassPlugPlayNotification(\n    IN PTARGET_DEVICE_REMOVAL_NOTIFICATION NotificationStructure,\n    IN PDEVICE_EXTENSION Port\n    )",
-			"NTSTATUS\nKeyboardClassPlugPlayNotification(\n    IN PVOID NotificationStructureArg,\n    IN PDEVICE_EXTENSION Port\n    )",
-			"kbdclass PlugPlayNotification sig",
-		)
-		t = replace_once(
-			t,
-			"{\n    NTSTATUS    status = STATUS_SUCCESS;\n    PVOID       notify = NULL;\n\n    PAGED_CODE ();\n\n    ASSERT (Globals.GrandMaster->Self == Port->TrueClassDevice);",
-			"{\n    PTARGET_DEVICE_REMOVAL_NOTIFICATION NotificationStructure = (PTARGET_DEVICE_REMOVAL_NOTIFICATION)NotificationStructureArg;\n    NTSTATUS    status = STATUS_SUCCESS;\n    PVOID       notify = NULL;\n\n    PAGED_CODE ();\n\n    ASSERT (Globals.GrandMaster->Self == Port->TrueClassDevice);",
-			"kbdclass PlugPlayNotification body",
-		)
-		t = replace_once(
-			t,
-			"VOID\nKeyboardClassPoRequestComplete (\n    IN PDEVICE_OBJECT DeviceObject,\n    IN UCHAR MinorFunction,\n    IN POWER_STATE D_PowerState,\n    IN PIRP S_Irp, // The S irp that caused us to request the power.\n    IN PIO_STATUS_BLOCK IoStatus\n    )\n{\n    PDEVICE_EXTENSION   data;\n    PKEYBOARD_WORK_ITEM_DATA    itemData;",
-			"VOID\nKeyboardClassPoRequestComplete (\n    IN PDEVICE_OBJECT DeviceObject,\n    IN UCHAR MinorFunction,\n    IN POWER_STATE D_PowerState,\n    IN PVOID S_IrpArg, // The S irp that caused us to request the power.\n    IN PIO_STATUS_BLOCK IoStatus\n    )\n{\n    PIRP S_Irp = (PIRP)S_IrpArg;\n    PDEVICE_EXTENSION   data;\n    PKEYBOARD_WORK_ITEM_DATA    itemData;",
-			"kbdclass PoRequestComplete",
-		)
-		kbd_c_dst.write_text(t)
-
-	mou_c_src = XP_ROOT / "drivers/input/mouclass/mouclass.c"
-	mou_c_dst = DRV_SRC / "mouclass/mouclass.c"
-	if is_stale(mou_c_dst, [mou_c_src, Path(__file__)]):
-		t = mou_c_src.read_text(errors="replace")
-		t = replace_once(
-			t,
-			"NTSTATUS\nMouseClassPlugPlayNotification(\n    IN PTARGET_DEVICE_REMOVAL_NOTIFICATION NotificationStructure,\n    IN PDEVICE_EXTENSION Port\n    )",
-			"NTSTATUS\nMouseClassPlugPlayNotification(\n    IN PVOID NotificationStructureArg,\n    IN PDEVICE_EXTENSION Port\n    )",
-			"mouclass PlugPlayNotification sig",
-		)
-		t = replace_once(
-			t,
-			"{\n    NTSTATUS    status = STATUS_SUCCESS;\n    PVOID       notify = NULL;\n\n    PAGED_CODE ();\n\n    ASSERT (Globals.GrandMaster->Self == Port->TrueClassDevice);",
-			"{\n    PTARGET_DEVICE_REMOVAL_NOTIFICATION NotificationStructure = (PTARGET_DEVICE_REMOVAL_NOTIFICATION)NotificationStructureArg;\n    NTSTATUS    status = STATUS_SUCCESS;\n    PVOID       notify = NULL;\n\n    PAGED_CODE ();\n\n    ASSERT (Globals.GrandMaster->Self == Port->TrueClassDevice);",
-			"mouclass PlugPlayNotification body",
-		)
-		t = replace_once(
-			t,
-			"VOID\nMouseClassPoRequestComplete (\n    IN PDEVICE_OBJECT DeviceObject,\n    IN UCHAR MinorFunction,\n    IN POWER_STATE D_PowerState,\n    IN PIRP S_Irp, // The S irp that caused us to request the power.\n    IN PIO_STATUS_BLOCK IoStatus\n    )\n{\n    PDEVICE_EXTENSION   data;\n    PMOUSE_WORK_ITEM_DATA   itemData;",
-			"VOID\nMouseClassPoRequestComplete (\n    IN PDEVICE_OBJECT DeviceObject,\n    IN UCHAR MinorFunction,\n    IN POWER_STATE D_PowerState,\n    IN PVOID S_IrpArg, // The S irp that caused us to request the power.\n    IN PIO_STATUS_BLOCK IoStatus\n    )\n{\n    PIRP S_Irp = (PIRP)S_IrpArg;\n    PDEVICE_EXTENSION   data;\n    PMOUSE_WORK_ITEM_DATA   itemData;",
-			"mouclass PoRequestComplete",
-		)
-		mou_c_dst.write_text(t)
-
-	# XP overlay for macusb/usbms.c: expose boot-time USB disks immediately for
-	# direct USB boot (IopCreateArcNames) and add XP disk/storage/volume IOCTLs.
-	usbms_src = MACINTOSH_DIR / "macusbdrv/source/usbms.c"
-	usbms_dst = DRV_SRC / "macusb/usbms.c"
-	if is_stale(usbms_dst, [usbms_src, Path(__file__)]):
-		t = usbms_src.read_text(errors="replace")
-		t = replace_once(
-			t,
-			"#include <ntdddisk.h>\n#include <ntddcdrm.h>",
-			"#include <ntdddisk.h>\n#include <ntddstor.h>\n#include <ntddvol.h>\n#include <ntddcdrm.h>",
-			"usbms.c XP storage/volume headers",
-		)
-		t = replace_once(
-			t,
-			"        case IOCTL_DISK_CHECK_VERIFY:\n        case IOCTL_CDROM_CHECK_VERIFY:",
-			"        case IOCTL_DISK_CHECK_VERIFY:\n        case IOCTL_STORAGE_CHECK_VERIFY:\n        case IOCTL_STORAGE_CHECK_VERIFY2:\n        case IOCTL_CDROM_CHECK_VERIFY:",
-			"usbms.c storage check verify",
-		)
-		t = replace_once(
-			t,
-			"        case IOCTL_DISK_GET_DRIVE_GEOMETRY:\n        case IOCTL_DISK_GET_MEDIA_TYPES:\n        case IOCTL_CDROM_GET_DRIVE_GEOMETRY:",
-			"        case IOCTL_DISK_GET_DRIVE_GEOMETRY:\n        case IOCTL_DISK_GET_MEDIA_TYPES:\n        case IOCTL_STORAGE_GET_MEDIA_TYPES:\n        case IOCTL_CDROM_GET_DRIVE_GEOMETRY:",
-			"usbms.c storage media types",
-		)
-		t = replace_once(
-			t,
-			"        case IOCTL_DISK_VERIFY:\n            status = STATUS_SUCCESS;\n            break;",
-			"        case IOCTL_DISK_VERIFY:\n        case IOCTL_VOLUME_ONLINE:\n            status = STATUS_SUCCESS;\n            break;\n\n"
-			"        case IOCTL_DISK_GET_DRIVE_GEOMETRY_EX:\n"
-			"            if (outLen < FIELD_OFFSET(DISK_GEOMETRY_EX, Data)) {\n"
-			"                status = STATUS_BUFFER_TOO_SMALL;\n"
-			"            } else {\n"
-			"                PDISK_GEOMETRY_EX gex = (PDISK_GEOMETRY_EX)Irp->AssociatedIrp.SystemBuffer;\n"
-			"                ULONG spt = disk->IsCdRom ? 32u : 63u;\n"
-			"                ULONG heads = disk->IsCdRom ? 64u : 16u;\n"
-			"                ULONG cyls = disk->SectorCount / (spt * heads);\n"
-			"                if (cyls == 0) cyls = 1;\n"
-			"                RtlZeroMemory(gex, FIELD_OFFSET(DISK_GEOMETRY_EX, Data));\n"
-			"                gex->Geometry.MediaType = RemovableMedia;\n"
-			"                gex->Geometry.BytesPerSector = disk->SectorSize;\n"
-			"                gex->Geometry.SectorsPerTrack = spt;\n"
-			"                gex->Geometry.TracksPerCylinder = heads;\n"
-			"                gex->Geometry.Cylinders.QuadPart = cyls;\n"
-			"                gex->DiskSize.QuadPart = (LONGLONG)((ULONGLONG)disk->SectorCount << disk->SectorShift);\n"
-			"                info = FIELD_OFFSET(DISK_GEOMETRY_EX, Data);\n"
-			"                status = STATUS_SUCCESS;\n"
-			"            }\n"
-			"            break;\n\n"
-			"        case IOCTL_DISK_GET_LENGTH_INFO:\n"
-			"            if (outLen < sizeof(GET_LENGTH_INFORMATION)) {\n"
-			"                status = STATUS_BUFFER_TOO_SMALL;\n"
-			"            } else {\n"
-			"                PGET_LENGTH_INFORMATION li = (PGET_LENGTH_INFORMATION)Irp->AssociatedIrp.SystemBuffer;\n"
-			"                li->Length.QuadPart = (part != NULL)\n"
-			"                    ? part->PartitionLength.QuadPart\n"
-			"                    : (LONGLONG)((ULONGLONG)disk->SectorCount << disk->SectorShift);\n"
-			"                info = sizeof(GET_LENGTH_INFORMATION);\n"
-			"                status = STATUS_SUCCESS;\n"
-			"            }\n"
-			"            break;\n\n"
-			"        case IOCTL_DISK_GET_PARTITION_INFO_EX:\n"
-			"            if (disk->IsCdRom) {\n"
-			"                status = STATUS_INVALID_DEVICE_REQUEST;\n"
-			"            } else if (outLen < sizeof(PARTITION_INFORMATION_EX)) {\n"
-			"                status = STATUS_BUFFER_TOO_SMALL;\n"
-			"            } else {\n"
-			"                PPARTITION_INFORMATION_EX pix = (PPARTITION_INFORMATION_EX)Irp->AssociatedIrp.SystemBuffer;\n"
-			"                RtlZeroMemory(pix, sizeof(*pix));\n"
-			"                pix->PartitionStyle = PARTITION_STYLE_MBR;\n"
-			"                if (part != NULL) {\n"
-			"                    pix->StartingOffset = part->StartingOffset;\n"
-			"                    pix->PartitionLength = part->PartitionLength;\n"
-			"                    pix->PartitionNumber = part->PartitionNumber;\n"
-			"                    pix->Mbr.PartitionType = part->PartitionType;\n"
-			"                    pix->Mbr.RecognizedPartition = part->RecognizedPartition;\n"
-			"                    pix->Mbr.HiddenSectors = part->HiddenSectors;\n"
-			"                } else {\n"
-			"                    pix->StartingOffset.QuadPart = 0;\n"
-			"                    pix->PartitionLength.QuadPart = (LONGLONG)((ULONGLONG)disk->SectorCount << disk->SectorShift);\n"
-			"                    pix->PartitionNumber = 0;\n"
-			"                }\n"
-			"                info = sizeof(PARTITION_INFORMATION_EX);\n"
-			"                status = STATUS_SUCCESS;\n"
-			"            }\n"
-			"            break;\n\n"
-			"        case IOCTL_STORAGE_GET_DEVICE_NUMBER:\n"
-			"            if (outLen < sizeof(STORAGE_DEVICE_NUMBER)) {\n"
-			"                status = STATUS_BUFFER_TOO_SMALL;\n"
-			"            } else {\n"
-			"                PSTORAGE_DEVICE_NUMBER sdn = (PSTORAGE_DEVICE_NUMBER)Irp->AssociatedIrp.SystemBuffer;\n"
-			"                sdn->DeviceType = disk->IsCdRom ? FILE_DEVICE_CD_ROM : FILE_DEVICE_DISK;\n"
-			"                sdn->DeviceNumber = disk->DiskNumber;\n"
-			"                sdn->PartitionNumber = (part != NULL) ? part->PartitionNumber : 0u;\n"
-			"                info = sizeof(STORAGE_DEVICE_NUMBER);\n"
-			"                status = STATUS_SUCCESS;\n"
-			"            }\n"
-			"            break;\n\n"
-			"        case IOCTL_VOLUME_GET_GPT_ATTRIBUTES:\n"
-			"            if (outLen < sizeof(VOLUME_GET_GPT_ATTRIBUTES_INFORMATION)) {\n"
-			"                status = STATUS_BUFFER_TOO_SMALL;\n"
-			"            } else {\n"
-			"                PVOLUME_GET_GPT_ATTRIBUTES_INFORMATION ga =\n"
-			"                    (PVOLUME_GET_GPT_ATTRIBUTES_INFORMATION)Irp->AssociatedIrp.SystemBuffer;\n"
-			"                ga->GptAttributes = 0;\n"
-			"                info = sizeof(VOLUME_GET_GPT_ATTRIBUTES_INFORMATION);\n"
-			"                status = STATUS_SUCCESS;\n"
-			"            }\n"
-			"            break;",
-			"usbms.c XP disk/storage/volume IOCTLs",
-		)
-		t = replace_once(
-			t,
-			"    if (!s_BootScanComplete && RamdiskDeviceObject == NULL) {",
-			"    if (FALSE && !s_BootScanComplete && RamdiskDeviceObject == NULL) {",
-			"usbms.c expose boot USB disks immediately for XP direct USB boot",
-		)
-		usbms_dst.write_text(t)
+	return tree
 
 
 def driver_include_flags(extra: list[Path]) -> list[str]:
 	dirs = [
+		DDK_INC,
+		IFS_INC,
 		DRV_INC,
 		GEN_DIR / "inc",
 		GEN_DIR / "bugcodes",
@@ -755,7 +197,11 @@ def driver_include_flags(extra: list[Path]) -> list[str]:
 
 def compile_c(src: Path, obj: Path, extra_flags: list[str], force: bool = False) -> tuple[Path, int, str]:
 	obj.parent.mkdir(parents=True, exist_ok=True)
-	if not force and not is_stale(obj, [src, DRV_INC / "ntdef.h", DRV_INC / "ntifs.h"]):
+	inputs = [
+		src, DDK_INC / "ntddk.h", DDK_INC / "ppcddk.h", IFS_INC / "ntifs.h",
+		DRV_INC / "ntdef.h", DRV_INC / "wdm.h", OUT_DIR / "components/drivers.layers",
+	]
+	if not force and not is_stale(obj, inputs):
 		return obj, 0, ""
 	cmd = [str(CLANG), *COMMON_C_FLAGS, *extra_flags, "-c", str(src), "-o", str(obj)]
 	res = subprocess.run(cmd, text=True, capture_output=True)
@@ -933,7 +379,7 @@ def main() -> int:
 	args = parser.parse_args()
 	targets = args.targets or all_targets
 
-	prepare_overlays()
+	tree = prepare_overlays()
 
 	intrin_obj = DRV_OBJ / "ppc_intrinsics.obj"
 	_, rc, err = compile_c(DRV_DIR / "ppc_intrinsics.c", intrin_obj, [], force=args.force)
@@ -946,7 +392,7 @@ def main() -> int:
 	if "ramdisk" in targets:
 		ram_dir = SRC_DIR / "drivers/storage/ramdisk"
 		ram_srcs = [
-			(DRV_SRC / "ramdisk/ramdisk.c") if f == "ramdisk.c" else (ram_dir / f)
+			(tree / "drivers/storage/ramdisk/ramdisk.c") if f == "ramdisk.c" else (ram_dir / f)
 			for f in RAMDISK_SOURCES
 		]
 		ram_flags = driver_include_flags([ram_dir])
@@ -956,7 +402,7 @@ def main() -> int:
 		fat_dir = SRC_DIR / "base/fs/fastfat"
 		fat_overlays = {"allocsup.c", "deviosup.c", "dirctrl.c"}
 		fat_srcs = [
-			(DRV_SRC / "fastfat" / f) if f in fat_overlays else (fat_dir / f)
+			(tree / "base/fs/fastfat" / f) if f in fat_overlays else (fat_dir / f)
 			for f in FASTFAT_SOURCES
 		]
 		fat_flags = ["-D_NTDRIVER_"] + driver_include_flags([DRV_INC / "fastfat", fat_dir])
@@ -964,9 +410,7 @@ def main() -> int:
 
 	if "wmilib" in targets or (("kbdclass" in targets or "mouclass" in targets) and not (LIB_DIR / "wmilib.lib").exists()):
 		wmi_dir = XP_ROOT / "drivers/wmilib"
-		wmi_def = DRV_OBJ / "wmilib/wmilib.def"
-		wmi_def.parent.mkdir(parents=True, exist_ok=True)
-		wmi_def.write_text("LIBRARY WMILIB.SYS\nEXPORTS\n    WmiSystemControl\n    WmiCompleteRequest\n    WmiFireEvent\n")
+		wmi_def = tree / "drivers/wmilib/wmilib.def"
 		wmi_flags = ["-D_NTDRIVER_"] + driver_include_flags([wmi_dir])
 		built.append(
 			build_one(
@@ -988,7 +432,7 @@ def main() -> int:
 		built.append(
 			build_one(
 				"kbdclass",
-				[DRV_SRC / "kbdclass/kbdclass.c"],
+				[tree / "drivers/input/kbdclass/kbdclass.c"],
 				kbd_dir / "kbdclass.rc",
 				kbd_flags,
 				[mc_dir, kbd_dir],
@@ -1005,7 +449,7 @@ def main() -> int:
 		built.append(
 			build_one(
 				"mouclass",
-				[DRV_SRC / "mouclass/mouclass.c"],
+				[tree / "drivers/input/mouclass/mouclass.c"],
 				mou_dir / "mouclass.rc",
 				mou_flags,
 				[mc_dir, mou_dir],
@@ -1018,7 +462,7 @@ def main() -> int:
 	if "macusb" in targets:
 		usb_dir = MACINTOSH_DIR / "macusbdrv/source"
 		usb_srcs = [
-			(DRV_SRC / "macusb/usbms.c") if f == "usbms.c" else (usb_dir / f)
+			(tree / "@macintosh/macusbdrv/source/usbms.c") if f == "usbms.c" else (usb_dir / f)
 			for f in MACUSB_SOURCES
 		]
 		usb_flags = ["-D_NTDRIVER_"] + driver_include_flags([usb_dir, MACINTOSH_DIR / "inc"])

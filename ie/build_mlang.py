@@ -5,11 +5,16 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import subprocess
+import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from ie_common import (
+	BUILD_ROOT,
+	stage_component,
+	publish,
 	BASE_DEFINES,
 	C_ONLY_FLAGS,
 	CLANG,
@@ -33,8 +38,7 @@ from ie_common import (
 
 MOD_DIR = IE_DIR / "mlang"
 OBJ_DIR = MOD_DIR / "obj"
-INC_DIR = MOD_DIR / "inc"
-PATCHED_DIR = MOD_DIR / "patched"
+INC_DIR = MOD_DIR / "gen/inc"
 MLANG_SRC = XP_ROOT / "shell/ext/mlang"
 SHELL_ROOT = XP_ROOT / "shell"
 
@@ -57,97 +61,6 @@ MLANG_SOURCES = [
 ]
 
 
-def patch_file(name: str, reps: list[tuple[str, str]], dst_dir: Path = PATCHED_DIR) -> Path:
-	txt = (MLANG_SRC / name).read_text(errors="replace")
-	for old, new in reps:
-		if old not in txt:
-			raise RuntimeError(f"Patch pattern not found in {name}: {old!r}")
-		txt = txt.replace(old, new)
-	dst = dst_dir / name
-	write_if_changed(dst, txt)
-	return dst
-
-
-def stage_patches() -> dict[str, Path]:
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
-	INC_DIR.mkdir(parents=True, exist_ok=True)
-
-	# Header fixes (copy private.h into INC_DIR so #include "detect.h" resolves INC_DIR/detect.h)
-	patch_file("private.h", [
-		('#include "detect.h"', '#include <detect.h>'),
-	], dst_dir=INC_DIR)
-	patch_file("detect.h", [
-		("\t\tfor (unsigned int i = 0, j = 0; i < m_nUsed; i++)",
-		 "\t\tunsigned int j = 0;\n\t\tfor (unsigned int i = 0; i < m_nUsed; i++)"),
-		("\t\tfor (unsigned int i = 0, highidx = 0; i < m_nUsed; i++) {",
-		 "\t\tunsigned int highidx = 0;\n\t\tfor (unsigned int i = 0; i < m_nUsed; i++) {"),
-	], dst_dir=INC_DIR)
-
-	patched: dict[str, Path] = {}
-	patched["convbase.cpp"] = patch_file("convbase.cpp", [
-		("\t\t\tfor (int n2 = 0; n < m_cchOverflow; n++, n2++)",
-		 "\t\t\tint n2 = 0;\n\t\t\tfor (; n < m_cchOverflow; n++, n2++)"),
-	])
-	patched["init.cpp"] = patch_file("init.cpp", [
-		('extern "C" BOOL WINAPI DllMain(HMODULE hInstance, DWORD dwReason, LPVOID)',
-		 'extern "C" BOOL WINAPI DllMain(HINSTANCE hInstance, DWORD dwReason, LPVOID)'),
-	])
-	patched["lcdetect.cpp"] = patch_file("lcdetect.cpp", [
-		("\tfor (unsigned int i = 0; i < GetNUnicodeLanguages(); i++)",
-		 "\tunsigned int i;\n\tfor (i = 0; i < GetNUnicodeLanguages(); i++)"),
-	])
-	patched["lcinit.cpp"] = patch_file("lcinit.cpp", [
-		("    for (unsigned int i = 0; i < m_n7BitLanguages; i++)",
-		 "    unsigned int i;\n    for (i = 0; i < m_n7BitLanguages; i++)"),
-		("\tfor (unsigned int i = 0; i < GetN7BitLanguages(); i++)",
-		 "\tunsigned int i;\n\tfor (i = 0; i < GetN7BitLanguages(); i++)"),
-	])
-	patched["mlflink.cpp"] = patch_file("mlflink.cpp", [
-		("    for (int nDoneLen = 0; SUCCEEDED(hr) && nDoneLen < (int)READWINTELDWORD(pHeader->m_dwBlockSize); nDoneLen += nLen)",
-		 "    int nDoneLen;\n    for (nDoneLen = 0; SUCCEEDED(hr) && nDoneLen < (int)READWINTELDWORD(pHeader->m_dwBlockSize); nDoneLen += nLen)"),
-		("        for (int n = 0; n < 32 && dwCodePages; n++)",
-		 "        int n;\n        for (n = 0; n < 32 && dwCodePages; n++)"),
-		("hr = MapFontCodePages(fm, GetFaceNameRegistry);",
-		 "hr = MapFontCodePages(fm, &CMLFLink::GetFaceNameRegistry);"),
-		("hr = MapFontCodePages(fm, GetFaceNameGDI);",
-		 "hr = MapFontCodePages(fm, &CMLFLink::GetFaceNameGDI);"),
-		("hr = MapFontCodePages(fm, GetFaceNameMIME);",
-		 "hr = MapFontCodePages(fm, &CMLFLink::GetFaceNameMIME);"),
-		("    for (int iCharSet = 0; g_CharSetTransTable[iCharSet].uCodePage; iCharSet++)",
-		 "    int iCharSet;\n    for (iCharSet = 0; g_CharSetTransTable[iCharSet].uCodePage; iCharSet++)"),
-		("const nEnt = n + 1;", "const int nEnt = n + 1;"),
-		("            for (int i=1; i<= (int)g_pfont_table[0].dwCodePages[0]; i++)",
-		 "            int i;\n            for (i=1; i<= (int)g_pfont_table[0].dwCodePages[0]; i++)"),
-	])
-	patched["mlstr.cpp"] = patch_file("mlstr.cpp", [
-		("                for (LPCSTR pszTemp = pszBuf; lLen > 0 && *pszTemp; lLen--)",
-		 "                LPCSTR pszTemp;\n                for (pszTemp = pszBuf; lLen > 0 && *pszTemp; lLen--)"),
-	])
-	patched["util.cpp"] = patch_file("util.cpp", [
-		("    for (int i=0; i < ARRAYSIZE(CpLgId); i++)",
-		 "    int i;\n    for (i=0; i < ARRAYSIZE(CpLgId); i++)"),
-	])
-
-	# Member function pointer qualifications (MSVC6 allowed unqualified ConvMain/CleanUpMain)
-	pmf_classes = {
-		"eucjobj.cpp": "CInccEucJIn",
-		"hzgbobj.cpp": "CInccHzGbIn",
-		"jisobj.cpp": "CInccJisIn",
-		"kscobj.cpp": "CInccKscIn",
-		"utf7obj.cpp": "CInccUTF7In",
-		"utf8obj.cpp": "CInccUTF8In",
-	}
-	pmf_re = re.compile(r"\b(m_pfn(?:Conv|CleanUp)\s*(?:=|==|!=)\s*)([A-Za-z_]\w*)\b")
-	for fn, cls in pmf_classes.items():
-		txt = (MLANG_SRC / fn).read_text(errors="replace")
-		txt = pmf_re.sub(lambda m: f"{m.group(1)}&{cls}::{m.group(2)}", txt)
-		dst = PATCHED_DIR / fn
-		write_if_changed(dst, txt)
-		patched[fn] = dst
-
-	return patched
-
-
 def build(jobs: int) -> None:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
 	INC_DIR.mkdir(parents=True, exist_ok=True)
@@ -161,7 +74,9 @@ def build(jobs: int) -> None:
 		],
 		INC_DIR,
 	)
-	patched = stage_patches()
+	patched = stage_component(BUILD_ROOT, XP_ROOT, "mlang") / "shell/ext/mlang"
+	for name in ("private.h", "detect.h"):
+		publish(patched / name, INC_DIR / name)
 
 	base_inc = [
 		f"-I{INC_DIR}",
@@ -189,14 +104,7 @@ def build(jobs: int) -> None:
 	c_flags = base_flags + C_ONLY_FLAGS
 	cxx_flags = base_flags + CXX_ONLY_FLAGS
 
-	guid_src = MOD_DIR / "mlang_guids.c"
-	write_if_changed(
-		guid_src,
-		"#include <initguid.h>\n"
-		"#include <windows.h>\n"
-		"#include <ole2.h>\n"
-		"#include <mlang.h>\n",
-	)
+	guid_src = patched / "mlang_guids.c"
 
 	ninja = [
 		"ninja_required_version = 1.5",
@@ -220,7 +128,7 @@ def build(jobs: int) -> None:
 
 	objs: list[Path] = []
 	for name in MLANG_SOURCES:
-		src = patched.get(name, MLANG_SRC / name)
+		src = patched / name if (patched / name).is_file() else MLANG_SRC / name
 		obj = OBJ_DIR / f"{src.stem}.obj"
 		objs.append(obj)
 		rule = "cc" if src.suffix.lower() == ".c" else "cxx"

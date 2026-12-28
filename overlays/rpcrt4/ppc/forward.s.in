@@ -1,0 +1,21 @@
+	.globl	${symbol}
+	.section	.rdata,"dr"
+	.p2align	2, 0x0
+${symbol}:
+	.long	..${symbol}
+	.long	.toc
+	.text
+	.globl	..${symbol}
+	.def	..${symbol};
+	.scl	2;
+	.type	32;
+	.endef
+	.p2align	2
+..${symbol}:
+	lwz	3, 16(3)
+	lwz	12, 0(3)
+	lwz	12, ${offset}(12)
+	lwz	2, 4(12)
+	lwz	12, 0(12)
+	mtctr	12
+	bctr

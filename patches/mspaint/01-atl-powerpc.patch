@@ -1,0 +1,54 @@
+Teach the ReactOS ATL headers about PowerPC procedure descriptors and window procedure thunks.
+
+diff --git a/@reactos/sdk/lib/atl/atlbase.h b/@reactos/sdk/lib/atl/atlbase.h
+index 54effd799752ad2a521c71ee4c418585ff17d137..214e4b75d23d8f276583bddc547659934e196085 100644
+--- a/@reactos/sdk/lib/atl/atlbase.h
++++ b/@reactos/sdk/lib/atl/atlbase.h
+@@ -193,7 +193,7 @@ typedef _ATL_WIN_MODULE70 _ATL_WIN_MODULE;
+ 
+ #if defined(_M_IX86)
+ #define OBJECT_ENTRY_PRAGMA(class) __pragma(comment(linker, "/include:___pobjMap_" #class));
+-#elif defined(_M_IA64) || defined(_M_AMD64) || (_M_ARM) || defined(_M_ARM64)
++#elif defined(_M_IA64) || defined(_M_AMD64) || defined(_M_ARM) || defined(_M_ARM64) || defined(_M_PPC)
+ #define OBJECT_ENTRY_PRAGMA(class) __pragma(comment(linker, "/include:__pobjMap_" #class));
+ #else
+ #error  Your platform is not supported.
+diff --git a/@reactos/sdk/lib/atl/atlwin.h b/@reactos/sdk/lib/atl/atlwin.h
+index 3c7f0853f62607e32b6c92687b6977cf0cfb77a1..3c3724a7ffac51972aac710281f7a6eadacfa7b7 100644
+--- a/@reactos/sdk/lib/atl/atlwin.h
++++ b/@reactos/sdk/lib/atl/atlwin.h
+@@ -251,6 +251,34 @@ struct thunkCode
+ };
+ #pragma pack(pop)
+ 
++#elif defined(_M_PPC)
++
++#pragma pack(push,4)
++struct thunkCode
++{
++    DWORD desc[2];
++    DWORD code[8];
++
++    void
++    Init(WNDPROC proc, void *pThis)
++    {
++        DWORD p = (DWORD)(DWORD_PTR)pThis;
++        DWORD f = (DWORD)(DWORD_PTR)proc;
++        desc[0] = (DWORD)(DWORD_PTR)&code[0];
++        desc[1] = 0;
++        code[0] = 0x3C600000 | ((p >> 16) & 0xFFFF);
++        code[1] = 0x60630000 | (p & 0xFFFF);
++        code[2] = 0x3D800000 | ((f >> 16) & 0xFFFF);
++        code[3] = 0x618C0000 | (f & 0xFFFF);
++        code[4] = 0x804C0004;
++        code[5] = 0x818C0000;
++        code[6] = 0x7D8903A6;
++        code[7] = 0x4E800420;
++        FlushInstructionCache(GetCurrentProcess(), this, sizeof(thunkCode));
++    }
++};
++#pragma pack(pop)
++
+ #else
+ #error ARCH not supported
+ #endif

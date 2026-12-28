@@ -10,6 +10,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import prepare_sources, publish
+
 MSVCRT_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = MSVCRT_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -22,10 +25,10 @@ CRT_INC_DIR = BUILD_ROOT / "crt" / "inc"
 LOCAL_INC_DIR = MSVCRT_DIR / "inc"
 LOCAL_PPC_DIR = MSVCRT_DIR / "ppc"
 OBJ_DIR = MSVCRT_DIR / "obj"
-PATCH_DIR = MSVCRT_DIR / "patched"
 GEN_LOCAL_DIR = MSVCRT_DIR / "gen"
 
-NT5_CRTS = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT/base/crts")
+XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
+NT5_CRTS = XP_ROOT / "base/crts"
 CRTW32 = NT5_CRTS / "crtw32"
 FPW32 = NT5_CRTS / "fpw32"
 LANGAPI = NT5_CRTS / "langapi"
@@ -347,54 +350,6 @@ DLLLIB_GROUPS: dict[str, tuple[list[str], list[str]]] = {
 	"stdio": (["ncommode.c"], ["-DSPECIAL_CRTEXE"]),
 }
 
-PATCHED_FILES: dict[tuple[str, str], list[tuple[str, str]]] = {
-	("eh", "frame.cpp"): [
-		(
-			"#if !defined(_M_IA64) && !defined(_M_AMD64)",
-			"#if !defined(_M_IA64) && !defined(_M_AMD64) && !defined(_M_PPC)",
-		),
-	],
-	("misc", "inithelp.c"): [
-		(
-			"if (isdigit(((unsigned char)c = (unsigned char)wcbuffer[i])))",
-			"if (isdigit((unsigned char)(c = (char)(unsigned char)wcbuffer[i])))",
-		),
-	],
-	("stdio", "_filwbuf.c"): [
-		("#include \"_filbuf.c\"", "#include \"_filbuf.c\""),
-	],
-	("stdio", "_filbuf.c"): [
-		(
-			"return (0xffff & *((wchar_t *)(stream->_ptr))++);",
-			"{ wchar_t _wc = *(wchar_t *)stream->_ptr; stream->_ptr += sizeof(wchar_t); return (0xffff & _wc); }",
-		),
-	],
-	("stdio", "fgetwc.c"): [
-		(
-			"return *((wchar_t *)(stream->_ptr))++;",
-			"{ wchar_t _wc = *(wchar_t *)stream->_ptr; stream->_ptr += sizeof(wchar_t); return _wc; }",
-		),
-	],
-	("stdio", "fputwc.c"): [
-		(
-			"return (wint_t) (0xffff & (*((wchar_t *)(str->_ptr))++ = (wchar_t)ch));",
-			"{ *(wchar_t *)str->_ptr = (wchar_t)ch; str->_ptr += sizeof(wchar_t); return (wint_t)(0xffff & ch); }",
-		),
-	],
-	("stdio", "ungetwc.c"): [
-		(
-			"if (*--((wchar_t *)(str->_ptr)) != (wchar_t)ch) {\n                                ++((wchar_t *)(str->_ptr));",
-			"str->_ptr -= sizeof(wchar_t); if (*(wchar_t *)str->_ptr != (wchar_t)ch) {\n                                str->_ptr += sizeof(wchar_t);",
-		),
-		(
-			"*--((wchar_t *)(str->_ptr)) = (wchar_t)(ch & 0xffff);",
-			"{ str->_ptr -= sizeof(wchar_t); *(wchar_t *)str->_ptr = (wchar_t)(ch & 0xffff); }",
-		),
-	],
-	("misc", "makepath.c"): [("_TSCHAR", "char")],
-	("misc", "splitpat.c"): [("_TSCHAR", "char")],
-}
-
 NO_MS_BUILTIN_FILES = {
 	("misc", "rotl.c"),
 	("misc", "rotr.c"),
@@ -409,90 +364,8 @@ def qflags(flags: list[str]) -> str:
 	return " ".join(shlex.quote(f).replace("$", "$$") for f in flags)
 
 
-def stage_patched(src: Path, replacements: list[tuple[str, str]]) -> Path:
-	dst = PATCH_DIR / src.parent.name / src.name
-	text = src.read_text(errors="replace")
-	for old, new in replacements:
-		if old not in text:
-			raise RuntimeError(f"Expected snippet not found in {src}: {old!r}")
-		text = text.replace(old, new)
-	dst.parent.mkdir(parents=True, exist_ok=True)
-	if not dst.exists() or dst.read_text(errors="replace") != text:
-		dst.write_text(text)
-	return dst
-
-
-def generate_def(out_def: Path) -> None:
-	"""Generate PowerPC msvcrt.def from XP msvcrt.src using Clang's preprocessor."""
-	src_text = (NT5_CRTS / "libw32/msvcrt.src").read_text(errors="replace")
-
-	# On PPC32, C++ member functions use __cdecl (QAA/UAA/QBA/UBA) like AMD64,
-	# but size_t is 32-bit unsigned int (I) like x86. Replace the _M_AMD64 guard
-	# and add a dedicated _M_PPC platform export block.
-	ppc_cxx_block = """
-#if defined(_M_PPC)
-    ??2@YAPAXI@Z
-    ??3@YAXPAX@Z
-    ??_U@YAPAXI@Z
-    ??_V@YAXPAX@Z
-    ??0__non_rtti_object@@QAA@ABV0@@Z
-    ??0__non_rtti_object@@QAA@PBD@Z
-    ??0bad_cast@@AAA@PBQBD@Z
-    ??0bad_cast@@QAA@ABQBD@Z = ??0bad_cast@@AAA@PBQBD@Z
-    ??0bad_cast@@QAA@ABV0@@Z
-    ??0bad_cast@@QAA@PBD@Z
-    ??0bad_typeid@@QAA@ABV0@@Z
-    ??0bad_typeid@@QAA@PBD@Z
-    ??0exception@@QAA@ABQBD@Z
-    ??0exception@@QAA@ABV0@@Z
-    ??0exception@@QAA@XZ
-    ??1__non_rtti_object@@UAA@XZ
-    ??1bad_cast@@UAA@XZ
-    ??1bad_typeid@@UAA@XZ
-    ??1exception@@UAA@XZ
-    ??1type_info@@UAA@XZ
-    ??4__non_rtti_object@@QAAAAV0@ABV0@@Z
-    ??4bad_cast@@QAAAAV0@ABV0@@Z
-    ??4bad_typeid@@QAAAAV0@ABV0@@Z
-    ??4exception@@QAAAAV0@ABV0@@Z
-    ??8type_info@@QBAHABV0@@Z
-    ??9type_info@@QBAHABV0@@Z
-    ??_Fbad_cast@@QAAXXZ
-    ??_Fbad_typeid@@QAAXXZ
-    ?_set_se_translator@@YAP6AXIPAU_EXCEPTION_POINTERS@@@ZP6AXI0@Z@Z
-    ?before@type_info@@QBAHABV1@@Z
-    ?name@type_info@@QBAPBDXZ
-    ?raw_name@type_info@@QBAPBDXZ
-    ?what@exception@@UBAPBDXZ
-#elif defined(_M_AMD64)
-"""
-	assert "#if defined(_M_AMD64)" in src_text
-	src_text = src_text.replace("#if defined(_M_AMD64)", ppc_cxx_block, 1)
-
-	ppc_plat_block = """#if defined(_M_PPC)
-
-    __C_specific_handler
-    __jump_unwind
-    _setjmp
-    setjmp
-    _setjmpex
-    _control87
-
-#elif defined(_M_IA64)"""
-	assert "#if defined(_M_IA64)" in src_text
-	src_text = src_text.replace("#if defined(_M_IA64)", ppc_plat_block, 1)
-
-	# Exclude x86-only C++ EH helpers not defined on PPC
-	src_text = src_text.replace(
-		"#if !defined(_M_IA64) && !defined(_M_AMD64)",
-		"#if !defined(_M_IA64) && !defined(_M_AMD64) && !defined(_M_PPC)",
-		1,
-	)
-
-	GEN_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
-	pre_src = GEN_LOCAL_DIR / "msvcrt_ppc.src"
-	pre_src.write_text(src_text)
-
+def generate_def(pre_src: Path, out_def: Path) -> None:
+	"""Preprocess the PPC export list and remove comments and empty lines."""
 	res = subprocess.run(
 		[
 			str(CLANG),
@@ -531,7 +404,7 @@ def main() -> int:
 	args = parser.parse_args()
 
 	if args.clean:
-		for p in (OBJ_DIR, PATCH_DIR, GEN_LOCAL_DIR):
+		for p in (OBJ_DIR, GEN_LOCAL_DIR):
 			if p.exists():
 				shutil.rmtree(p)
 
@@ -541,26 +414,16 @@ def main() -> int:
 		print(f"[msvcrt] missing prerequisites: {missing}", file=sys.stderr)
 		return 1
 
+	# _filwbuf.c includes "_filbuf.c" and must see its patched sibling.
+	tree = OUT_DIR / "components/msvcrt"
+	aliases = [("base/crts/crtw32/stdio/_filwbuf.c", str(CRTW32 / "stdio/_filwbuf.c"))]
+	prepare_sources(BUILD_ROOT, XP_ROOT, tree, [], aliases, args.clean, layers=("crt", "msvcrt"))
+	patched = tree / "base/crts/crtw32"
+	for name in ("tchar.h", "ehassert.h"):
+		publish(patched / "h" / name, GEN_LOCAL_DIR / "inc" / name)
+
 	def_path = GEN_LOCAL_DIR / "msvcrt.def"
-	generate_def(def_path)
-
-	# Stage tchar.h with _TSCHAR = char (MSVC accepts signed char* <-> char*, Clang does not).
-	tchar_src = (CRTW32 / "h" / "tchar.h").read_text(errors="replace")
-	tchar_patched = tchar_src.replace("typedef signed char     _TSCHAR;", "typedef char            _TSCHAR;")
-	tchar_dst = GEN_LOCAL_DIR / "inc" / "tchar.h"
-	tchar_dst.parent.mkdir(parents=True, exist_ok=True)
-	if not tchar_dst.exists() or tchar_dst.read_text(errors="replace") != tchar_patched:
-		tchar_dst.write_text(tchar_patched)
-
-	# Fix C++ ternary void mismatch in ehassert.h DASSERT macro under Clang.
-	ehassert_src = (CRTW32 / "h" / "ehassert.h").read_text(errors="replace")
-	ehassert_patched = ehassert_src.replace(
-		"#define DASSERT(c)  ((c)?0:_inconsistency())",
-		"#define DASSERT(c)  ((c)?(void)0:_inconsistency())",
-	)
-	ehassert_dst = GEN_LOCAL_DIR / "inc" / "ehassert.h"
-	if not ehassert_dst.exists() or ehassert_dst.read_text(errors="replace") != ehassert_patched:
-		ehassert_dst.write_text(ehassert_patched)
+	generate_def(tree / "base/crts/libw32/msvcrt.src", def_path)
 
 	ninja_lines = [
 		"# Auto-generated by build_msvcrt.py",
@@ -626,13 +489,13 @@ def main() -> int:
 		elif group == "string":
 			extra = [f"-I{CRTW32 / 'string'}"]
 		elif group == "stdio":
-			extra = [f"-I{PATCH_DIR / 'stdio'}"]
+			extra = [f"-I{patched / 'stdio'}"]
 		extra.append(f"-I{CRTW32 / group}")
 
 		for fname in files:
-			src = CRTW32 / group / fname
-			if (group, fname) in PATCHED_FILES:
-				src = stage_patched(src, PATCHED_FILES[(group, fname)])
+			src = patched / group / fname
+			if not src.is_file():
+				src = CRTW32 / group / fname
 			is_cxx = fname.endswith(".cpp")
 			cur_dll_defs = ["-DCRTDLL", "-D_CRTIMP=__declspec(dllexport)"] if (group == "eh" and fname == "stdexcpt.cpp") else dll_defs
 			cxx_flags = [f for f in CXX_ONLY_FLAGS if f != "-frtti"] + ["-fno-rtti"] if (group == "eh" and fname == "typinfo.cpp") else CXX_ONLY_FLAGS

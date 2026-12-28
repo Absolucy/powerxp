@@ -1,0 +1,445 @@
+Make render callbacks explicit and fix C++ name lookup and object lifetimes in text layout.
+
+diff --git a/windows/advcore/gdiplus/engine/fondrv/tt/ttfd/fdfon.c b/windows/advcore/gdiplus/engine/fondrv/tt/ttfd/fdfon.c
+index 71f88e469e2de938033fed081fb5d031a03c09bb..0bfb333540cc5bb4145c6a829ce5d4cc4b2dd4a8 100644
+--- a/windows/advcore/gdiplus/engine/fondrv/tt/ttfd/fdfon.c
++++ b/windows/advcore/gdiplus/engine/fondrv/tt/ttfd/fdfon.c
+@@ -623,7 +623,7 @@ PBYTE pjTable(ULONG ulTag, PFONTFILE pff, ULONG *pcjTable)
+     (
+         pdire = &pofft->table[0];
+         pdire < pdireEnd;
+-        ((PBYTE)pdire) += SIZE_DIR_ENTRY
++        pdire = (void *)((PBYTE)pdire + SIZE_DIR_ENTRY)
+     )
+     {
+ 
+@@ -744,7 +744,7 @@ BOOL bGetTablePointers (
+     (
+         pdire = &pofft->table[0];
+         pdire < pdireEnd;
+-        ((PBYTE)pdire) += SIZE_DIR_ENTRY
++        pdire = (void *)((PBYTE)pdire + SIZE_DIR_ENTRY)
+     )
+     {
+         ULONG ulOffset = (ULONG)SWAPL(pdire->offset);
+diff --git a/windows/advcore/gdiplus/engine/render/aarasterizer.cpp b/windows/advcore/gdiplus/engine/render/aarasterizer.cpp
+index 577e49d9cf29f1076f8d4ca3a45d8993e61d69e3..72a114adb74bf2926897005bf59b0d1bb9cc47f2 100644
+--- a/windows/advcore/gdiplus/engine/render/aarasterizer.cpp
++++ b/windows/advcore/gdiplus/engine/render/aarasterizer.cpp
+@@ -3691,8 +3691,8 @@ RasterizePath(
+         EpAntialiasedFiller filler(output);
+ 
+         EpFillerFunction fillerFunction = (fillMode == FillModeAlternate) 
+-            ? (EpFillerFunction) (EpAntialiasedFiller::FillEdgesAlternate)
+-            : (EpFillerFunction) (EpAntialiasedFiller::FillEdgesWinding);
++            ? (EpFillerFunction) (&EpAntialiasedFiller::FillEdgesAlternate)
++            : (EpFillerFunction) (&EpAntialiasedFiller::FillEdgesWinding);
+ 
+         if (edgeContext.ClipRect)
+         {
+@@ -3723,8 +3723,8 @@ RasterizePath(
+         EpAliasedFiller filler(output);
+ 
+         EpFillerFunction fillerFunction = (fillMode == FillModeAlternate) 
+-            ? (EpFillerFunction) (EpAliasedFiller::FillEdgesAlternate)
+-            : (EpFillerFunction) (EpAliasedFiller::FillEdgesWinding);
++            ? (EpFillerFunction) (&EpAliasedFiller::FillEdgesAlternate)
++            : (EpFillerFunction) (&EpAliasedFiller::FillEdgesWinding);
+ 
+         if (edgeContext.ClipRect)
+         {
+diff --git a/windows/advcore/gdiplus/engine/render/line.cpp b/windows/advcore/gdiplus/engine/render/line.cpp
+index fbf40678176359adbaf0a1faf74de45bdd1280b7..30a6b81d4bc92a6f90365259e4ad0e62f7804984 100644
+--- a/windows/advcore/gdiplus/engine/render/line.cpp
++++ b/windows/advcore/gdiplus/engine/render/line.cpp
+@@ -37,10 +37,10 @@
+ typedef VOID (OnePixelLineDDAAliased::*DDAFunc)(DpScanBuffer*);
+ 
+ static DDAFunc gDrawFunctions[] = { 
+-    OnePixelLineDDAAliased::DrawXMajor, 
+-    OnePixelLineDDAAliased::DrawYMajor, 
+-    OnePixelLineDDAAliased::DrawXMajorClip, 
+-    OnePixelLineDDAAliased::DrawYMajorClip, 
++    &OnePixelLineDDAAliased::DrawXMajor, 
++    &OnePixelLineDDAAliased::DrawYMajor, 
++    &OnePixelLineDDAAliased::DrawXMajorClip, 
++    &OnePixelLineDDAAliased::DrawYMajorClip, 
+ };
+ 
+ //------------------------------------------------------------------------
+diff --git a/windows/advcore/gdiplus/engine/render/scan.cpp b/windows/advcore/gdiplus/engine/render/scan.cpp
+index c8df14270a8aab7165a7cc3d10927cd6cb341c22..bd7a7c62eaddf7b1b95c3b6768f7bfb1b3fadaff 100644
+--- a/windows/advcore/gdiplus/engine/render/scan.cpp
++++ b/windows/advcore/gdiplus/engine/render/scan.cpp
+@@ -109,7 +109,7 @@ EpScanEngine::Start(
+ 
+     ASSERTMSG(dstFormat != PIXFMT_UNDEFINED,(("Unexpected surface format")));
+ 
+-    *nextBuffer = (NEXTBUFFERFUNCTION) EpScanEngine::NextBuffer;
++    *nextBuffer = (NEXTBUFFERFUNCTION) &EpScanEngine::NextBuffer;
+ 
+     if (!driver->Device->GetScanBuffers(
+         surface->Width, 
+@@ -392,8 +392,8 @@ EpScanBitmap::Start(
+ 
+         BitmapLockFlags = (IMGLOCK_WRITE | IMGLOCK_READ);
+ 
+-        *nextBuffer = (NEXTBUFFERFUNCTION) EpScanBitmap::NextBufferNative;
+-        EndFunc = (SCANENDFUNCTION) EpScanBitmap::EndNative;
++        *nextBuffer = (NEXTBUFFERFUNCTION) &EpScanBitmap::NextBufferNative;
++        EndFunc = (SCANENDFUNCTION) &EpScanBitmap::EndNative;
+ 
+         status = Bitmap->LockBits(NULL, BitmapLockFlags,
+                                   dstFormat, &LockedBitmapData);
+@@ -422,8 +422,8 @@ EpScanBitmap::Start(
+     
+         dstFormat = PIXFMT_32BPP_ARGB;
+ 
+-        *nextBuffer = (NEXTBUFFERFUNCTION) EpScanBitmap::NextBuffer32ARGB;
+-        EndFunc = (SCANENDFUNCTION) EpScanBitmap::End32ARGB;
++        *nextBuffer = (NEXTBUFFERFUNCTION) &EpScanBitmap::NextBuffer32ARGB;
++        EndFunc = (SCANENDFUNCTION) &EpScanBitmap::End32ARGB;
+ 
+         break;
+     }
+diff --git a/windows/advcore/gdiplus/engine/render/scandci.cpp b/windows/advcore/gdiplus/engine/render/scandci.cpp
+index 2b31f16b0b0bff8059943cb04d6a37632e198e64..584b16b9948ecdfcc5e60f522595640bafb57836 100644
+--- a/windows/advcore/gdiplus/engine/render/scandci.cpp
++++ b/windows/advcore/gdiplus/engine/render/scandci.cpp
+@@ -1464,7 +1464,7 @@ EpScanGdiDci::Start(
+         BufferCurrent = BufferStart;
+     }
+ 
+-    *nextBuffer = (NEXTBUFFERFUNCTION) EpScanGdiDci::NextBuffer;
++    *nextBuffer = (NEXTBUFFERFUNCTION) &EpScanGdiDci::NextBuffer;
+ 
+     // Cache the translation vector and palette for the device.  We only 
+     // need to do so in 8bpp mode.
+diff --git a/windows/advcore/gdiplus/engine/render/scandib.cpp b/windows/advcore/gdiplus/engine/render/scandib.cpp
+index 4751052f0aea619fd34c94d47a3a5b6902b25a1c..472c46779a431c9fb657b0967eb6eaf2cce73150 100644
+--- a/windows/advcore/gdiplus/engine/render/scandib.cpp
++++ b/windows/advcore/gdiplus/engine/render/scandib.cpp
+@@ -814,7 +814,8 @@ EpScanDIB::NextBufferFuncAlpha(
+         BYTE outByte = 0;
+ 
+         // using FOR loop makes it easier to detect relative bit position
+-        for (INT xPos = startX; xPos < endX; xPos++)
++        INT xPos;
++        for (xPos = startX; xPos < endX; xPos++)
+         {
+             GpColor color(*srcPos++);
+             
+@@ -913,7 +914,8 @@ EpScanDIB::NextBufferFuncOpaque(
+         BYTE outByte = 0;
+ 
+         // using FOR loop makes it easier to detect relative bit position
+-        for (INT xPos = startX; xPos < endX; xPos++)
++        INT xPos;
++        for (xPos = startX; xPos < endX; xPos++)
+         {
+             GpColor color(*srcPos++);
+             
+@@ -1122,11 +1124,11 @@ VOID EpScanDIB::SetRenderMode(
+ 
+             if (ScanOptions & ScanDeviceAlpha) 
+             {
+-                NextBuffer = (NEXTBUFFERFUNCTION) EpScanDIB::NextBufferFuncAlpha;
++                NextBuffer = (NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFuncAlpha;
+             }
+             else
+             {
+-                NextBuffer = (NEXTBUFFERFUNCTION) EpScanDIB::NextBufferFuncOpaque;
++                NextBuffer = (NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFuncOpaque;
+             }
+         }
+         else
+@@ -1135,7 +1137,7 @@ VOID EpScanDIB::SetRenderMode(
+             ASSERT(!(ScanOptions & (ScanCapped32bpp | ScanCapped32bppOver)));
+             
+             ZeroMemory(ZeroStart, (CappedBounds.Width + ZeroOutPad)*sizeof(DWORD));
+-            NextBuffer = (NEXTBUFFERFUNCTION) EpScanDIB::NextBufferFuncZeroOut;
++            NextBuffer = (NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFuncZeroOut;
+         }
+         
+         CurBuffer = AlphaStart;
+@@ -1148,13 +1150,13 @@ VOID EpScanDIB::SetRenderMode(
+         {
+             ZeroMemory(BufStart, CappedBounds.Width
+                        * CappedBounds.Height * sizeof(ARGB));
+-            NextBuffer = (NEXTBUFFERFUNCTION) NextBufferFunc32bpp;
++            NextBuffer = (NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFunc32bpp;
+         }
+         else if (ScanOptions & ScanCapped32bppOver)
+         {
+             ZeroMemory(BufStart, CappedBounds.Width
+                        * CappedBounds.Height * sizeof(ARGB));
+-            NextBuffer = (NEXTBUFFERFUNCTION) NextBufferFunc32bppOver;
++            NextBuffer = (NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFunc32bppOver;
+         }
+         else
+         {
+@@ -1164,17 +1166,17 @@ VOID EpScanDIB::SetRenderMode(
+ 
+             if (ScanOptions & ScanCappedOver) 
+             {
+-                NextBuffer = (NEXTBUFFERFUNCTION) NextBufferFunc24bppOver;
++                NextBuffer = (NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFunc24bppOver;
+             }
+             else
+             {
+                 if (ScanOptions & ScanBleedOut) 
+                 {
+-                    NextBuffer = (NEXTBUFFERFUNCTION) NextBufferFunc24bppBleed;
++                    NextBuffer = (NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFunc24bppBleed;
+                 }
+                 else
+                 {
+-                    NextBuffer = (NEXTBUFFERFUNCTION) NextBufferFunc24bpp;
++                    NextBuffer = (NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFunc24bpp;
+                 }
+             }
+             CurBuffer = Buf32bpp;
+diff --git a/windows/advcore/gdiplus/engine/render/stretch.inc b/windows/advcore/gdiplus/engine/render/stretch.inc
+index 4f2770f80c3c26406349dc1bf6b397a42beb5b8e..082b32b1399fa03ae7123d050f6e99c346a08d7c 100644
+--- a/windows/advcore/gdiplus/engine/render/stretch.inc
++++ b/windows/advcore/gdiplus/engine/render/stretch.inc
+@@ -1025,6 +1025,7 @@ inline void Apply1DWrapModeY(INT WrapMode, INT &y, INT h)
+ *
+ **************************************************************************/
+ 
++template<>
+ void DpOutputSpanStretch<HighQualityBilinear>::StretchMiddleScanline2_MMX(
+     ARGB *dst, 
+     ARGB *src, 
+@@ -1035,6 +1036,7 @@ void DpOutputSpanStretch<HighQualityBilinear>::StretchMiddleScanline2_MMX(
+     ASSERT(FALSE);
+ }
+ 
++template<>
+ void DpOutputSpanStretch<HighQualityBicubic>::StretchMiddleScanline2_MMX(
+     ARGB *dst, 
+     ARGB *src, 
+diff --git a/windows/advcore/gdiplus/engine/text/imager/bidianalysis.cpp b/windows/advcore/gdiplus/engine/text/imager/bidianalysis.cpp
+index 5c42ceea770c39f4241afdea685f2181f95ca75a..8a00b793c8e18392788678b549d9e5c91affa001 100644
+--- a/windows/advcore/gdiplus/engine/text/imager/bidianalysis.cpp
++++ b/windows/advcore/gdiplus/engine/text/imager/bidianalysis.cpp
+@@ -42,8 +42,8 @@
+ #endif
+ 
+ #define LSHIFTU64(x,y)          (((UINT64)(x)) << (y))
+-#define SET_BIT(x,y)            (((UINT64)(x)) |= LSHIFTU64(1,y))
+-#define RESET_BIT(x,y)          (((UINT64)(x)) &= ~LSHIFTU64(1,y))
++#define SET_BIT(x,y)            ((x) |= LSHIFTU64(1,y))
++#define RESET_BIT(x,y)          ((x) &= ~LSHIFTU64(1,y))
+ #define IS_BIT_SET(x,y)         (((UINT64)(x)) & LSHIFTU64(1,y))
+ 
+ #define F FALSE
+@@ -792,7 +792,8 @@ ResolveNeutralAndWeak(
+     // resolution, we resolve it starting from 'startOfDelayed' else we point by
+     // 'startOfNeutrals' as resolve it as neutral.
+ 
+-    for(INT counter = 0; counter < runLength; counter++)
++    INT counter;
++    for(counter = 0; counter < runLength; counter++)
+     {
+         currentClass = CharacterClass[counter];
+ 
+diff --git a/windows/advcore/gdiplus/engine/text/imager/driverstringimager.cpp b/windows/advcore/gdiplus/engine/text/imager/driverstringimager.cpp
+index 53ae3d7da34ffd2d37335a30d68aa6f15c9903fd..6aaaedae042c8dabe7d6fc6b97e1ff974faac469 100644
+--- a/windows/advcore/gdiplus/engine/text/imager/driverstringimager.cpp
++++ b/windows/advcore/gdiplus/engine/text/imager/driverstringimager.cpp
+@@ -936,11 +936,9 @@ GpStatus DriverStringImager::DrawGlyphRange(
+ 
+         IF_NOT_OK_WARN_AND_RETURN(status);
+ 
++        PointF tmpBaseline(baseline.X, baseline.Y);
+         status = Graphics->DrawFontStyleLine(
+-            &PointF(
+-                baseline.X,
+-                baseline.Y
+-            ),
++            &tmpBaseline,
+             baseline.Width,
+             Face,
+             brush,
+diff --git a/windows/advcore/gdiplus/engine/text/imager/fulltextimager.cpp b/windows/advcore/gdiplus/engine/text/imager/fulltextimager.cpp
+index accba2a5178405b16aad5c3d15b5f6461e97940c..347370b3d8101993e9f67d52a7a9a97c1545e721 100644
+--- a/windows/advcore/gdiplus/engine/text/imager/fulltextimager.cpp
++++ b/windows/advcore/gdiplus/engine/text/imager/fulltextimager.cpp
+@@ -165,7 +165,8 @@ FullTextImager::FullTextImager (
+ 
+         INT codepageCount = sizeof(FarEastCodepages) / sizeof(FarEastCodepages[0]);
+ 
+-        for (INT i = 0; i < codepageCount; i++)
++        INT i;
++        for (i = 0; i < codepageCount; i++)
+         {
+             if (fontFace->IsCodePageSupported(FarEastCodepages[i]))
+                 break;
+@@ -758,8 +759,9 @@ GpStatus FullTextImager::CreateTextRuns(
+             // it will be useful in case in Numbers shaping so we will show the Latin numbers
+             // instead of the default glyphs.
+ 
++            GpTextItem tmpZeroItem(0);
+             status = newFace->GetShapingCache()->GetGlyphs(
+-                newFace == face ? &GpTextItem(0) : &item,
++                newFace == face ? &tmpZeroItem : &item,
+                 String + runStringStart,
+                 uniformLength,
+                 formatFlags,
+@@ -1651,7 +1653,8 @@ LSCP FullTextImager::LineServicesStringPosition (
+     UINT    length    = 0;
+     BYTE    lastLevel = GetParagraphEmbeddingLevel();
+ 
+-    for (INT i = 0; i < spanCount; i++)
++    INT i;
++    for (i = 0; i < spanCount; i++)
+     {
+         lineServicesIndex += abs(TextItemVector[i].Element.Level - lastLevel);
+ 
+@@ -2354,11 +2357,9 @@ GpStatus FullTextImager::DrawGlyphs(
+             {
+                 if (glyphImager.IsAdjusted())
+                 {
++                    PointF tmpPt(ImagerOrigin.X + pointOrigin->x / WorldToIdeal, ImagerOrigin.Y + pointOrigin->y / WorldToIdeal);
+                     status = glyphImager.GetAdjustedGlyphAdvances(
+-                        &PointF(
+-                            ImagerOrigin.X + pointOrigin->x / WorldToIdeal,
+-                            ImagerOrigin.Y + pointOrigin->y / WorldToIdeal
+-                        ),
++                        &tmpPt,
+                         &adjustedGlyphAdvances,
+                         &originAdjust,
+                         &trailingAdjust
+@@ -2817,8 +2818,9 @@ GpStatus FullTextImager::DrawHotkeyUnderline(
+                 SpanRider<const GpBrush *> brushRider(&BrushVector);
+                 brushRider.SetPosition(hkOffset);
+ 
++                GpPen tmpPen(brushRider.GetCurrentElement(), penWidth, UnitPixel);
+                 status = Graphics->DrawLine(
+-                    &GpPen(brushRider.GetCurrentElement(), penWidth, UnitPixel),
++                    &tmpPen,
+                     lineStart.X,
+                     lineStart.Y,
+                     lineEnd.X,
+@@ -3322,7 +3324,8 @@ GpStatus FullTextImager::GetTabStops (
+ 
+             TabArray.Reset();
+ 
+-            for (INT i = 0; i < count; i++)
++            INT i;
++            for (i = 0; i < count; i++)
+             {
+                 advance += tabAdvance[i];
+                 tbd.ua = GpRoundSat(advance * WorldToIdeal);
+@@ -3441,7 +3444,8 @@ HRESULT WINAPI GdipThaiBreakingFunctionInUniscribe(
+ {
+     ASSERT(ScriptThaiUsp != 0);
+ 
+-    ScriptAnalysis uspAnalysis(&GpTextItem((ItemScript)ScriptThaiUsp, 0), 0, 0);
++    GpTextItem tmpThaiItem((ItemScript)ScriptThaiUsp, 0);
++    ScriptAnalysis uspAnalysis(&tmpThaiItem, 0, 0);
+ 
+     return GdipScriptBreak(
+         string,
+@@ -3825,7 +3829,8 @@ GpStatus FullTextImager::GetCharacterProperties (
+ 
+     HRESULT hr = S_OK;
+ 
+-    ScriptAnalysis analysis(&GpTextItem(script, 0), 0, 0);
++    GpTextItem tmpScriptItem(script, 0);
++    ScriptAnalysis analysis(&tmpScriptItem, 0, 0);
+ 
+     switch (script)
+     {
+@@ -4044,7 +4049,8 @@ EllipsisInfo::EllipsisInfo(
+     {
+         //  If not available, try three dots (...)
+ 
+-        for (INT i = 0; i < MAX_ELLIPSIS; i++)
++        INT i;
++        for (i = 0; i < MAX_ELLIPSIS; i++)
+         {
+             String[i] = '.';
+             Glyphs[i] = cmap->Lookup(String[i]);
+diff --git a/windows/advcore/gdiplus/engine/text/imager/glyphplacement.cpp b/windows/advcore/gdiplus/engine/text/imager/glyphplacement.cpp
+index 5f8cbb4440b51f5e7372103478dcd610af9cb71e..94b52ba0af03e5032e717b4ea326727091b01852 100644
+--- a/windows/advcore/gdiplus/engine/text/imager/glyphplacement.cpp
++++ b/windows/advcore/gdiplus/engine/text/imager/glyphplacement.cpp
+@@ -835,7 +835,7 @@ GpStatus GlyphImager::AdjustGlyphAdvances(
+ 
+     // Count number of blank runs (not the same as number of blank glyphs)
+ 
+-    i=0;
++    INT i=0;
+     INT blankRuns = 0;
+ 
+     while (i < glyphCount)
+diff --git a/windows/advcore/gdiplus/engine/text/imager/imager.hpp b/windows/advcore/gdiplus/engine/text/imager/imager.hpp
+index 2879275e3b4acb81cf70ae830c2d1bf8e1518159..46caec6c902ca61ea855507556cb062f63afde30 100644
+--- a/windows/advcore/gdiplus/engine/text/imager/imager.hpp
++++ b/windows/advcore/gdiplus/engine/text/imager/imager.hpp
+@@ -608,7 +608,7 @@ private:
+     );
+ 
+ 
+-    struct lsrun::Adjustment;
++    // struct lsrun::Adjustment already declared in run.hpp
+ 
+     GpStatus DrawGlyphs (
+         const GpTextItem        *textItem,          // [IN] text item
+diff --git a/windows/advcore/gdiplus/engine/text/imager/lineservicescallbacks.cpp b/windows/advcore/gdiplus/engine/text/imager/lineservicescallbacks.cpp
+index b62b40dd1fbc9af9d12d8d5869e7c1256dc9a6cc..d43c20568ece62e9799268634dbda9568643ddb0 100644
+--- a/windows/advcore/gdiplus/engine/text/imager/lineservicescallbacks.cpp
++++ b/windows/advcore/gdiplus/engine/text/imager/lineservicescallbacks.cpp
+@@ -698,11 +698,8 @@ LSERR WINAPI FullTextImager::GdipLscbkDrawUnderline(
+         else
+             origins[1].X += length / imager->WorldToIdeal;
+ 
+-        status = imager->Graphics->DrawLines(
+-            &GpPen(brush, penWidth, UnitPixel),
+-            origins,
+-            2
+-        );
++        GpPen tmpPen(brush, penWidth, UnitPixel);
++        status = imager->Graphics->DrawLines(&tmpPen, origins, 2);
+     }
+     else
+     {
+diff --git a/windows/advcore/gdiplus/engine/text/otls/apply.cpp b/windows/advcore/gdiplus/engine/text/otls/apply.cpp
+index 1461e0d6c244e4d24a300f568fe6706f08437bc1..c94b2608ee691214d563a2ecff78c1b0033080f7 100644
+--- a/windows/advcore/gdiplus/engine/text/otls/apply.cpp
++++ b/windows/advcore/gdiplus/engine/text/otls/apply.cpp
+@@ -616,8 +616,8 @@ otlErrCode ApplyLookup
+     assert (piglNext != NULL);
+ 
+ 
+-    const lookupTypeGSUBExtension=7;
+-    const lookupTypeGPOSExtension=9;
++    const int lookupTypeGSUBExtension=7;
++    const int lookupTypeGPOSExtension=9;
+ 
+     otlErrCode erc;
+     USHORT iSub;
+diff --git a/windows/advcore/gdiplus/engine/text/otls/pairpos.h b/windows/advcore/gdiplus/engine/text/otls/pairpos.h
+index dfe7afcca6a44ab6039e2d43fd137ee2c31105a8..5c0e6d0c003943fdcfca566c2c43e9e0b20724e8 100644
+--- a/windows/advcore/gdiplus/engine/text/otls/pairpos.h
++++ b/windows/advcore/gdiplus/engine/text/otls/pairpos.h
+@@ -44,7 +44,7 @@ public:
+ 								+ otlValueRecord::size(grfValueFormat1));
+ 	}
+ 
+-	static size(USHORT grfFormat1, USHORT grfFormat2)
++	static int size(USHORT grfFormat1, USHORT grfFormat2)
+ 	{	return sizeof(otlGlyphID) + 
+ 				otlValueRecord::size(grfFormat1) + 
+ 				otlValueRecord::size(grfFormat2);
+@@ -137,7 +137,7 @@ public:
+ 							  pbTable + otlValueRecord::size(grfValueFormat1)); 
+ 	}
+ 
+-	static size(USHORT grfFormat1, USHORT grfFormat2)
++	static int size(USHORT grfFormat1, USHORT grfFormat2)
+ 	{	return otlValueRecord::size(grfFormat1) +
+ 			   otlValueRecord::size(grfFormat2);
+ 	}

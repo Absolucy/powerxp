@@ -1,0 +1,67 @@
+Make Theme UI declarations and loop scopes explicit, and include COM declarations before ATL.
+
+diff --git a/shell/themes/themeui/baseappearpg.cpp b/shell/themes/themeui/baseappearpg.cpp
+index 3834db2569a8977ae3270636e0d487129b96077b..6efbafb5fa81668e0e044a1851f27da4d78e3fe4 100644
+--- a/shell/themes/themeui/baseappearpg.cpp
++++ b/shell/themes/themeui/baseappearpg.cpp
+@@ -1718,7 +1718,8 @@ HRESULT CBaseAppearancePage::_LoadVisaulStyleFile(IN LPCWSTR pszPath)
+         hr = S_OK;
+ 
+         // 1. Is it in the list already?
+-        for (int nIndex = 0; nIndex < nCount; nIndex++)
++        int nIndex;
++        for (nIndex = 0; nIndex < nCount; nIndex++)
+         {
+             IThemeScheme * pThemeScheme = (IThemeScheme *) ComboBox_GetItemData(m_hwndSchemeDropDown, nIndex);
+ 
+diff --git a/shell/themes/themeui/dllmain.cpp b/shell/themes/themeui/dllmain.cpp
+index a5444b9d0b49e6ac9975b05aae55bce6c4331e89..845b1eccc5469ca66d7692a70bbbd0ba71e95e2d 100644
+--- a/shell/themes/themeui/dllmain.cpp
++++ b/shell/themes/themeui/dllmain.cpp
+@@ -136,7 +136,7 @@ const LPCTSTR c_rgszClasses[] = {
+  *****************************************************************************/
+ STDAPI_(BOOL) DllEntry(HINSTANCE hinst, DWORD dwReason, LPVOID lpReserved)
+ {
+-    static s_hresOle = E_FAIL;
++    static HRESULT s_hresOle = E_FAIL;
+ 
+     switch (dwReason)
+     {
+diff --git a/shell/themes/themeui/priv.h b/shell/themes/themeui/priv.h
+index 0773adf5051dac997762f5e1eef8f478a0730b80..a757954744b51b00dbc593bfcca5bc25923fe108 100644
+--- a/shell/themes/themeui/priv.h
++++ b/shell/themes/themeui/priv.h
+@@ -37,6 +37,9 @@
+ #define _ATL_APARTMENT_THREADED
+ #undef _ATL_DLL
+ #undef _ATL_DLL_IMPL
++#include <windows.h>
++#include <ole2.h>
++#include <cguid.h>
+ #include <atlbase.h>
+ //You may derive a class from CComModule and use it if you want to override
+ //something, but do not change the name of _Module
+diff --git a/shell/themes/themeui/settingspg.cpp b/shell/themes/themeui/settingspg.cpp
+index 8135c728ac471da8a15ba67d01c2cd0e8e568cd1..67be0c36b744b4b8aad3ee8314fbaf8e0e28cb5e 100644
+--- a/shell/themes/themeui/settingspg.cpp
++++ b/shell/themes/themeui/settingspg.cpp
+@@ -2495,8 +2495,9 @@ void CSettingsPage::GetMonitorPosition(PMULTIMON_DEVICE pDevice, HWND hwndP, PPO
+     RECT rcPreview;
+     RECT arc[MONITORS_MAX];
+     int i;
++    ULONG iDevice;
+ 
+-    for (ULONG iDevice = 0; iDevice < _NumDevices; iDevice++)
++    for (iDevice = 0; iDevice < _NumDevices; iDevice++)
+     {
+         PMULTIMON_DEVICE pDevice = &_Devices[iDevice];
+ 
+@@ -3554,7 +3555,7 @@ int CSettingsPage::_DisplaySaveSettings(CDisplaySettings *rgpds[], ULONG numDevi
+ //
+ // Resolution slider
+ //
+-CSettingsPage::_HandleHScroll(HWND hwndTB, int iCode, int iPos)
++BOOL CSettingsPage::_HandleHScroll(HWND hwndTB, int iCode, int iPos)
+ {
+     if (_pCurDevice && _pCurDevice->pds)
+     {

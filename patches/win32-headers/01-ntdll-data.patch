@@ -1,0 +1,44 @@
+Declare the NLS flags as imported data in user mode and leave WX86 disabled on
+PPC.
+
+diff --git a/@prepared/public/sdk/inc/ntrtl.h b/@prepared/public/sdk/inc/ntrtl.h
+index 7fc48d38de19b5753f57503d6a568579a7dabd39..cee48b6507ddd097d5b83190bc75f94d3be843f4 100644
+--- a/@prepared/public/sdk/inc/ntrtl.h
++++ b/@prepared/public/sdk/inc/ntrtl.h
+@@ -2433,17 +2433,18 @@ RtlUnicodeStringToInteger (
+ 
+ #define NLS_MB_CODE_PAGE_TAG NlsMbCodePageTag
+ #define NLS_MB_OEM_CODE_PAGE_TAG NlsMbOemCodePageTag
++extern BOOLEAN NLS_MB_CODE_PAGE_TAG;     // TRUE -> Multibyte CP, FALSE -> Singlebyte
++extern BOOLEAN NLS_MB_OEM_CODE_PAGE_TAG; // TRUE -> Multibyte CP, FALSE -> Singlebyte
+ 
+ #else
+ 
+-#define NLS_MB_CODE_PAGE_TAG (*NlsMbCodePageTag)
+-#define NLS_MB_OEM_CODE_PAGE_TAG (*NlsMbOemCodePageTag)
++extern __declspec(dllimport) BOOLEAN NlsMbCodePageTag;
++extern __declspec(dllimport) BOOLEAN NlsMbOemCodePageTag;
++#define NLS_MB_CODE_PAGE_TAG NlsMbCodePageTag
++#define NLS_MB_OEM_CODE_PAGE_TAG NlsMbOemCodePageTag
+ 
+ #endif // _NTSYSTEM_
+ 
+-extern BOOLEAN NLS_MB_CODE_PAGE_TAG;     // TRUE -> Multibyte CP, FALSE -> Singlebyte
+-extern BOOLEAN NLS_MB_OEM_CODE_PAGE_TAG; // TRUE -> Multibyte CP, FALSE -> Singlebyte
+-
+ NTSYSAPI
+ VOID
+ NTAPI
+diff --git a/public/sdk/inc/ntpsapi.h b/public/sdk/inc/ntpsapi.h
+index 3bf8c5fb976bba9e331743966b9d75c68cafad3e..5b4add8b20164323af2e72fd84a6ad50767911f8 100644
+--- a/public/sdk/inc/ntpsapi.h
++++ b/public/sdk/inc/ntpsapi.h
+@@ -308,7 +308,7 @@ typedef PVOID* PPVOID;
+ 
+ // begin_winnt
+ 
+-#if !defined(_X86_) && !defined(_IA64_) && !defined(_AMD64_)
++#if !defined(_X86_) && !defined(_IA64_) && !defined(_AMD64_) && !defined(_PPC_)
+ #define WX86
+ #endif
+ 

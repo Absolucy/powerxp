@@ -1,0 +1,150 @@
+diff --git a/base/efiutil/diskpart/md5.c b/base/efiutil/diskpart/md5.c
+index 3fd2642ad6807cfe2e71687f4cabd95b349e4e0a..2a0565ec259f82162e77f3059bc43cad31de14de 100644
+--- a/base/efiutil/diskpart/md5.c
++++ b/base/efiutil/diskpart/md5.c
+@@ -48,8 +48,7 @@ Revision History
+  ** documentation and/or software.                                   **
+  **********************************************************************
+  */
+-#include "efi.h"
+-#include "efilib.h"
++#include <windows.h>
+ #include "md5.h"
+ 
+ /* forward declaration */
+@@ -114,7 +113,7 @@ void MD5Init (
+ 
+ void MD5Update (
+   MD5_CTX *mdContext,
+-  unsigned char *inBuf,
++  const unsigned char *inBuf,
+   unsigned int inLen
+   )
+ {
+diff --git a/shell/shlwapi/helpmb.cpp b/shell/shlwapi/helpmb.cpp
+index ee6b309e7681a2aaaf453f0556ada2d4bf19fe44..b157a494707bdfc40ea9370548ad597d767827c9 100644
+--- a/shell/shlwapi/helpmb.cpp
++++ b/shell/shlwapi/helpmb.cpp
+@@ -110,7 +110,7 @@ HRESULTHELPMAPPING* CHelpMessageBox::GetHResultHelpMapping(HRESULT hrErr, HRESUL
+     return phhm;
+ }
+ 
+-CHelpMessageBox::DoHelpMessageBox(HWND hwndParent, LPCWSTR pszText, LPCWSTR pszCaption, UINT uType, HRESULT hrErr)
++int CHelpMessageBox::DoHelpMessageBox(HWND hwndParent, LPCWSTR pszText, LPCWSTR pszCaption, UINT uType, HRESULT hrErr)
+ {
+     int iReturn = 0;
+     _pszText = pszText;
+diff --git a/shell/shlwapi/mlui.cpp b/shell/shlwapi/mlui.cpp
+index 58fe966cfd1b857364182bcc8177ddce24b928ae..f5903b32e952fcfc3ca66c709acc0ac00dd02e6b 100644
+--- a/shell/shlwapi/mlui.cpp
++++ b/shell/shlwapi/mlui.cpp
+@@ -596,7 +596,8 @@ void ConvertVersionStrToDwords(LPSTR pszVer, LPDWORD pdwVer, LPDWORD pdwBuild)
+ {
+     WORD rwVer[NUM_VERSION_NUM];
+ 
+-    for(int i = 0; i < NUM_VERSION_NUM; i++)
++    int i;
++    for(i = 0; i < NUM_VERSION_NUM; i++)
+         rwVer[i] = 0;
+ 
+     for(i = 0; i < NUM_VERSION_NUM && pszVer; i++)
+diff --git a/shell/shlwapi/nullstm.cpp b/shell/shlwapi/nullstm.cpp
+index bd270e431af4a72732021b304164eee9a3173f38..2add335503ca4ae7ec78398331a2ae60188c7b16 100644
+--- a/shell/shlwapi/nullstm.cpp
++++ b/shell/shlwapi/nullstm.cpp
+@@ -114,20 +114,20 @@ typedef struct IStreamVtbl
+ IStream* SHConstNullStream()
+ {
+     static const IStreamVtbl c_NullStream = {
+-        CNullStream::QueryInterface, 
+-        CNullStream::AddRef,
+-        CNullStream::Release,
+-        CNullStream::Read,
+-        CNullStream::Write,
+-        CNullStream::Seek,
+-        CNullStream::SetSize,
+-        CNullStream::CopyTo,
+-        CNullStream::Commit,
+-        CNullStream::Revert,
+-        CNullStream::LockRegion,
+-        CNullStream::UnlockRegion,
+-        CNullStream::Stat,
+-        CNullStream::Clone,
++        &CNullStream::QueryInterface, 
++        &CNullStream::AddRef,
++        &CNullStream::Release,
++        &CNullStream::Read,
++        &CNullStream::Write,
++        &CNullStream::Seek,
++        &CNullStream::SetSize,
++        &CNullStream::CopyTo,
++        &CNullStream::Commit,
++        &CNullStream::Revert,
++        &CNullStream::LockRegion,
++        &CNullStream::UnlockRegion,
++        &CNullStream::Stat,
++        &CNullStream::Clone,
+     };
+     static const void * vtable = (void*)&c_NullStream;
+ 
+diff --git a/shell/shlwapi/shared.c b/shell/shlwapi/shared.c
+index 150a7857924789c7d3d5f83d77dc9bb04167f932..243932acfd83f4a2b4a75d04205ebbe85fdd91cd 100644
+--- a/shell/shlwapi/shared.c
++++ b/shell/shlwapi/shared.c
+@@ -137,7 +137,7 @@ LWSTDAPI_(HANDLE) SHAllocSharedEx(DWORD dwSize, DWORD dwDstId, void *pvData, voi
+ }       
+ #endif 
+ 
+-HANDLE SHAllocShared(void *pvData, DWORD dwSize, DWORD dwOtherProcId)
++HANDLE SHAllocShared(const void *pvData, DWORD dwSize, DWORD dwOtherProcId)
+ {
+     return _AllocShared(dwSize, GetCurrentProcessId(), dwOtherProcId, pvData, NULL);
+ }
+diff --git a/shell/shlwapi/urlpars.cpp b/shell/shlwapi/urlpars.cpp
+index 0745883b7eafd36f7c21ddcd25aac362d078563c..8e46b7277b18a8e90c6a8ab9e75758b5299f5313 100644
+--- a/shell/shlwapi/urlpars.cpp
++++ b/shell/shlwapi/urlpars.cpp
+@@ -5983,7 +5983,8 @@ PCWSTR URL::CopySegment(PCWSTR psz, URL_STRING* pus, BOOL* pfContinue)
+                 // Since #s are valid for dos paths, we have to accept them except
+                 // for when they follow a .htm/.html file (See FindFragmentA/W)
+                  // However, some inconsistencies may still arise...
+-                for (DWORD i=0; i < ARRAYSIZE(ExtTable); i++)
++                DWORD i;
++                for (i=0; i < ARRAYSIZE(ExtTable); i++)
+                 {
+                     if (!pus->CompareLast(ExtTable[i].wszExt, ExtTable[i].cchExt))
+                         break;
+@@ -7165,7 +7166,8 @@ UrlFixupW
+         return S_FALSE;
+     }
+ 
+-    for (ULONG cch=0; cch < cchScheme; ++cch, ++pszScheme)
++    ULONG cch;
++    for (cch=0; cch < cchScheme; ++cch, ++pszScheme)
+     {
+         szScheme[cch] = Ascii_ToLowerW(*pszScheme);
+     }
+@@ -7187,7 +7189,8 @@ UrlFixupW
+     // See if it matches any of our known schemes
+     //
+     BOOL fKnownScheme = FALSE;
+-    for (ULONG i = 0; i < ARRAYSIZE(g_mpUrlSchemeTypes); ++i)
++    ULONG i;
++    for (i = 0; i < ARRAYSIZE(g_mpUrlSchemeTypes); ++i)
+     {
+         if (StrCmpW(szScheme, g_mpUrlSchemeTypes[i].pszScheme) == 0)
+         {
+diff --git a/shell/shlwapi/util.cpp b/shell/shlwapi/util.cpp
+index 91bf9eb710a1b7a97b6e2558f68785c99a8c40f9..a17f7376251993d1480d000405533c47577db53e 100644
+--- a/shell/shlwapi/util.cpp
++++ b/shell/shlwapi/util.cpp
+@@ -1973,7 +1973,8 @@ STDAPI_(HMENU) SHGetMenuFromID(HMENU hmMain, UINT uID)
+ 
+ STDAPI_(int) SHMenuIndexFromID(HMENU hm, UINT id)
+ {
+-    for (int index = GetMenuItemCount(hm)-1; index>=0; index--)
++    int index;
++    for (index = GetMenuItemCount(hm)-1; index>=0; index--)
+     {
+         // We have to use GetMenuItemInfo and not the simpler GetMenuItemID
+         // because GetMenuItemID does not support submenus (grr).

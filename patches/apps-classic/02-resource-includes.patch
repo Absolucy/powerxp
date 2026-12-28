@@ -1,0 +1,36 @@
+Use preprocessor includes for the card and Solitaire resource scripts so rc.exe can compile the manifest wrappers.
+
+diff --git a/shell/osshell/ep/carddll/res.rc b/shell/osshell/ep/carddll/res.rc
+index ddba66c71aafa8915d2dc640689ff0c986806e78..57a4c981be6660148594b63020f21508d850b459 100644
+--- a/shell/osshell/ep/carddll/res.rc
++++ b/shell/osshell/ep/carddll/res.rc
+@@ -1,7 +1,7 @@
+ #include "windows.h"
+ #include "cdt.h"
+ 
+-rcinclude cards.rch
++#include "cards.rch"
+ 
+ #include <ntverp.h>
+ 
+diff --git a/shell/osshell/games/sol/sol_new.rc b/shell/osshell/games/sol/sol_new.rc
+index 1f6a52b658e1f344fbf3f302ab10b184b87ae00f..2164f8ae5c309d33a57172089c4864095b644c9c 100644
+--- a/shell/osshell/games/sol/sol_new.rc
++++ b/shell/osshell/games/sol/sol_new.rc
+@@ -105,11 +105,11 @@ BEGIN
+ 
+ END
+ 
+-rcinclude solid.h
+-rcinclude sol.dlg
++#include "solid.h"
++#include "sol.dlg"
+ 
+-rcinclude gameno.dlg
+-rcinclude assert.h
+-rcinclude assert.dlg
++#include "gameno.dlg"
++#include "assert.h"
++#include "assert.dlg"
+ 
+ ID_ICON_MAIN    ICON  sol.ic3

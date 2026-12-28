@@ -6,10 +6,12 @@ from __future__ import annotations
 import argparse
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import publish, stage_component
 
 CD_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = CD_DIR.parent
@@ -22,7 +24,6 @@ CRT_INC_DIR = BUILD_ROOT / "crt" / "inc"
 MSVCRT_GEN_INC = BUILD_ROOT / "msvcrt" / "gen" / "inc"
 OBJ_DIR = CD_DIR / "obj"
 GEN_LOCAL_DIR = CD_DIR / "gen"
-PATCHED_DIR = CD_DIR / "patched"
 INC_DIR = CD_DIR / "inc"
 
 XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
@@ -132,84 +133,21 @@ def preprocess_def(src: Path, dst: Path) -> None:
 	dst.write_text("\n".join(lines) + "\n")
 
 
-def stage_generated() -> Path:
+def stage_generated() -> tuple[Path, Path]:
 	GEN_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
 	INC_DIR.mkdir(parents=True, exist_ok=True)
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
 
 	def_out = GEN_LOCAL_DIR / "comdlg32.def"
 	preprocess_def(CD_SRC / "comdlg32.def", def_out)
+	stage = stage_component(BUILD_ROOT, XP_ROOT, "comdlg32")
+	for name in ("fileopen.dlg", "color.dlg"):
+		publish(stage / "public/sdk/inc" / name, INC_DIR / name)
 
-	# Fix stray trailing comma on LTEXT in SDK fileopen.dlg and missing comma in color.dlg for llvm-rc
-	fo_dlg = (SRC_DIR / "public/sdk/inc/fileopen.dlg").read_text(errors="replace")
-	fo_dlg = fo_dlg.replace(
-		'NOT WS_GROUP | NOT WS_VISIBLE,',
-		'NOT WS_GROUP | NOT WS_VISIBLE',
-	)
-	(INC_DIR / "fileopen.dlg").write_text(fo_dlg)
-
-	col_dlg = (SRC_DIR / "public/sdk/inc/color.dlg").read_text(errors="replace")
-	col_dlg = (
-		col_dlg.replace('FONT 8 "MS Shell Dlg"', 'FONT 8, "MS Shell Dlg"')
-		.replace('"&Define Custom Colors >>" COLOR_MIX', '"&Define Custom Colors >>", COLOR_MIX')
-		.replace("EDITTEXT,", "EDITTEXT ")
-	)
-	(INC_DIR / "color.dlg").write_text(col_dlg)
-
-	# Patch 6 MSVC lvalue casts for Clang
-	font_txt = (CD_SRC / "font.c").read_text(errors="replace")
-	font_txt = font_txt.replace(
-		"(DWORD_PTR)pCFW->lpTemplateName = (DWORD_PTR)pCFA->lpTemplateName;",
-		"pCFW->lpTemplateName = (LPCWSTR)(DWORD_PTR)pCFA->lpTemplateName;",
-	)
-	(PATCHED_DIR / "font.c").write_text(font_txt)
-
-	prn_txt = (CD_SRC / "prnsetup.c").read_text(errors="replace")
-	prn_txt = prn_txt.replace(
-		"(DWORD_PTR)pPDW->lpPrintTemplateName = (DWORD_PTR)pPDA->lpPrintTemplateName;",
-		"pPDW->lpPrintTemplateName = (LPCWSTR)(DWORD_PTR)pPDA->lpPrintTemplateName;",
-	).replace(
-		"(DWORD_PTR)pPDW->lpSetupTemplateName = (DWORD_PTR)pPDA->lpSetupTemplateName;",
-		"pPDW->lpSetupTemplateName = (LPCWSTR)(DWORD_PTR)pPDA->lpSetupTemplateName;",
-	)
-	(PATCHED_DIR / "prnsetup.c").write_text(prn_txt)
-
-	fo_txt = (CD_SRC / "fileopen.c").read_text(errors="replace")
-	fo_txt = fo_txt.replace("(LPTSTR)lpszFilter += nLen;", "lpszFilter += nLen;")
-	fo_txt = fo_txt.replace(
-		"(DWORD_PTR)pOFNW->lpTemplateName = (DWORD_PTR)pOFNA->lpTemplateName;",
-		"pOFNW->lpTemplateName = (LPCWSTR)(DWORD_PTR)pOFNA->lpTemplateName;",
-	)
-	# Route Explorer-style Open/Save requests to classic Win32 Open/Save until shell32.dll exists.
-	# Explorer child templates/hooks expect OFN_EXPLORER's child-dialog protocol, so mask them
-	# out when falling back to the classic dialog.
-	old_explorer = (
-		"    if ( ((pOFN->Flags & OFN_EXPLORER) ||\n"
-		"          (!(pOFN->Flags & (OFN_ENABLEHOOK |\n"
-		"                            OFN_ENABLETEMPLATE |\n"
-		"                            OFN_ENABLETEMPLATEHANDLE |\n"
-		"                            OFN_ALLOWMULTISELECT)))) &&\n"
-		"         (!IS16BITWOWAPP(pOFN)) )\n"
-		"    {"
-	)
-	new_explorer = (
-		"    if (pOFN->Flags & OFN_EXPLORER)\n"
-		"    {\n"
-		"        pOFN->Flags &= ~(OFN_EXPLORER | OFN_ENABLETEMPLATE | OFN_ENABLETEMPLATEHANDLE | OFN_ENABLEHOOK);\n"
-		"    }\n"
-		"    if (0)\n"
-		"    {"
-	)
-	fo_norm = fo_txt.replace("\r\n", "\n")
-	assert old_explorer in fo_norm, "OFN_EXPLORER dispatch anchor not found in fileopen.c"
-	fo_norm = fo_norm.replace(old_explorer, new_explorer, 1)
-	(PATCHED_DIR / "fileopen.c").write_text(fo_norm)
-
-	return def_out
+	return def_out, stage / "shell/comdlg32"
 
 
-def resolve_src(name: str) -> Path:
-	p = PATCHED_DIR / name
+def resolve_src(patched: Path, name: str) -> Path:
+	p = patched / name
 	if p.exists():
 		return p
 	return CD_SRC / name
@@ -217,7 +155,7 @@ def resolve_src(name: str) -> Path:
 
 def build(jobs: int, keep_going: int) -> int:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
-	def_out = stage_generated()
+	def_out, patched = stage_generated()
 
 	incs = [
 		INC_DIR,
@@ -323,7 +261,7 @@ def build(jobs: int, keep_going: int) -> int:
 
 	objs: list[Path] = []
 	for name in C_SOURCES:
-		src = resolve_src(name)
+		src = resolve_src(patched, name)
 		obj = OBJ_DIR / (Path(name).stem + ".obj")
 		lines.append(f"build {esc(str(obj))}: cc {esc(str(src))}")
 		objs.append(obj)
@@ -336,7 +274,7 @@ def build(jobs: int, keep_going: int) -> int:
 			objs.append(obj)
 
 	res = OBJ_DIR / "comdlg32.res"
-	lines.append(f"build {esc(str(res))}: rc {esc(str(CD_SRC / 'comdlg32.rc'))}")
+	lines.append(f"build {esc(str(res))}: rc {esc(str(CD_SRC / 'comdlg32.rc'))} | {esc(str(INC_DIR / 'color.dlg'))} {esc(str(INC_DIR / 'fileopen.dlg'))}")
 	objs.append(res)
 
 	in_str = " ".join(esc(str(o)) for o in objs)

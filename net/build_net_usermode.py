@@ -12,6 +12,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import publish, stage_component
+
 NET_DIR = Path(__file__).resolve().parent
 HARNESS_DIR = NET_DIR.parent
 XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
@@ -29,8 +32,7 @@ SRC_DIR = OUT_DIR / "src"
 GEN_DIR = OUT_DIR / "gen"
 LIB_DIR = OUT_DIR / "lib"
 
-UM_INC = NET_DIR / "um_inc"
-UM_SRC = NET_DIR / "um_src"
+UM_INC = NET_DIR / "gen/um_inc"
 UM_OBJ = NET_DIR / "um_obj"
 
 COMMON_FLAGS = [
@@ -184,13 +186,6 @@ def is_stale(out_path: Path, inputs: list[Path]) -> bool:
 	return any(p.exists() and p.stat().st_mtime > out_mtime for p in inputs)
 
 
-def replace_once(text: str, old: str, new: str, label: str) -> str:
-	count = text.count(old)
-	if count != 1:
-		raise RuntimeError(f"{label}: expected 1 match, got {count}")
-	return text.replace(old, new, 1)
-
-
 def um_include_flags(extra: list[Path]) -> list[str]:
 	dirs = [
 		UM_INC,
@@ -212,7 +207,7 @@ def um_include_flags(extra: list[Path]) -> list[str]:
 
 def compile_one(src: Path, obj: Path, extra_flags: list[str], is_cxx: bool, force: bool = False) -> tuple[Path, int, str]:
 	obj.parent.mkdir(parents=True, exist_ok=True)
-	if not force and not is_stale(obj, [src, UM_INC / "ros_nt_pre.h"]):
+	if not force and not is_stale(obj, [src, OUT_DIR / "components/net-usermode.layers", *UM_INC.rglob("*.h")]):
 		return obj, 0, ""
 	lang_flags = CXX_ONLY_FLAGS if is_cxx else C_ONLY_FLAGS
 	cmd = [str(CLANG), *COMMON_FLAGS, *lang_flags, *extra_flags, "-c", str(src), "-o", str(obj)]
@@ -367,135 +362,17 @@ def verify_dll(dll_path: Path, export_tables: dict[str, set[str]]) -> None:
 	print(f"[verify] {dll_path.name}: {total}/{total} imports verified")
 
 
-def write_if_changed(path: Path, content: str) -> None:
-	path.parent.mkdir(parents=True, exist_ok=True)
-	if path.exists() and path.read_text(errors="replace") == content:
-		return
-	path.write_text(content)
-
-
-def prepare_ros_compat() -> None:
-	"""Prepare minimal NDK/Wine shims and XP-ABI-patched afd/shared.h + event.c for ReactOS msafd/mswsock."""
-	(UM_INC / "ndk").mkdir(parents=True, exist_ok=True)
-	(UM_INC / "wine").mkdir(parents=True, exist_ok=True)
-	(UM_INC / "afd").mkdir(parents=True, exist_ok=True)
-	(UM_SRC / "msafd").mkdir(parents=True, exist_ok=True)
-
-	ndk_shim = (
-		"#pragma once\n"
-		"#ifndef NtCurrentProcess\n"
-		"#define NtCurrentProcess() ((HANDLE)(LONG_PTR)-1)\n"
-		"#endif\n"
-		"#ifndef NtCurrentThread\n"
-		"#define NtCurrentThread() ((HANDLE)(LONG_PTR)-2)\n"
-		"#endif\n"
-	)
-	for h in ("exfuncs.h", "iofuncs.h", "obfuncs.h", "rtlfuncs.h", "umtypes.h"):
-		write_if_changed(UM_INC / "ndk" / h, ndk_shim)
-	write_if_changed(
-		UM_INC / "ros_nt_pre.h",
-		"#pragma once\n"
-		"#include <ntstatus.h>\n"
-		"#define WIN32_NO_STATUS\n"
-		"#include <nt.h>\n"
-		"#include <ntrtl.h>\n"
-		"#include <nturtl.h>\n"
-		"#ifndef PAGE_SIZE\n"
-		"#define PAGE_SIZE 0x1000\n"
-		"#endif\n"
-		"#ifndef STATUS_PROTOCOL_NOT_SUPPORTED\n"
-		"#define STATUS_PROTOCOL_NOT_SUPPORTED ((NTSTATUS)0xC0000236L)\n"
-		"#endif\n"
-		"#define UNIMPLEMENTED ((void)0)\n"
-		"#define _In_\n"
-		"#define _In_opt_\n"
-		"#define _Out_\n"
-		"#define _Out_opt_\n"
-		"#define _Inout_\n"
-		"#define _Inout_opt_\n"
-		"#define _In_z_\n"
-		"#define _In_opt_z_\n"
-		"#define _In_reads_(x)\n"
-		"#define _In_reads_opt_(x)\n"
-		"#define _In_reads_bytes_(x)\n"
-		"#define _In_reads_bytes_opt_(x)\n"
-		"#define _Out_writes_(x)\n"
-		"#define _Out_writes_opt_(x)\n"
-		"#define _Out_writes_bytes_(x)\n"
-		"#define _Out_writes_bytes_opt_(x)\n"
-		"#define _Out_writes_bytes_to_(x, y)\n"
-		"#define _Out_writes_bytes_to_opt_(x, y)\n"
-		"#define _Out_writes_to_(x, y)\n"
-		"#define _Out_writes_to_opt_(x, y)\n"
-		"#define _Inout_updates_(x)\n"
-		"#define _Inout_updates_opt_(x)\n"
-		"#define _Inout_updates_bytes_(x)\n"
-		"#define _Inout_updates_bytes_opt_(x)\n"
-		"#define _Inout_updates_bytes_to_(x, y)\n"
-		"#define _Inout_updates_bytes_to_opt_(x, y)\n"
-		"#define _Must_inspect_result_\n"
-		"#define _Ret_maybenull_\n"
-		"#define _Field_size_(x)\n"
-		"#define _Field_size_bytes_(x)\n"
-		"#define _When_(x, y)\n"
-		"#define _Success_(x)\n"
-		"#define _Analysis_assume_(x)\n"
-		"#ifndef _countof\n"
-		"#define _countof(a) (sizeof(a) / sizeof((a)[0]))\n"
-		"#endif\n"
-		"#ifndef ARRAYSIZE\n"
-		"#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))\n"
-		"#endif\n"
-		"#define _swprintf swprintf\n",
-	)
-
-	wine_dbg = (
-		"#pragma once\n"
-		"#define WINE_DEFAULT_DEBUG_CHANNEL(x)\n"
-		"#define TRACE(...) ((void)0)\n"
-		"#define WARN(...)  ((void)0)\n"
-		"#define ERR(...)   ((void)0)\n"
-		"#define FIXME(...) ((void)0)\n"
-		"#define DPRINT(...) ((void)0)\n"
-		"#define DPRINT1(...) ((void)0)\n"
-	)
-	write_if_changed(UM_INC / "wine/debug.h", wine_dbg)
-	write_if_changed(UM_INC / "reactos/debug.h", wine_dbg)
-	write_if_changed(UM_INC / "debug.h", wine_dbg)
-	write_if_changed(UM_INC / "sal.h", "#pragma once\n")
-	write_if_changed(UM_INC / "svc.h", "#pragma once\ntypedef PVOID PSVCHOST_GLOBAL_DATA;\n")
-
-	# Overlay ReactOS afd/shared.h with exact XP SP1 afd.sys ABI:
-	# - AFD_GET_PEER_NAME = 15 (XP AFD_GET_REMOTE_ADDRESS, not 12)
-	# - AFD_MAX_EVENTS = 13 (matching XP AFD_NUM_POLL_EVENTS)
-	# - AFD_ENUM_NETWORK_EVENTS_INFO output struct has no Event field prefix
-	afd_shared_src = ROS_ROOT / "sdk/include/reactos/drivers/afd/shared.h"
-	afd_shared_dst = UM_INC / "afd/shared.h"
-	if is_stale(afd_shared_dst, [afd_shared_src, Path(__file__)]):
-		t = afd_shared_src.read_text(errors="replace")
-		t = replace_once(t, "#define AFD_MAX_EVENTS                  10", "#define AFD_MAX_EVENTS                  13", "afd/shared.h AFD_MAX_EVENTS")
-		t = replace_once(t, "#define AFD_GET_PEER_NAME               12", "#define AFD_GET_PEER_NAME               15", "afd/shared.h AFD_GET_PEER_NAME")
-		t = replace_once(
-			t,
-			"typedef struct _AFD_ENUM_NETWORK_EVENTS_INFO {\n    HANDLE Event;\n    ULONG PollEvents;\n    NTSTATUS EventStatus[AFD_MAX_EVENTS];\n} AFD_ENUM_NETWORK_EVENTS_INFO, *PAFD_ENUM_NETWORK_EVENTS_INFO;",
-			"typedef struct _AFD_ENUM_NETWORK_EVENTS_INFO {\n    ULONG PollEvents;\n    NTSTATUS EventStatus[AFD_MAX_EVENTS];\n} AFD_ENUM_NETWORK_EVENTS_INFO, *PAFD_ENUM_NETWORK_EVENTS_INFO;",
-			"afd/shared.h AFD_ENUM_NETWORK_EVENTS_INFO",
-		)
-		afd_shared_dst.write_text(t)
-
-	# Overlay ReactOS msafd/misc/event.c so IOCTL_AFD_ENUM_NETWORK_EVENTS passes
-	# hEventObject as InputBuffer and receives AFD_ENUM_NETWORK_EVENTS_INFO in OutputBuffer.
-	ev_src = ROS_ROOT / "dll/win32/msafd/misc/event.c"
-	ev_dst = UM_SRC / "msafd/event.c"
-	if is_stale(ev_dst, [ev_src, Path(__file__)]):
-		t = ev_src.read_text(errors="replace")
-		t = replace_once(
-			t,
-			"    EnumReq.Event = hEventObject;\n\n    /* Send IOCTL */\n    Status = NtDeviceIoControlFile((HANDLE)Handle,\n                                   SockEvent,\n                                   NULL,\n                                   NULL,\n                                   &IOSB,\n                                   IOCTL_AFD_ENUM_NETWORK_EVENTS,\n                                   &EnumReq,\n                                   sizeof(EnumReq),\n                                   NULL,\n                                   0);",
-			"    /* Send IOCTL (XP afd.sys takes HANDLE in InputBuffer, returns AFD_ENUM_NETWORK_EVENTS_INFO in OutputBuffer) */\n    Status = NtDeviceIoControlFile((HANDLE)Handle,\n                                   SockEvent,\n                                   NULL,\n                                   NULL,\n                                   &IOSB,\n                                   IOCTL_AFD_ENUM_NETWORK_EVENTS,\n                                   &hEventObject,\n                                   sizeof(hEventObject),\n                                   &EnumReq,\n                                   sizeof(EnumReq));",
-			"msafd event.c IOCTL_AFD_ENUM_NETWORK_EVENTS",
-		)
-		ev_dst.write_text(t)
+def prepare_ros_compat() -> Path:
+	layer = stage_component(HARNESS_DIR, XP_ROOT, "net-usermode")
+	for name in ("exfuncs.h", "iofuncs.h", "obfuncs.h", "rtlfuncs.h", "umtypes.h"):
+		publish(layer / "inc/ndk.h", UM_INC / "ndk" / name)
+	for name in ("wine/debug.h", "reactos/debug.h", "debug.h"):
+		publish(layer / "inc/debug.h", UM_INC / name)
+	for name in ("ros_nt_pre.h", "sal.h", "svc.h"):
+		publish(layer / "inc" / name, UM_INC / name)
+	publish(layer / "@reactos/sdk/include/reactos/drivers/afd/shared.h", UM_INC / "afd/shared.h")
+	publish(layer / "net/sockets/winsock2/ws2_32/inc/qshelpr.h", UM_INC / "ws2_32/qshelpr.h")
+	return layer
 
 
 def main() -> int:
@@ -505,9 +382,8 @@ def main() -> int:
 	args = ap.parse_args()
 
 	UM_INC.mkdir(parents=True, exist_ok=True)
-	UM_SRC.mkdir(parents=True, exist_ok=True)
 	UM_OBJ.mkdir(parents=True, exist_ok=True)
-	prepare_ros_compat()
+	layer = prepare_ros_compat()
 
 	all_targets = ["ws2help", "ws2_32", "wshtcpip", "dnsapi", "msafd", "mswsock", "wsock32", "iphlpapi", "icmp"]
 	targets = args.targets or all_targets
@@ -516,21 +392,7 @@ def main() -> int:
 	if "ws2help" in targets:
 		h_root = XP_ROOT / "net/sockets/winsock2/ws2help/ws2help"
 		h_nt = h_root / "nt"
-		stubs_c = UM_SRC / "ws2help_stubs.c"
-		stubs_c.write_text(
-			"#include <windows.h>\n"
-			"SC_HANDLE WINAPI OpenSCManagerA(LPCSTR a, LPCSTR b, DWORD c) { SetLastError(ERROR_SERVICE_DOES_NOT_EXIST); return NULL; }\n"
-			"SC_HANDLE WINAPI OpenServiceA(SC_HANDLE a, LPCSTR b, DWORD c) { SetLastError(ERROR_SERVICE_DOES_NOT_EXIST); return NULL; }\n"
-			"BOOL WINAPI StartServiceA(SC_HANDLE a, DWORD b, LPCSTR *c) { SetLastError(ERROR_SERVICE_DOES_NOT_EXIST); return FALSE; }\n"
-			"SC_HANDLE WINAPI CreateServiceA(SC_HANDLE a, LPCSTR b, LPCSTR c, DWORD d, DWORD e, DWORD f, DWORD g, LPCSTR h, LPCSTR i, LPDWORD j, LPCSTR k, LPCSTR l, LPCSTR m) { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return NULL; }\n"
-			"BOOL WINAPI ChangeServiceConfigA(SC_HANDLE a, DWORD b, DWORD c, DWORD d, LPCSTR e, LPCSTR f, LPDWORD g, LPCSTR h, LPCSTR i, LPCSTR j, LPCSTR k) { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return FALSE; }\n"
-			"BOOL WINAPI QueryServiceObjectSecurity(SC_HANDLE a, SECURITY_INFORMATION b, PSECURITY_DESCRIPTOR c, DWORD d, LPDWORD e) { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return FALSE; }\n"
-			"BOOL WINAPI SetServiceObjectSecurity(SC_HANDLE a, SECURITY_INFORMATION b, PSECURITY_DESCRIPTOR c) { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return FALSE; }\n"
-			"BOOL WINAPI MakeAbsoluteSD2(PSECURITY_DESCRIPTOR a, LPDWORD b) { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return FALSE; }\n"
-			"BOOL WINAPI GetAclInformation(PACL a, LPVOID b, DWORD c, ACL_INFORMATION_CLASS d) { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return FALSE; }\n"
-			"BOOL WINAPI AddAce(PACL a, DWORD b, DWORD c, LPVOID d, DWORD e) { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return FALSE; }\n"
-			"LONG WINAPI RegGetKeySecurity(HKEY a, SECURITY_INFORMATION b, PSECURITY_DESCRIPTOR c, LPDWORD d) { return ERROR_CALL_NOT_IMPLEMENTED; }\n"
-		)
+		stubs_c = layer / "src/ws2help_stubs.c"
 		flags = ["-D_WS2HELP_=1"] + um_include_flags([h_root, h_nt, XP_ROOT / "net/sockets/winsock2/ws2help/inc", XP_ROOT / "net/sockets/winsock2/inc"])
 		tasks = [(h_nt / f, UM_OBJ / "ws2help" / f"{Path(f).stem}.obj", flags, False) for f in WS2HELP_SOURCES]
 		tasks.append((h_root / "context.c", UM_OBJ / "ws2help/context.obj", flags, False))
@@ -557,16 +419,6 @@ def main() -> int:
 		w_src = w_root / "src"
 		w_cmn = w_root / "common"
 		w_inc = UM_INC / "ws2_32"
-		w_inc.mkdir(parents=True, exist_ok=True)
-		qsh_dst = w_inc / "qshelpr.h"
-		qsh_src = w_root / "inc/qshelpr.h"
-		if is_stale(qsh_dst, [qsh_src, Path(__file__)]):
-			qsh_dst.write_text(replace_once(
-				qsh_src.read_text(errors="replace"),
-				"\nCopyQuerySetW(\n",
-				"\nINT\nCopyQuerySetW(\n",
-				"qshelpr.h CopyQuerySetW",
-			))
 		w_def = UM_OBJ / "ws2_32/ws2_32.def"
 		preprocess_def(w_src / "ws2_32.src", w_def)
 		flags = ["-DINC_OLE2", "-D_WS2_32_"] + um_include_flags([w_inc, w_src, w_root / "inc", XP_ROOT / "net/sockets/winsock2/inc"])
@@ -626,152 +478,12 @@ def main() -> int:
 
 	if "msafd" in targets:
 		m_dir = ROS_ROOT / "dll/win32/msafd"
-		m_def = UM_OBJ / "msafd/msafd.def"
-		m_def.parent.mkdir(parents=True, exist_ok=True)
-		m_def.write_text(
-			"LIBRARY MSAFD.DLL\nEXPORTS\n"
-			"    WSPAccept\n    WSPBind\n    WSPCleanup\n    WSPCloseSocket\n    WSPConnect\n"
-			"    WSPGetPeerName\n    WSPGetSockName\n    WSPGetSockOpt\n    WSPIoctl\n    WSPListen\n"
-			"    WSPSelect\n    WSPSetSockOpt\n    WSPShutdown\n    WSPSocket\n    WSPStartup\n"
-		)
-		msafd_dllmain_ov = UM_SRC / "msafd/dllmain.c"
-		msafd_dllmain_ov.parent.mkdir(parents=True, exist_ok=True)
-		if is_stale(msafd_dllmain_ov, [m_dir / "misc/dllmain.c", Path(__file__)]):
-			dm = (m_dir / "misc/dllmain.c").read_text(errors="replace")
-			dm = replace_once(
-				dm,
-				"    /* Get Address Information */\n    Socket->HelperData->WSHGetSockaddrType ((PSOCKADDR)SocketAddress,",
-				"    /* Preserve tcpip.sys IsDHCPZeroAddress sin_zero marker across WSHGetSockaddrType */\n"
-				"    ULONG DhcpZeroMagic = (SocketAddress->sa_family == AF_INET && SocketAddressLength >= 16) ? *(const ULONG *)(SocketAddress->sa_data + 6) : 0;\n"
-				"    /* Get Address Information */\n    Socket->HelperData->WSHGetSockaddrType ((PSOCKADDR)SocketAddress,",
-				"msafd dllmain save dhcp magic",
-			)
-			dm = replace_once(
-				dm,
-				"    RtlCopyMemory (BindData->Address.Address[0].Address,\n                   SocketAddress->sa_data,\n                   SocketAddressLength - sizeof(SocketAddress->sa_family));",
-				"    RtlCopyMemory (BindData->Address.Address[0].Address,\n                   SocketAddress->sa_data,\n                   SocketAddressLength - sizeof(SocketAddress->sa_family));\n"
-				"    if (DhcpZeroMagic == 0x12345678u && SocketAddressLength >= 16)\n"
-				"        *(ULONG *)(BindData->Address.Address[0].Address + 6) = 0x12345678u;",
-				"msafd dllmain restore dhcp magic",
-			)
-			dm = replace_once(
-				dm,
-				"       case STATUS_CANT_WAIT:\n          return WSAEWOULDBLOCK;\n\n"
-				"       case STATUS_TIMEOUT:\n          return WSAETIMEDOUT;\n\n"
-				"       case STATUS_SUCCESS:\n          return NO_ERROR;\n\n"
-				"       case STATUS_FILE_CLOSED:\n         return WSAECONNRESET;\n\n"
-				"       case STATUS_END_OF_FILE:\n          return WSAESHUTDOWN;",
-				"       case STATUS_CANT_WAIT:\n"
-				"       case STATUS_DEVICE_NOT_READY:\n"
-				"       case STATUS_REQUEST_NOT_ACCEPTED:\n"
-				"          return WSAEWOULDBLOCK;\n\n"
-				"       case STATUS_TIMEOUT:\n"
-				"       case STATUS_IO_TIMEOUT:\n"
-				"       case STATUS_LINK_TIMEOUT:\n"
-				"          return WSAETIMEDOUT;\n\n"
-				"       case STATUS_SUCCESS:\n          return NO_ERROR;\n\n"
-				"       case STATUS_FILE_CLOSED:\n"
-				"       case STATUS_REMOTE_DISCONNECT:\n"
-				"       case STATUS_CONNECTION_RESET:\n"
-				"       case STATUS_LINK_FAILED:\n"
-				"       case STATUS_CONNECTION_DISCONNECTED:\n"
-				"       case STATUS_PORT_UNREACHABLE:\n"
-				"          return WSAECONNRESET;\n\n"
-				"       case STATUS_GRACEFUL_DISCONNECT:\n"
-				"          return WSAEDISCON;\n\n"
-				"       case STATUS_END_OF_FILE:\n"
-				"       case STATUS_PIPE_DISCONNECTED:\n"
-				"          return WSAESHUTDOWN;\n\n"
-				"       case STATUS_INVALID_HANDLE:\n"
-				"       case STATUS_OBJECT_TYPE_MISMATCH:\n"
-				"          return WSAENOTSOCK;\n\n"
-				"       case STATUS_CONNECTION_ACTIVE:\n"
-				"          return WSAEISCONN;",
-				"msafd dllmain xp afd status map part1",
-			)
-			dm = replace_once(
-				dm,
-				"       case STATUS_REMOTE_NOT_LISTENING:\n"
-				"       case STATUS_REMOTE_DISCONNECT:\n"
-				"          return WSAECONNREFUSED;\n\n"
-				"       case STATUS_NETWORK_UNREACHABLE:\n"
-				"          return WSAENETUNREACH;\n\n"
-				"       case STATUS_HOST_UNREACHABLE:\n"
-				"          return WSAEHOSTUNREACH;\n\n"
-				"       case STATUS_INVALID_PARAMETER:\n"
-				"          return WSAEINVAL;\n\n"
-				"       case STATUS_CANCELLED:\n"
-				"          return WSA_OPERATION_ABORTED;\n\n"
-				"       case STATUS_ADDRESS_ALREADY_EXISTS:\n"
-				"          return WSAEADDRINUSE;\n\n"
-				"       case STATUS_LOCAL_DISCONNECT:\n"
-				"          return WSAECONNABORTED;\n\n"
-				"       case STATUS_ACCESS_VIOLATION:\n"
-				"          return WSAEFAULT;\n\n"
-				"       case STATUS_ACCESS_DENIED:\n"
-				"          return WSAEACCES;\n\n"
-				"       case STATUS_NOT_IMPLEMENTED:\n"
-				"          return WSAEOPNOTSUPP;",
-				"       case STATUS_REMOTE_NOT_LISTENING:\n"
-				"          return WSAECONNREFUSED;\n\n"
-				"       case STATUS_NETWORK_UNREACHABLE:\n"
-				"       case STATUS_BAD_NETWORK_PATH:\n"
-				"       case STATUS_PROTOCOL_UNREACHABLE:\n"
-				"          return WSAENETUNREACH;\n\n"
-				"       case STATUS_HOST_UNREACHABLE:\n"
-				"          return WSAEHOSTUNREACH;\n\n"
-				"       case STATUS_HOST_DOWN:\n"
-				"          return WSAEHOSTDOWN;\n\n"
-				"       case STATUS_INVALID_PARAMETER:\n"
-				"       case STATUS_INVALID_DEVICE_STATE:\n"
-				"       case STATUS_INVALID_DEVICE_REQUEST:\n"
-				"       case STATUS_ADDRESS_CLOSED:\n"
-				"       case STATUS_CONNECTION_INVALID:\n"
-				"          return WSAEINVAL;\n\n"
-				"       case STATUS_CANCELLED:\n"
-				"          return WSA_OPERATION_ABORTED;\n\n"
-				"       case STATUS_ADDRESS_ALREADY_EXISTS:\n"
-				"       case STATUS_SHARING_VIOLATION:\n"
-				"          return WSAEADDRINUSE;\n\n"
-				"       case STATUS_LOCAL_DISCONNECT:\n"
-				"       case STATUS_CONNECTION_ABORTED:\n"
-				"       case STATUS_TRANSACTION_ABORTED:\n"
-				"          return WSAECONNABORTED;\n\n"
-				"       case STATUS_ACCESS_VIOLATION:\n"
-				"          return WSAEFAULT;\n\n"
-				"       case STATUS_ACCESS_DENIED:\n"
-				"          return WSAEACCES;\n\n"
-				"       case STATUS_NOT_IMPLEMENTED:\n"
-				"       case STATUS_NOT_SUPPORTED:\n"
-				"          return WSAEOPNOTSUPP;",
-				"msafd dllmain xp afd status map part2",
-			)
-			dm = replace_once(
-				dm,
-				"                case AFD_EVENT_CONNECT:\n"
-				"                    TRACE(\"Event %x on handle %x\\n\",\n"
-				"                        Events,\n"
-				"                        Handle);\n"
-				"                    if( writefds && Socket->SharedData->NonBlocking != 0 )\n"
-				"                        FD_SET(Handle, writefds);\n"
-				"                    break;",
-				"                case AFD_EVENT_CONNECT:\n"
-				"                    TRACE(\"Event %x on handle %x\\n\",\n"
-				"                        Events,\n"
-				"                        Handle);\n"
-				"                    if (Socket->SharedData->State != SocketConnected)\n"
-				"                        Socket->SharedData->State = SocketConnected;\n"
-				"                    if( writefds && Socket->SharedData->NonBlocking != 0 )\n"
-				"                        FD_SET(Handle, writefds);\n"
-				"                    break;",
-				"msafd dllmain select connect state",
-			)
-			msafd_dllmain_ov.write_text(dm)
+		m_def = layer / "src/msafd.def"
+		msafd = layer / "@reactos/dll/win32/msafd"
 		flags = ["-DUNICODE", "-D_UNICODE", "-include", str(UM_INC / "ros_nt_pre.h")] + um_include_flags([m_dir, m_dir / "include"])
 		tasks = [
 			(
-				(UM_SRC / "msafd/event.c") if f == "misc/event.c" else
-				(msafd_dllmain_ov if f == "misc/dllmain.c" else (m_dir / f)),
+				(msafd / f) if (msafd / f).is_file() else (m_dir / f),
 				UM_OBJ / "msafd" / f"{Path(f).stem}.obj",
 				flags,
 				False,
@@ -792,43 +504,7 @@ def main() -> int:
 
 	if "mswsock" in targets:
 		s_dir = ROS_ROOT / "dll/win32/mswsock"
-		s_def = UM_OBJ / "mswsock/mswsock.def"
-		s_def.parent.mkdir(parents=True, exist_ok=True)
-		s_def.write_text(
-			"LIBRARY MSWSOCK.DLL\nEXPORTS\n"
-			"    AcceptEx\n"
-			"    EnumProtocolsA = ws2_32.WSAEnumProtocolsA\n"
-			"    EnumProtocolsW = ws2_32.WSAEnumProtocolsW\n"
-			"    GetAcceptExSockaddrs\n"
-			"    GetAddressByNameA\n"
-			"    GetAddressByNameW\n"
-			"    GetNameByTypeA\n"
-			"    GetNameByTypeW\n"
-			"    GetServiceA\n"
-			"    GetServiceW\n"
-			"    GetTypeByNameA\n"
-			"    GetTypeByNameW\n"
-			"    MigrateWinsockConfiguration\n"
-			"    NPLoadNameSpaces\n"
-			"    NSPStartup\n"
-			"    ServiceMain\n"
-			"    SetServiceA\n"
-			"    SetServiceW\n"
-			"    StartWsdpService\n"
-			"    StopWsdpService\n"
-			"    SvchostPushServiceGlobals\n"
-			"    TransmitFile\n"
-			"    WSARecvEx\n"
-			"    WSPStartup = msafd.WSPStartup\n"
-			"    dn_expand\n"
-			"    getnetbyname\n"
-			"    inet_network\n"
-			"    rcmd\n"
-			"    rexec\n"
-			"    rresvport\n"
-			"    s_perror\n"
-			"    sethostname\n"
-		)
+		s_def = layer / "src/mswsock.def"
 		flags = ["-DUNICODE", "-D_UNICODE", "-DPDNS_RECORDW=PDNS_RECORD", "-include", str(UM_INC / "ros_nt_pre.h")] + um_include_flags([s_dir])
 		tasks = [(s_dir / f, UM_OBJ / "mswsock" / f"{Path(f).stem}.obj", flags, False) for f in MSWSOCK_SOURCES]
 		objs = compile_batch("mswsock", tasks, args.force)
@@ -878,31 +554,8 @@ def main() -> int:
 			if (mc_dir / "MSG00001.bin").exists():
 				(mc_dir / "MSG00001.BIN").write_bytes((mc_dir / "MSG00001.bin").read_bytes())
 		c_flags = ["-DNT=1", "-D_PNP_POWER_=1", "-DCOBJMACROS=1", "-DWIN32_LEAN_AND_MEAN"] + um_include_flags([ip_dll, ip_lib, ip_cmn2, mc_dir])
-		ipconfig_ov = UM_SRC / "iphlpapi/ipconfig.c"
-		ipconfig_ov.parent.mkdir(parents=True, exist_ok=True)
-		if is_stale(ipconfig_ov, [ip_lib / "ipconfig.c", Path(__file__)]):
-			ipconfig_ov.write_text(replace_once(
-				(ip_lib / "ipconfig.c").read_text(errors="replace"),
-				"LPSTR  MapTimeEx(PPIP_ADAPTER_INFO, DWORD_PTR);",
-				"LPSTR  MapTimeEx(PIP_ADAPTER_INFO, DWORD_PTR);",
-				"ipconfig.c MapTimeEx",
-			))
-		stackex_ov = UM_SRC / "iphlpapi/stackex.c"
-		if is_stale(stackex_ov, [ip_dll / "stackex.c", Path(__file__)]):
-			st = (ip_dll / "stackex.c").read_text(errors="replace")
-			st = replace_once(
-				st,
-				"AllocateAndGetTcpExTableFromStack(\n    OUT TCP_EX_TABLE  **ppTcpTable,\n    IN  BOOL          bOrder,\n    IN  HANDLE        hHeap,\n    IN  DWORD         dwFlags,\n    IN  DWORD         dwFamily\n    )\n{",
-				"AllocateAndGetTcpExTableFromStack(\n    OUT PVOID         *ppTcpTableArg,\n    IN  BOOL          bOrder,\n    IN  HANDLE        hHeap,\n    IN  DWORD         dwFlags,\n    IN  DWORD         dwFamily\n    )\n{\n    TCP_EX_TABLE **ppTcpTable = (TCP_EX_TABLE **)ppTcpTableArg;",
-				"stackex.c TcpEx",
-			)
-			st = replace_once(
-				st,
-				"AllocateAndGetUdpExTableFromStack(\n    OUT UDP_EX_TABLE  **ppUdpTable,\n    IN  BOOL          bOrder,\n    IN  HANDLE        hHeap,\n    IN  DWORD         dwFlags,\n    IN  DWORD         dwFamily\n    )\n{",
-				"AllocateAndGetUdpExTableFromStack(\n    OUT PVOID         *ppUdpTableArg,\n    IN  BOOL          bOrder,\n    IN  HANDLE        hHeap,\n    IN  DWORD         dwFlags,\n    IN  DWORD         dwFamily\n    )\n{\n    UDP_EX_TABLE **ppUdpTable = (UDP_EX_TABLE **)ppUdpTableArg;",
-				"stackex.c UdpEx",
-			)
-			stackex_ov.write_text(st)
+		ipconfig_ov = layer / "net/tcpip/apis/iphlpapi/lib/ipconfig.c"
+		stackex_ov = layer / "net/tcpip/apis/iphlpapi/dll/stackex.c"
 		ip_c_files = [
 			(stackex_ov if f == "stackex.c" else ip_dll / f) for f in (
 				"add2stra.c", "add2strw.c", "compare.c", "extapi.c", "error.c",
@@ -916,34 +569,7 @@ def main() -> int:
 				"ipconfig.c", "wins.c", "wsctrl.c",
 			)
 		]
-		stubs_c = UM_SRC / "iphlpapi/iphlpapi_stubs.c"
-		stubs_c.write_text(
-			"#define WIN32_LEAN_AND_MEAN\n"
-			"#include <windows.h>\n"
-			"#include <winsock2.h>\n"
-			"#include <ws2tcpip.h>\n"
-			"const GUID GUID_NULL = {0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}};\n"
-			"const GUID CLSID_ConnectionManager = {0xBA126AD1, 0x2166, 0x11D1, {0xB1, 0xD0, 0x00, 0x80, 0x5F, 0xC1, 0x27, 0x0E}};\n"
-			"const GUID IID_INetConnectionManager = {0xC08956A2, 0x1CD3, 0x11D1, {0xB1, 0xC5, 0x00, 0x80, 0x5F, 0xC1, 0x27, 0x0E}};\n"
-			"const struct in6_addr in6addr_any = {{{0}}};\n"
-			"BOOLEAN NlsMbOemCodePageTag = FALSE;\n"
-			"BOOL WINAPI MprAdminIsServiceRunning(LPWSTR a) { return FALSE; }\n"
-			"DWORD WINAPI MprAdminMIBServerConnect(LPWSTR a, LPVOID *b) { if (b) *b = NULL; return ERROR_NOT_SUPPORTED; }\n"
-			"VOID WINAPI MprAdminMIBServerDisconnect(LPVOID a) {}\n"
-			"DWORD WINAPI MprAdminMIBBufferFree(LPVOID a) { return NO_ERROR; }\n"
-			"DWORD WINAPI MprAdminMIBEntryGet(LPVOID a, DWORD b, DWORD c, LPVOID d, DWORD e, LPVOID *f, LPDWORD g) { return ERROR_NOT_SUPPORTED; }\n"
-			"DWORD WINAPI MprAdminMIBEntrySet(LPVOID a, DWORD b, DWORD c, LPVOID d, DWORD e) { return ERROR_NOT_SUPPORTED; }\n"
-			"DWORD WINAPI MprAdminMIBEntryCreate(LPVOID a, DWORD b, DWORD c, LPVOID d, DWORD e) { return ERROR_NOT_SUPPORTED; }\n"
-			"DWORD WINAPI MprAdminMIBEntryDelete(LPVOID a, DWORD b, DWORD c, LPVOID d, DWORD e) { return ERROR_NOT_SUPPORTED; }\n"
-			"DWORD WINAPI DhcpAcquireParameters(LPWSTR a) { return ERROR_CALL_NOT_IMPLEMENTED; }\n"
-			"DWORD WINAPI DhcpReleaseParameters(LPWSTR a) { return ERROR_CALL_NOT_IMPLEMENTED; }\n"
-			"DWORD WINAPI DhcpNotifyConfigChange(LPWSTR a, LPWSTR b, BOOL c, DWORD d, DWORD e, DWORD f, DWORD g) { return ERROR_CALL_NOT_IMPLEMENTED; }\n"
-			"DWORD WINAPI DwEnumEntryDetails(LPWSTR a, LPVOID b, LPDWORD c, LPDWORD d) { if (c) *c = 0; if (d) *d = 0; return ERROR_NO_MORE_ITEMS; }\n"
-			"HRESULT WINAPI HrLanConnectionNameFromGuidOrPath(const GUID *a, LPCWSTR b, LPWSTR c, LPDWORD d) { return E_NOTIMPL; }\n"
-			"SC_HANDLE WINAPI OpenSCManagerA(LPCSTR a, LPCSTR b, DWORD c) { SetLastError(ERROR_SERVICE_DOES_NOT_EXIST); return NULL; }\n"
-			"SC_HANDLE WINAPI OpenServiceA(SC_HANDLE a, LPCSTR b, DWORD c) { SetLastError(ERROR_SERVICE_DOES_NOT_EXIST); return NULL; }\n"
-			"BOOL WINAPI StartServiceA(SC_HANDLE a, DWORD b, LPCSTR *c) { SetLastError(ERROR_SERVICE_DOES_NOT_EXIST); return FALSE; }\n"
-		)
+		stubs_c = layer / "src/iphlpapi/iphlpapi_stubs.c"
 		ip_cxx_files = [ip_dll / f for f in ("fltapis.cxx", "fltclass.cxx", "mscapis.cxx")]
 		tasks = [
 			(p, UM_OBJ / "iphlpapi" / f"{p.parent.name}_{p.stem}.obj", c_flags, False)

@@ -9,7 +9,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from ie_common import (
+	BUILD_ROOT,
+	stage_component,
+	publish,
 	BASE_DEFINES,
 	C_ONLY_FLAGS,
 	CLANG,
@@ -39,9 +44,7 @@ from ie_common import (
 MOD_DIR = IE_DIR / "urlmon"
 OBJ_DIR = MOD_DIR / "obj"
 GEN_DIR = MOD_DIR / "gen"
-INC_DIR = MOD_DIR / "inc"
-PATCHED_DIR = MOD_DIR / "patched"
-STUBS_DIR = MOD_DIR / "stubs"
+INC_DIR = GEN_DIR / "inc"
 
 URLMON_SRC = XP_ROOT / "inetcore/urlmon"
 
@@ -142,101 +145,9 @@ def generate_idl_and_mc() -> None:
 			raise SystemExit("midl failed for urlmki.idl")
 
 
-def patch_src(rel: str, dst: Path, reps: list[tuple[str, str]]) -> Path:
-	txt = (URLMON_SRC / rel).read_text(errors="replace")
-	for old, new in reps:
-		if old not in txt:
-			raise RuntimeError(f"Patch pattern not found in {rel}: {old!r}")
-		txt = txt.replace(old, new)
-	write_if_changed(dst, txt)
-	return dst
-
-
-def stage_patches() -> None:
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
-	INC_DIR.mkdir(parents=True, exist_ok=True)
-
-	# Headers
-	patch_src("inc/sem.hxx", INC_DIR / "sem.hxx", [
-		("inline CMutexSem::Init()", "inline BOOL CMutexSem::Init()"),
-	])
-	# Case alias for COleTime.hxx + missing return types in coletime.hxx
-	utils_inc = MOD_DIR / "utils_inc"
-	utils_inc.mkdir(parents=True, exist_ok=True)
-	patch_src("utils/coletime.hxx", utils_inc / "coletime.hxx", [
-		("_AFXDISP_INLINE COleDateTime::SetDate(", "_AFXDISP_INLINE int COleDateTime::SetDate("),
-		("_AFXDISP_INLINE COleDateTime::SetTime(", "_AFXDISP_INLINE int COleDateTime::SetTime("),
-	])
-	write_if_changed(utils_inc / "COleTime.hxx", f'#include "{(utils_inc / "coletime.hxx").resolve()}"\n')
-	for uf in ("coletime.cxx", "timecore.cxx"):
-		patch_src(f"utils/{uf}", PATCHED_DIR / f"utils_{uf}", [])
-
-	zones_inc = MOD_DIR / "zones_inc"
-	zones_inc.mkdir(parents=True, exist_ok=True)
-	patch_src("zones/regzone.h", zones_inc / "regzone.h", [
-		("    inline IsValid() const", "    inline BOOL IsValid() const"),
-	])
-	patch_src("zones/zonepch.h", zones_inc / "zonepch.h", [
-		('#include "regzone.h"', '#include <regzone.h>'),
-	])
-	for zf in ("regzone.cxx", "zonemgr.cxx", "urlenum.cxx"):
-		patch_src(f"zones/{zf}", PATCHED_DIR / f"zones_{zf}", [])
-
-	# Sources
-	patch_src("download/cdl.cxx", PATCHED_DIR / "download_cdl.cxx", [
-		("             BOOL bForceRemove = FALSE,", "             BOOL bForceRemove,"),
-		("             DWORD dwIsDistUnit = FALSE", "             DWORD dwIsDistUnit"),
-		("    for (int i=0; i < iNum; i++) {", "    int i;\n    for (i=0; i < iNum; i++) {"),
-	])
-	patch_src("download/softdist.cxx", PATCHED_DIR / "download_softdist.cxx", [
-		("const UM_NEEDREBOOT   = WM_USER + 16;", "const UINT UM_NEEDREBOOT   = WM_USER + 16;"),
-	])
-	patch_src("download/wvt.cxx", PATCHED_DIR / "download_wvt.cxx", [
-		("        for (DWORD i=0; i<cbHash; i++)", "        DWORD i;\n        for (i=0; i<cbHash; i++)"),
-	])
-	patch_src("iapp/cnet.cxx", PATCHED_DIR / "iapp_cnet.cxx", [
-		('(i == 0 ? " (" : "; ")', '(LPSTR)(i == 0 ? " (" : "; ")'),
-	])
-	patch_src("mon/enumfetc.cxx", PATCHED_DIR / "mon_enumfetc.cxx", [
-		("        for (ULONG i = 0; (i < celt) && (_iNext < _cElements); i++)",
-		 "        ULONG i;\n        for (i = 0; (i < celt) && (_iNext < _cElements); i++)"),
-	])
-	patch_src("trans/cbinding.cxx", PATCHED_DIR / "trans_cbinding.cxx", [
-		("        switch (NotMsg)", "        switch ((DWORD)NotMsg)"),
-		("        case BINDSTATUS_ERROR:", "        case 0xf0000000UL:"),
-		("        case BINDSTATUS_RESULT:", "        case 0xf4000000UL:"),
-		("        case BINDSTATUS_INTERNAL:", "        case 0xf1000000UL:"),
-		("        case BINDSTATUS_INTERNALASYNC:", "        case 0xf2000000UL:"),
-	])
-	patch_src("trans/transact.cxx", PATCHED_DIR / "trans_transact.cxx", [
-		("        switch (NotMsg)", "        switch ((DWORD)NotMsg)"),
-		("        case BINDSTATUS_RESULT:", "        case 0xf4000000UL:"),
-		("        case BINDSTATUS_ERROR:", "        case 0xf0000000UL:"),
-	])
-	patch_src("compress/gzip/infuncmp.c", PATCHED_DIR / "gzip_infuncmp.c", [
-		("static void dumpBits(t_decoder_context *context, int n)",
-		 "#if 0\nstatic void dumpBits(t_decoder_context *context, int n)"),
-		("\treturn result;\n}", "\treturn result;\n}\n#endif"),
-	])
-	patch_src("zones/secmgr.cxx", PATCHED_DIR / "zones_secmgr.cxx", [
-		("        const unsigned long INADDR_NONE = -1;", "        // INADDR_NONE defined by winsock.h"),
-		("    for (DWORD iRange = 0; ", "    DWORD iRange;\n    for (iRange = 0; "),
-	])
-	patch_src("zones/zoneutil.cxx", PATCHED_DIR / "zones_zoneutil.cxx", [
-		('CallRegInstall(bUseHKLM ? "Backup.HKLM" : "Backup.HKCU");',
-		 'CallRegInstall((LPSTR)(bUseHKLM ? "Backup.HKLM" : "Backup.HKCU"));'),
-		('hr = CallRegInstall(bUseHKLM ? "Reg.HKLM" : "Reg.HKCU");',
-		 'hr = CallRegInstall((LPSTR)(bUseHKLM ? "Reg.HKLM" : "Reg.HKCU"));'),
-		('hr = CallRegInstall(bUseHKLM ? "Unreg.HKLM" : "UnReg.HKCU");',
-		 'hr = CallRegInstall((LPSTR)(bUseHKLM ? "Unreg.HKLM" : "UnReg.HKCU"));'),
-	])
-
-
 def build(jobs: int) -> None:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
 	INC_DIR.mkdir(parents=True, exist_ok=True)
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
-	STUBS_DIR.mkdir(parents=True, exist_ok=True)
 	generate_idl_and_mc()
 
 	scan_dirs = [URLMON_SRC / d for d in ("inc", "mon", "trans", "iapp", "stg", "utils", "proxy", "compress/gzip", "eapp", "download", "urlhlink", "urltrack", "zones")]
@@ -249,7 +160,13 @@ def build(jobs: int) -> None:
 		],
 		INC_DIR,
 	)
-	stage_patches()
+	sources = stage_component(BUILD_ROOT, XP_ROOT, "urlmon") / "inetcore/urlmon"
+	publish(sources / "inc/sem.hxx", INC_DIR / "sem.hxx")
+	# Stage the including translation units with the corresponding patched headers.
+	for name in ("coletime.hxx", "regzone.h", "zonepch.h"):
+		group = "utils" if name == "coletime.hxx" else "zones"
+		publish(sources / group / name, GEN_DIR / f"{group}_inc" / name)
+	write_if_changed(GEN_DIR / "utils_inc/COleTime.hxx", '#include "coletime.hxx"\n')
 
 	base_inc = [
 		f"-I{INC_DIR}",
@@ -304,17 +221,21 @@ def build(jobs: int) -> None:
 			src = resolve_ci(gdir, fn)
 			if src is None:
 				raise FileNotFoundError(f"Missing urlmon source: {gdir / fn}")
-			p_cand = PATCHED_DIR / f"{gname}_{src.name.lower()}"
-			if p_cand.exists():
-				src = p_cand
+			patched = sources / src.relative_to(URLMON_SRC)
+			if patched.is_file():
+				src = patched
+			elif gname in ("utils", "zones"):
+				staged = GEN_DIR / f"{gname}_inc" / src.name
+				publish(src, staged)
+				src = staged
 			obj = OBJ_DIR / f"{gname}_{src.stem.lower()}.obj"
 			archive_groups.setdefault(gname, []).append(obj)
 			rule = "cc" if src.suffix.lower() == ".c" else "cxx"
 			pre_inc = [f"-I{gdir}"]
 			if gname == "utils":
-				pre_inc.insert(0, f"-I{MOD_DIR / 'utils_inc'}")
+				pre_inc.insert(0, f"-I{GEN_DIR / 'utils_inc'}")
 			elif gname == "zones":
-				pre_inc.insert(0, f"-I{MOD_DIR / 'zones_inc'}")
+				pre_inc.insert(0, f"-I{GEN_DIR / 'zones_inc'}")
 			ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(src))}")
 			ninja.append(f"  pre_inc = {qflags(pre_inc)}")
 			if xflags:
@@ -333,19 +254,7 @@ def build(jobs: int) -> None:
 	ninja.append(f"build {esc(str(na_obj))}: cxx {esc(str(SH32_DIR / 'stubs/new_array.cpp'))}")
 	ninja.append("  pre_inc =")
 
-	stubs_c = STUBS_DIR / "urlmon_stubs.c"
-	write_if_changed(
-		stubs_c,
-		"""/* Clean fallback stubs for urlmon.dll (optional MPR + local w4vsprintf IAT). */
-extern int w4vsprintf(char *buf, const char *fmt, void *va);
-void * const __imp_w4vsprintf = (void *)&w4vsprintf;
-
-unsigned long WNetGetConnectionA(const char *local, char *remote, unsigned long *len) {
-	(void)local; (void)remote; (void)len;
-	return 2250UL; /* ERROR_NOT_CONNECTED */
-}
-""",
-	)
+	stubs_c = sources / "stubs/urlmon_stubs.c"
 	stub_obj = OBJ_DIR / "urlmon_stubs.obj"
 	direct_objs.append(stub_obj)
 	ninja.append(f"build {esc(str(stub_obj))}: cc {esc(str(stubs_c))}")

@@ -1,0 +1,137 @@
+Keep NextVbo alive between directory enumeration iterations. Clang resets
+a loop-local variable on each pass with -ftrivial-auto-var-init=zero,
+which gave FatLocateDirent the wrong offset for long names.
+
+Wait for the I/O manager to complete the media removal IRP before reusing
+the caller's stack. The previous completion routine signaled the caller
+before the deferred APC wrote the stack-based IO_STATUS_BLOCK.
+
+diff --git a/base/fs/fastfat/allocsup.c b/base/fs/fastfat/allocsup.c
+index 75cc636e9ca2de27fd2a6962132d92f7a781768f..de1d9db9a0769224b15c17a0ad2feb9bfd62cc5c 100644
+--- a/base/fs/fastfat/allocsup.c
++++ b/base/fs/fastfat/allocsup.c
+@@ -4860,7 +4860,8 @@ Return Value:
+ 
+                 if (FatIndexBitSize == 32) {
+ 
+-                    FatEntry = *((PULONG)FatBuffer)++;
++                    FatEntry = *(PULONG)FatBuffer;
++                    FatBuffer += 2;
+                     FatEntry = FatEntry & FAT32_ENTRY_MASK;
+ 
+                 } else {
+diff --git a/base/fs/fastfat/deviosup.c b/base/fs/fastfat/deviosup.c
+index 499a0e77e719169358c421f8d442ea9d9b82f423..c7de4675add01c89b9ed81fcd6e37cf559886891 100644
+--- a/base/fs/fastfat/deviosup.c
++++ b/base/fs/fastfat/deviosup.c
+@@ -2634,13 +2634,10 @@ Return Value:
+ --*/
+ 
+ {
+-    PKEVENT Event = (PKEVENT)Contxt;
++    struct { KEVENT Event; NTSTATUS Status; } *SyncCtx = Contxt;
+ 
+-    DebugTrace(+1, Dbg, "FatSpecialSyncCompletionRoutine, Context = %08lx\n", Contxt );
+-
+-    KeSetEvent( Event, 0, FALSE );
+-
+-    DebugTrace(-1, Dbg, "FatSpecialSyncCompletionRoutine -> STATUS_SUCCESS\n", 0 );
++    SyncCtx->Status = Irp->IoStatus.Status;
++    KeSetEvent( &SyncCtx->Event, 0, FALSE );
+ 
+     UNREFERENCED_PARAMETER( DeviceObject );
+ 
+@@ -3086,10 +3083,10 @@ Return Value:
+ 
+ {
+     PIRP Irp;
+-    KEVENT Event;
++    struct { KEVENT Event; NTSTATUS Status; } SyncCtx;
+     KIRQL SavedIrql;
+     NTSTATUS Status;
+-    IO_STATUS_BLOCK Iosb;
++    static IO_STATUS_BLOCK JunkIosb;
+     PREVENT_MEDIA_REMOVAL Prevent;
+ 
+     //
+@@ -3115,12 +3112,8 @@ Return Value:
+ 
+     Prevent.PreventMediaRemoval = PreventRemoval;
+ 
+-    KeInitializeEvent( &Event, NotificationEvent, FALSE );
+-
+-    //
+-    //  We build this IRP using a junk Iosb that will receive the final
+-    //  completion status since we won't be around for it.
+-    //
++    SyncCtx.Status = STATUS_SUCCESS;
++    KeInitializeEvent( &SyncCtx.Event, NotificationEvent, FALSE );
+ 
+     Irp = IoBuildDeviceIoControlRequest( IOCTL_DISK_MEDIA_REMOVAL,
+                                          Vcb->TargetDeviceObject,
+@@ -3130,27 +3123,13 @@ Return Value:
+                                          0,
+                                          FALSE,
+                                          NULL,
+-                                         &Iosb );
++                                         &JunkIosb );
+ 
+     if ( Irp != NULL ) {
+ 
+-        //
+-        //  Use our special completion routine which will remove the requirement that
+-        //  the caller must be below APC level.  All it tells us is that the Irp got
+-        //  back, but will not tell us if it was succesful or not.  We don't care,
+-        //  and there is of course no fallback if the attempt to prevent removal
+-        //  doesn't work for some mysterious reason.
+-        //
+-        //  Normally, all IO is done at passive level. However, MM needs to be able
+-        //  to issue IO with fast mutexes locked down, which raises us to APC.  The
+-        //  overlying IRP is set up to complete in yet another magical fashion even
+-        //  though APCs are disabled, and any IRPage we do in these cases has to do
+-        //  the same.  Marking media dirty (and toggling eject state) is one.
+-        //
+-
+         IoSetCompletionRoutine( Irp,
+                                 FatSpecialSyncCompletionRoutine,
+-                                &Event,
++                                &SyncCtx,
+                                 TRUE,
+                                 TRUE,
+                                 TRUE );
+@@ -3159,13 +3138,13 @@ Return Value:
+ 
+         if (Status == STATUS_PENDING) {
+             
+-            (VOID) KeWaitForSingleObject( &Event,
++            (VOID) KeWaitForSingleObject( &SyncCtx.Event,
+                                           Executive,
+                                           KernelMode,
+                                           FALSE,
+                                           NULL );
+ 
+-            Status = Iosb.Status;
++            Status = SyncCtx.Status;
+         }
+ 
+         return Status;
+diff --git a/base/fs/fastfat/dirctrl.c b/base/fs/fastfat/dirctrl.c
+index fac1c11663d71ab7629181d981bbb71eeb1d01f7..9d723991a975fa9abdc7a899dbcc3740fecc01d3 100644
+--- a/base/fs/fastfat/dirctrl.c
++++ b/base/fs/fastfat/dirctrl.c
+@@ -270,6 +270,7 @@ Return Value:
+ 
+     BOOLEAN InitialQuery;
+     VBO CurrentVbo;
++    VBO NextVbo = 0;
+     BOOLEAN UpdateCcb;
+     PDIRENT Dirent;
+     UCHAR Fat8Dot3Buffer[12];
+@@ -699,7 +700,6 @@ Return Value:
+ 
+         while ( TRUE ) {
+ 
+-            VBO NextVbo;
+             ULONG FileNameLength;
+             ULONG BytesRemainingInBuffer;
+ 

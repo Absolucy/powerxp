@@ -1,0 +1,33 @@
+#include <windows.h>
+#include <commctrl.h>
+#include <ntverp.h>
+#include "resource.h"
+
+#define VER_FILETYPE              VFT_APP
+#define VER_FILESUBTYPE           VFT2_UNKNOWN
+#define VER_FILEDESCRIPTION_STR   "Paint"
+#define VER_INTERNALNAME_STR      "mspaint"
+#define VER_ORIGINALFILENAME_STR  "mspaint.exe"
+#include "common.ver"
+
+1 24 "mspaint.manifest"
+
+IDI_APPICON ICON "img/paint.ico"
+IDB_TOOLBARICONS BITMAP "img/iconbar.bmp"
+
+IDI_TRANSPARENT ICON "img/transparent.ico"
+IDI_NONTRANSPARENT ICON "img/nontransparent.ico"
+
+IDC_FILL CURSOR "img/fill.cur"
+IDC_COLOR CURSOR "img/color.cur"
+IDC_ZOOM CURSOR "img/zoom.cur"
+IDC_PEN CURSOR "img/pen.cur"
+IDC_AIRBRUSH CURSOR "img/airbrush.cur"
+IDC_HANDDRAG CURSOR "img/handdrag.cur"
+
+IDI_HORZSTRETCH ICON "img/horzstretch.ico"
+IDI_VERTSTRETCH ICON "img/vertstretch.ico"
+IDI_HORZSKEW ICON "img/horzskew.ico"
+IDI_VERTSKEW ICON "img/vertskew.ico"
+
+#include "lang/en-US.rc"

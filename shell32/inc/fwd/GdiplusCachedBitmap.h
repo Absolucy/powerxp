@@ -1,1 +1,0 @@
-#include <gdipluscachedbitmap.h>

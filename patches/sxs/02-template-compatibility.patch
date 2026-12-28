@@ -1,0 +1,190 @@
+diff --git a/base/win32/fusion/inc/debmacro.h b/base/win32/fusion/inc/debmacro.h
+index 58455eca37294e533bc126cf1bd3c6c9509d6096..d4cd7241f278f7289e6a0cfb4c94f73eb4fc2b46 100644
+--- a/base/win32/fusion/inc/debmacro.h
++++ b/base/win32/fusion/inc/debmacro.h
+@@ -1042,7 +1042,7 @@ private:
+ 
+ #define DEFINE_STATIC_FN_TRACE_CONTEXT2() static const SXS_STATIC_TRACE_CONTEXT __stc = { { { TEB_ACTIVE_FRAME_CONTEXT_FLAG_EXTENDED, __FUNCTION__ }, __FILE__ }, __LINE__ }
+ 
+-#define FN_TRACE() DEFINE_STATIC_FN_TRACE_CONTEXT(); FN_TRACE_EX(__stc, , FALSE)
++#define FN_TRACE() DEFINE_STATIC_FN_TRACE_CONTEXT(); FN_TRACE_EX(__stc, FALSE)
+ #define FN_TRACE_SMART_TLS() DEFINE_STATIC_FN_TRACE_CONTEXT(); FN_TRACE_EX(__stc, TRUE)
+ #define FN_TRACE_WIN32(_fsucceeded) DEFINE_STATIC_FN_TRACE_CONTEXT2(); FN_TRACE_WIN32_EX(__stc, _fsucceeded)
+ #define FN_TRACE_REG(_lastError) DEFINE_STATIC_FN_TRACE_CONTEXT2(); FN_TRACE_REG_EX(__stc, _lastError)
+diff --git a/base/win32/fusion/inc/fusionbuffer.h b/base/win32/fusion/inc/fusionbuffer.h
+index ab9b8aa457fca8c97670868229d455ef549d8926..bf5eba8180026c0300b0fb8d29bb4b0afe0a578d 100644
+--- a/base/win32/fusion/inc/fusionbuffer.h
++++ b/base/win32/fusion/inc/fusionbuffer.h
+@@ -1210,11 +1210,13 @@ public:
+ 
+         IntegrityCheck();
+ 
++        TConstantString dotc = NULL;
+         TMutableString dot;
+ 
+         const TMutableString end = End();
+ 
+-        IFW32FALSE_EXIT(TCharTraits::Win32ReverseFind(dot, m_prgchBuffer, m_cch, this->DotChar(), false));
++        IFW32FALSE_EXIT(TCharTraits::Win32ReverseFind(dotc, m_prgchBuffer, m_cch, this->DotChar(), false));
++        dot = const_cast<TMutableString>(dotc);
+ 
+         if((dot != end) && (dot != NULL))
+         {
+@@ -1257,8 +1259,8 @@ public:
+ 
+         FN_TRACE_WIN32(fSuccess);
+ 
+-        TMutableString end;
+-        TMutableString dot;
++        TConstantString end;
++        TConstantString dot;
+ 
+         INTERNAL_ERROR_CHECK(m_cAttachedAccessors == 0);
+ 
+@@ -1726,6 +1728,7 @@ Exit:
+ //
+ // Support for CFusionArrays of strings
+ //
++template<>
+ inline HRESULT 
+ FusionCopyContents<CBaseStringBuffer>(
+     CBaseStringBuffer &Dest,
+diff --git a/base/win32/fusion/inc/fusionhash.h b/base/win32/fusion/inc/fusionhash.h
+index 68fb61378c96b060226e3489c928ead51a0683bc..8d04021c3bc86ea5880fd11d09369d2c66ed1d45 100644
+--- a/base/win32/fusion/inc/fusionhash.h
++++ b/base/win32/fusion/inc/fusionhash.h
+@@ -101,7 +101,7 @@ public:
+     static VOID FinalizeValue(TVStored &rtvstored) { return ::HashTableFinalizeValue<TVStored>(rtvstored); }
+ };
+ 
+-template <typename TKPassed, typename TKStored, typename TVPassed, typename TVStored, class THashHelper = CHashTableHelper<TKPassed, TKStored, TVPassed, TVStored>, ULONG nInlineBucketChains = 7, bool fAllowDups = false> class CHashTableIter;
++template <typename TKPassed, typename TKStored, typename TVPassed, typename TVStored, class THashHelper, ULONG nInlineBucketChains, bool fAllowDups> class CHashTableIter;
+ 
+ template <typename TKPassed, typename TKStored, typename TVPassed, typename TVStored, class THashHelper = CHashTableHelper<TKPassed, TKStored, TVPassed, TVStored>, ULONG nInlineBucketChains = 7, bool fAllowDups = false> class CHashTable
+ {
+@@ -276,7 +276,7 @@ public:
+ 
+         iBucket = ulPseudoKey % m_cBucketChains;
+ 
+-        IFW32FALSE_EXIT(m_prgBucketChains[iBucket].InsertOrUpdateIf T2P(TThisHashTable, T)(this, keyin, valuein, ulPseudoKey, pt, pmfn));
++        IFW32FALSE_EXIT((m_prgBucketChains[iBucket].InsertOrUpdateIf T2P(TThisHashTable, T)(this, keyin, valuein, ulPseudoKey, pt, pmfn)));
+ 
+         fSuccess = TRUE;
+ 
+@@ -903,7 +903,7 @@ public:
+         ASSERT(m_Iter.IsBound());
+         if (m_Iter.IsBound())
+         {
+-            THashTable::CBucket *pCBucket = m_Iter.RemoveCurrent(eDequeIteratorMoveForward);
++            typename THashTable::CBucket *pCBucket = m_Iter.RemoveCurrent(eDequeIteratorMoveForward);
+             FUSION_DELETE_SINGLETON(pCBucket);
+             m_fAlreadyAdvanced = true;
+             m_rTable.m_cEntries--;
+diff --git a/base/win32/fusion/inc/fusionstring.h b/base/win32/fusion/inc/fusionstring.h
+index fccca8ce3f4f1c211b274143eaae26e45a6a5da5..472e552e7e08c2b766505b98f86ae66ba6a6c3be 100644
+--- a/base/win32/fusion/inc/fusionstring.h
++++ b/base/win32/fusion/inc/fusionstring.h
+@@ -225,8 +225,9 @@ public:
+         this->MaximumLength = this->Length;
+     }
+ 
++public:
++    CUnicodeString(const CUnicodeString&) = default;
+ private: // deliberately not implemented
+-    CUnicodeString(const CUnicodeString&);
+     void operator=(const CUnicodeString&);
+ };
+ 
+diff --git a/base/win32/fusion/inc/smartptr.h b/base/win32/fusion/inc/smartptr.h
+index 17bc10ad60f487495fc3e8fdf0d5bc59bd518df6..d4a73da79278d02a8ffaf1a412ab27ac4760108d 100644
+--- a/base/win32/fusion/inc/smartptr.h
++++ b/base/win32/fusion/inc/smartptr.h
+@@ -69,12 +69,12 @@ public:
+     void Delete();
+ };
+ 
+-template <typename T, PCSTR pszTypeName>
+-class CSxsPointer : public CSxsPointerBase<T, CSxsPointer>
++template <typename T, const char *pszTypeName = NULL>
++class CSxsPointer : public CSxsPointerBase<T, CSxsPointer<T, pszTypeName> >
+ {
+-    typedef CSxsPointerBase<T, CSxsPointer> Base;
++    typedef CSxsPointerBase<T, CSxsPointer<T, pszTypeName> > Base;
+     CSxsPointer(const CSxsPointer&); // deliberately not implemented
+-    operator=(const CSxsPointer&); // deliberately not implemented
++    void operator=(const CSxsPointer&); // deliberately not implemented
+ public:
+     CSxsPointer(T* p = NULL) : Base(p) { }
+     CSxsPointer& operator=(T* p) { Base::operator=(p); return *this; }
+@@ -87,13 +87,13 @@ public:
+ };
+ 
+ #define SMARTPTR(_T) CSxsPointer<_T, _T::ms_szTypeName>
+-#define SMARTTYPEDEF(_T) static PCSTR ms_szTypeName
+-#define SMARTTYPE(_T) __declspec(selectany) PCSTR _T::ms_szTypeName = #_T
++#define SMARTTYPEDEF(_T) static const char ms_szTypeName[]
++#define SMARTTYPE(_T) __declspec(selectany) const char _T::ms_szTypeName[] = #_T
+ 
+ template <typename T>
+-class CSxsArrayPointer : public CSxsPointerBase<T, CSxsArrayPointer>
++class CSxsArrayPointer : public CSxsPointerBase<T, CSxsArrayPointer<T> >
+ {
+-    typedef CSxsPointerBase<T, CSxsArrayPointer> Base;
++    typedef CSxsPointerBase<T, CSxsArrayPointer<T> > Base;
+ public:
+     CSxsArrayPointer(T* p = NULL) : Base(p) { }
+     CSxsArrayPointer& operator=(T* p) { Base::operator=(p); return *this; }
+@@ -108,9 +108,9 @@ private:
+ };
+ 
+ template <typename T, void (*Destructor)(T*)>
+-class CSxsPointerWithNamedDestructor : public CSxsPointerBase<T, CSxsPointerWithNamedDestructor>
++class CSxsPointerWithNamedDestructor : public CSxsPointerBase<T, CSxsPointerWithNamedDestructor<T, Destructor> >
+ {
+-    typedef CSxsPointerBase<T, CSxsPointerWithNamedDestructor> Base;
++    typedef CSxsPointerBase<T, CSxsPointerWithNamedDestructor<T, Destructor> > Base;
+     CSxsPointerWithNamedDestructor(const CSxsPointerWithNamedDestructor&); // deliberately not implemented
+     void operator=(const CSxsPointerWithNamedDestructor&); // deliberately not implemented
+ public:
+diff --git a/base/win32/fusion/inc/stringpool.h b/base/win32/fusion/inc/stringpool.h
+index 45964e4660fad523616d46c60b38aaaa111a7398..39c3380423a139969b21cc423e7a45bd51ceb5a1 100644
+--- a/base/win32/fusion/inc/stringpool.h
++++ b/base/win32/fusion/inc/stringpool.h
+@@ -63,8 +63,8 @@ public:
+     ~CStringPoolHeap()
+     {
+         CSxsPreserveLastError ple;
+-        m_dequeSegments.Clear<CStringPoolHeap>(this, CStringPoolHeap::ClearSegment);
+-        m_dequeSingletons.Clear<CStringPoolHeap>(this, CStringPoolHeap::ClearSingleton);
++        m_dequeSegments.Clear<CStringPoolHeap>(this, &CStringPoolHeap::ClearSegment);
++        m_dequeSingletons.Clear<CStringPoolHeap>(this, &CStringPoolHeap::ClearSingleton);
+         ple.Restore();
+     }
+ 
+diff --git a/base/win32/fusion/xmlparser/charencoder.hxx b/base/win32/fusion/xmlparser/charencoder.hxx
+index 0b6f53a7098b098728336ee0ff7717d8433dacc0..86d87525331cda162fc32ea8369c7d75ae7e2e39 100644
+--- a/base/win32/fusion/xmlparser/charencoder.hxx
++++ b/base/win32/fusion/xmlparser/charencoder.hxx
+@@ -57,7 +57,7 @@ class NOVTABLE CharEncoder
+     //
+     // class CharEncoder is a utility class, makes sure no instance can be defined
+     //
+-    private: virtual charEncoder() = 0;
++    private: virtual void charEncoder() = 0;
+ 
+ public:
+ 
+diff --git a/base/win32/fusion/xmlparser/xmlhelper.cxx b/base/win32/fusion/xmlparser/xmlhelper.cxx
+index 3e34332e654d7e423eb30f13114dafecf88a00cf..67b22f0429a1105c564ee2ef43731e16d17fdefa 100644
+--- a/base/win32/fusion/xmlparser/xmlhelper.cxx
++++ b/base/win32/fusion/xmlparser/xmlhelper.cxx
+@@ -138,7 +138,8 @@ int DecimalToBuffer(long value, char* buffer, int j, long maxdigits)
+     if (value > (max*10)-1)
+         value = (max*10)-1;
+     max = max/10;
+-    for (int i = 0; i < maxdigits; i++)
++    int i;
++    for (i = 0; i < maxdigits; i++)
+     {
+         long digit = (value / max);
+         value -= (digit * max);

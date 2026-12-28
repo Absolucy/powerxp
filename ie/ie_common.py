@@ -12,6 +12,9 @@ from pathlib import Path
 
 IE_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = IE_DIR.parent
+sys.path.insert(0, str(BUILD_ROOT / "tools"))
+from sources import publish, stage_component
+
 OUT_DIR = BUILD_ROOT / "out"
 SRC_DIR = OUT_DIR / "src"
 GEN_DIR = OUT_DIR / "gen"
@@ -71,6 +74,16 @@ CXX_ONLY_FLAGS = [
 	"-fno-assume-sane-operator-new", "-fcheck-new",
 	"-fno-threadsafe-statics", "-Xclang", "-fno-wchar", "-fno-operator-names",
 ]
+
+
+def stage_support(name: str, gen: Path) -> Path:
+	"""Stage a component and colocate its support files with generated headers and resources."""
+	sources = stage_component(BUILD_ROOT, XP_ROOT, name)
+	support = sources / "support"
+	for src in support.rglob("*"):
+		if src.is_file():
+			publish(src, gen / src.relative_to(support))
+	return sources
 
 
 def esc(s: str) -> str:

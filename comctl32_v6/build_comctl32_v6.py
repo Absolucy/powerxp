@@ -11,6 +11,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import publish, stage_component
+
 CC_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = CC_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -22,7 +25,6 @@ CRT_INC_DIR = BUILD_ROOT / "crt" / "inc"
 MSVCRT_GEN_INC = BUILD_ROOT / "msvcrt" / "gen" / "inc"
 OBJ_DIR = CC_DIR / "obj"
 GEN_LOCAL_DIR = CC_DIR / "gen"
-PATCHED_DIR = CC_DIR / "patched"
 INC_DIR = CC_DIR / "inc"
 
 XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
@@ -239,10 +241,9 @@ def preprocess_def(src: Path, dst: Path, extra_defs: list[str]) -> None:
 	dst.write_text("\n".join(lines) + "\n")
 
 
-def stage_generated() -> Path:
+def stage_generated() -> tuple[Path, Path]:
 	GEN_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
 	INC_DIR.mkdir(parents=True, exist_ok=True)
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
 
 	# selfreg_comctlv6.inf for commctrl.rc
 	inf_dst = GEN_LOCAL_DIR / "selfreg_comctlv6.inf"
@@ -252,19 +253,10 @@ def stage_generated() -> Path:
 	else:
 		inf_dst.write_text("[Version]\nSignature=\"$Windows NT$\"\n")
 
+	# Quoted includes must see the same patched headers as their parent files.
+	stage = stage_component(BUILD_ROOT, XP_ROOT, "comctl32_v6", subtrees=["shell/comctl32/v6"])
 	pub_def = GEN_LOCAL_DIR / "comctl32.def"
-	preprocess_def(V6_SRC / "comctl32.src", pub_def, ["-DULTRAPRIVATE=PRIVATE"])
-	# Keep ordinals 327/328/329/332 exported by name as well as ordinal so modules
-	# linked against comctlp.lib resolve both by-name and by-ordinal imports.
-	def_txt = pub_def.read_text()
-	for sym_ord in (
-		"DSA_DeleteAllItems @327",
-		"DPA_Create @328",
-		"DPA_Destroy @329",
-		"DPA_GetPtr @332",
-	):
-		def_txt = def_txt.replace(f"{sym_ord} NONAME PRIVATE", f"{sym_ord} PRIVATE")
-	pub_def.write_text(def_txt)
+	preprocess_def(stage / "shell/comctl32/v6/comctl32.src", pub_def, ["-DULTRAPRIVATE=PRIVATE"])
 
 	# Case-sensitive header wrappers for Linux filesystem
 	for alias, target in [
@@ -278,84 +270,18 @@ def stage_generated() -> Path:
 		("Listbox.h", "listbox.h"),
 		("UsrCtl32.h", "usrctl32.h"),
 	]:
-		(INC_DIR / alias).write_text(f'#include "{target}"\n')
+		header = INC_DIR / alias
+		wrapper = f'#include "{target}"\n'
+		if not header.exists() or header.read_text() != wrapper:
+			header.write_text(wrapper)
 
-	# Stage V6_SRC into PATCHED_DIR via symlinks so local "#include \"foo.h\""
-	# picks up our tiny Clang compatibility patches without modifying nt5src.
-	for item in V6_SRC.iterdir():
-		if item.is_file():
-			dst = PATCHED_DIR / item.name
-			if dst.is_symlink() or dst.exists():
-				dst.unlink()
-			dst.symlink_to(item)
-
-	def patch_file(name: str, edits: list[tuple[str, str]]) -> None:
-		txt = (V6_SRC / name).read_text(errors="replace")
-		for old, new in edits:
-			if old not in txt:
-				raise RuntimeError(f"comctl32_v6 patch mismatch in {name}: {old!r}")
-			txt = txt.replace(old, new, 1)
-		dst = PATCHED_DIR / name
-		if dst.is_symlink() or dst.exists():
-			dst.unlink()
-		dst.write_text(txt)
-
-	patch_file("rcids.h", [(
-		"#define MH_SYSMENU      (0x8000U - MINSYSCOMMAND)\n"
-		"#define IDS_SYSMENU     (MH_SYSMENU-16)\n"
-		"#define IDS_HEADER      (MH_SYSMENU-15)\n"
-		"#define IDS_HEADERADJ   (MH_SYSMENU-14)\n"
-		"#define IDS_TOOLBARADJ  (MH_SYSMENU-13)",
-		"#define MH_SYSMENU      (0x8000 - MINSYSCOMMAND)\n"
-		"#define IDS_SYSMENU     0x8FF0\n"
-		"#define IDS_HEADER      0x8FF1\n"
-		"#define IDS_HEADERADJ   0x8FF2\n"
-		"#define IDS_TOOLBARADJ  0x8FF3",
-	)])
-	patch_file("usrctl32.h", [("// See windows\x06\n\\core\\ntuser\\inc\\user.h", "// See windows\\core\\ntuser\\inc\\user.h")])
-	patch_file("combo.h", [("VOID    ComboBox_NcDestroyHandler(PWND, PCBOX);", "VOID    ComboBox_NcDestroyHandler(HWND, PCBOX);")])
-	patch_file("listview.h", [("int ListView_RYHitTest(plv, cy);", "int ListView_RYHitTest(LV* plv, int cy);")])
-	patch_file("pager.h", [("inline _GetButtonSize();", "inline int _GetButtonSize();")])
-	patch_file("image.h", [('#include "../CommonImageList.h"', '#include "commonimagelist.h"')])
-	patch_file("commctrl.c", [
-		("DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringA, (HIMC himc, DWORD dw1, LPCVOID p1, DWORD dw2, LPCVOID p2, DWORD dw3)",
-		 "DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringA, (HIMC himc, DWORD dw1, LPVOID p1, DWORD dw2, LPVOID p2, DWORD dw3)"),
-		("DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringW, (HIMC himc, DWORD dw1, LPCVOID p1, DWORD dw2, LPCVOID p2, DWORD dw3)",
-		 "DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringW, (HIMC himc, DWORD dw1, LPVOID p1, DWORD dw2, LPVOID p2, DWORD dw3)"),
-	])
-	patch_file("cutils.c", [
-		("#elif defined(_AMD64_)\n#define CC_SIDEBYSIDE TEXT(\"\\\\amd64_comctl32_6.0.0.0_0000\")",
-		 "#elif defined(_AMD64_)\n#define CC_SIDEBYSIDE TEXT(\"\\\\amd64_comctl32_6.0.0.0_0000\")\n#elif defined(_PPC_)\n#define CC_SIDEBYSIDE TEXT(\"\\\\ppc_comctl32_6.0.0.0_0000\")"),
-	])
-	patch_file("listbox_ctl1.c", [
-		("WCSToMB(lpItemText, cchText+1, &((LPSTR)lpbuffer), cchText+1, FALSE);",
-		 "{ LPSTR lpBufA = (LPSTR)lpbuffer; WCSToMB(lpItemText, cchText+1, &lpBufA, cchText+1, FALSE); }"),
-	])
-	patch_file("prpage.c", [
-		("ppi->pfd.PointSize = *((short *)pszT)++;", "ppi->pfd.PointSize = *(short *)pszT; pszT += sizeof(short);"),
-		("((short *)pszT)++;", "pszT += sizeof(short);"),
-	])
-	patch_file("edit.c", [
-		("__inline LRESULT Edit_ShowBalloonTipWrap(HWND hwnd, DWORD dwTitleId, DWORD dwMsgId, DWORD dwIconId)",
-		 "LRESULT Edit_ShowBalloonTipWrap(HWND hwnd, DWORD dwTitleId, DWORD dwMsgId, DWORD dwIconId)"),
-	])
-	patch_file("edit.h", [
-		("__inline LRESULT Edit_ShowBalloonTipWrap(HWND, DWORD, DWORD, DWORD);",
-		 "LRESULT Edit_ShowBalloonTipWrap(HWND, DWORD, DWORD, DWORD);"),
-	])
-
-	shutil.copy2(V6_SRC / "commctrl.rc", GEN_LOCAL_DIR / "commctrl.rc")
-
-	return pub_def
-
-
-def resolve_src(name: str) -> Path:
-	return PATCHED_DIR / name
+	publish(stage / "shell/comctl32/v6/commctrl.rc", GEN_LOCAL_DIR / "commctrl.rc")
+	return pub_def, stage / "shell/comctl32/v6"
 
 
 def build(jobs: int, keep_going: int) -> int:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
-	pub_def = stage_generated()
+	pub_def, patched = stage_generated()
 
 	incs = [
 		INC_DIR,
@@ -393,7 +319,7 @@ def build(jobs: int, keep_going: int) -> int:
 		"/DFONT_LINK",
 		"/DUSE_PRIVATE_VERSION_NUMBER",
 		"/DUXCTRL_VERSION=0x0100",
-		f"/I{PATCHED_DIR}",
+		f"/I{patched}",
 		f"/I{INC_DIR}",
 		f"/I{GEN_LOCAL_DIR}",
 		f"/I{V6_SRC}",
@@ -477,32 +403,35 @@ def build(jobs: int, keep_going: int) -> int:
 		"",
 	]
 
+	# Removing a patch can restore a symlink to an older XP source.
+	layout = OUT_DIR / "components/comctl32_v6.layers"
 	objs: list[Path] = []
 	for name in NTC_SOURCES + NTCPP_SOURCES:
-		src = resolve_src(name)
+		src = patched / name
 		obj = OBJ_DIR / (Path(name).stem + ".obj")
 		rule = "cxx" if name.endswith(".cpp") else "cc"
-		lines.append(f"build {esc(str(obj))}: {rule} {esc(str(src))}")
+		lines.append(f"build {esc(str(obj))}: {rule} {esc(str(src))} | {esc(str(layout))}")
 		objs.append(obj)
 
 	shfusion_src = XP_ROOT / "shell/lib/shfusion/shfusion.c"
 	shfusion_obj = OBJ_DIR / "shfusion.obj"
-	lines.append(f"build {esc(str(shfusion_obj))}: cc_shfusion {esc(str(shfusion_src))}")
+	lines.append(f"build {esc(str(shfusion_obj))}: cc_shfusion {esc(str(shfusion_src))} | {esc(str(layout))}")
 	objs.append(shfusion_obj)
 
 	stubs_dir = CC_DIR / "stubs"
 	if stubs_dir.exists():
 		for src in sorted(stubs_dir.glob("*.c")):
 			obj = OBJ_DIR / (src.stem + ".obj")
-			lines.append(f"build {esc(str(obj))}: cc {esc(str(src))}")
+			lines.append(f"build {esc(str(obj))}: cc {esc(str(src))} | {esc(str(layout))}")
 			objs.append(obj)
 		for src in sorted(stubs_dir.glob("*.cpp")):
 			obj = OBJ_DIR / (src.stem + ".obj")
-			lines.append(f"build {esc(str(obj))}: cxx {esc(str(src))}")
+			lines.append(f"build {esc(str(obj))}: cxx {esc(str(src))} | {esc(str(layout))}")
 			objs.append(obj)
 
 	res = OBJ_DIR / "commctrl.res"
-	if not res.exists():
+	rc_inputs = (GEN_LOCAL_DIR / "commctrl.rc", patched / "rcids.h", layout)
+	if not res.exists() or any(item.stat().st_mtime_ns > res.stat().st_mtime_ns for item in rc_inputs):
 		def win_path(p: Path) -> str:
 			return "Z:" + str(p).replace("/", "\\")
 
@@ -514,7 +443,7 @@ def build(jobs: int, keep_going: int) -> int:
 			"wine", str(XP_ROOT / "tools/x86/rc.exe"), "/r",
 			"/dWIN32", "/dWINNT=1", "/dUNICODE", "/d_UNICODE",
 			"/dFONT_LINK", "/dUSE_PRIVATE_VERSION_NUMBER", "/dUXCTRL_VERSION=0x0100",
-			f"/i{win_path(PATCHED_DIR)}",
+			f"/i{win_path(patched)}",
 			f"/i{win_path(INC_DIR)}",
 			f"/i{win_path(GEN_LOCAL_DIR)}",
 			f"/i{win_path(V6_SRC)}",

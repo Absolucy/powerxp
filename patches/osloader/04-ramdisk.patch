@@ -1,0 +1,145 @@
+Close RAM disk handles through the PPC ARC shim and map the disk via KSEG0.
+
+diff --git a/base/boot/lib/blio.c b/base/boot/lib/blio.c
+index 815926c8a102cc45dfe1e783a97e9ac7a95fc793..74f09abae594c4751b6a9848a4a975e79bbde28e 100644
+--- a/base/boot/lib/blio.c
++++ b/base/boot/lib/blio.c
+@@ -90,8 +90,7 @@ Return Value:
+     }
+   }    
+ 
+-  return ((PARC_CLOSE_ROUTINE)
+-          (SYSTEM_BLOCK->FirmwareVector[CloseRoutine]))(DeviceId);
++  return BlPpcArcClose(DeviceId);
+ }
+ 
+ 
+diff --git a/base/boot/lib/ramdisk.c b/base/boot/lib/ramdisk.c
+index 054f5fa2352f2057d3d3c3d13d1897cfe5c38082..4f1dfdaa699ea8499b2708b408aa71adb98f7b18 100644
+--- a/base/boot/lib/ramdisk.c
++++ b/base/boot/lib/ramdisk.c
+@@ -579,6 +579,7 @@ try_again:
+ 
+ #endif
+ 
++#if !defined(_PPC_)
+     if ( RamdiskDeviceId == NET_DEVICE_ID && RamdiskMTFTPAddr == 0) {
+ 
+         //
+@@ -775,29 +776,31 @@ try_again:
+ 
+ #endif
+ 
+-    } else {
+-    
+-        //
+-        // Open the RAM disk image.
+-        //
+-    
+-        status = BlOpen( RamdiskDeviceId, p, ArcOpenReadOnly, &RamdiskFileId );
+-        if (status != ESUCCESS) {
+-            DBGPRINT(ERR, ("BlOpen(%s) failed: %d\n", p, status));
+-            ArcClose( RamdiskDeviceId );
+-            return status;
+-        }
+-    
+-        //
+-        // Get the size of the RAM disk image.
+-        //
+-    
+-        status = BlGetFileInformation( RamdiskFileId, &fileInformation );
+-        if (status != ESUCCESS) {
+-            DBGPRINT(ERR, ("BlGetFileInformation(%s) failed: %d\n", p, status));
+-            BlClose( RamdiskFileId );
+-            ArcClose( RamdiskDeviceId );
+-            return status;
++    } else
++#endif
++    {
++        BOOLEAN rawPartition = (*p == '\0');
++        if (rawPartition) {
++            status = ArcGetFileInformation( RamdiskDeviceId, &fileInformation );
++            if (status != ESUCCESS) {
++                DBGPRINT(ERR, ("ArcGetFileInformation(%s) failed: %d\n", RamdiskPath, status));
++                ArcClose( RamdiskDeviceId );
++                return status;
++            }
++        } else {
++            status = BlOpen( RamdiskDeviceId, p, ArcOpenReadOnly, &RamdiskFileId );
++            if (status != ESUCCESS) {
++                DBGPRINT(ERR, ("BlOpen(%s) failed: %d\n", p, status));
++                ArcClose( RamdiskDeviceId );
++                return status;
++            }
++            status = BlGetFileInformation( RamdiskFileId, &fileInformation );
++            if (status != ESUCCESS) {
++                DBGPRINT(ERR, ("BlGetFileInformation(%s) failed: %d\n", p, status));
++                BlClose( RamdiskFileId );
++                ArcClose( RamdiskDeviceId );
++                return status;
++            }
+         }
+     
+         RamdiskFileSize = fileInformation.EndingAddress.QuadPart;
+@@ -824,7 +827,7 @@ try_again:
+ 
+         if (status != ESUCCESS) {
+             DBGPRINT(ERR, ("BlAllocateAlignedDescriptor(%d pages) failed: %d\n", RamdiskFileSizeInPages, status));
+-            BlClose( RamdiskFileId );
++            if (!rawPartition) { BlClose( RamdiskFileId ); }
+             ArcClose( RamdiskDeviceId );
+             return status;
+         }
+@@ -858,18 +861,18 @@ try_again:
+                 readLength = MAX_DISK_READ;
+             }
+     
+-            status = BlSeek( RamdiskFileId, &offset, SeekAbsolute );
++            status = rawPartition ? ArcSeek( RamdiskDeviceId, &offset, SeekAbsolute ) : BlSeek( RamdiskFileId, &offset, SeekAbsolute );
+             if ( status != ESUCCESS ) {
+                 DBGPRINT(ERR, ("Unable to seek RAM disk image: %d\n", status));
+-                BlClose( RamdiskFileId );
++                if (!rawPartition) { BlClose( RamdiskFileId ); }
+                 ArcClose( RamdiskDeviceId );
+                 return status;
+             }
+     
+-            status = BlRead( RamdiskFileId, va, readLength, &count );
++            status = rawPartition ? ArcRead( RamdiskDeviceId, va, readLength, &count ) : BlRead( RamdiskFileId, va, readLength, &count );
+             if ( (status != ESUCCESS) || (count != readLength) ) {
+                 DBGPRINT(ERR, ( "Unable to read RAM disk image: status %d count %x (wanted %x)\n", status, count, readLength) );
+-                BlClose( RamdiskFileId );
++                if (!rawPartition) { BlClose( RamdiskFileId ); }
+                 ArcClose( RamdiskDeviceId );
+                 return status;
+             }
+@@ -887,8 +890,10 @@ try_again:
+         }
+         DBGPRINT(VERBOSE, ( "Done reading ramdisk\n" ) );
+     
+-        BlClose( RamdiskFileId );
+-        RamdiskFileId = BL_INVALID_FILE_ID;
++        if (!rawPartition) {
++            BlClose( RamdiskFileId );
++            RamdiskFileId = BL_INVALID_FILE_ID;
++        }
+     }
+ 
+     ArcClose( RamdiskDeviceId );
+@@ -1380,13 +1385,11 @@ MapRamdisk (
+     *AvailableLength = RamdiskFileSize - Offset;
+ 
+ #if defined(_X86_)
+-    //
+-    // the high 32 bits of physicalAddressOfOffset are 
+-    // going to be lost when returning the address as a pvoid.
+-    // find out if this is happening now.
+-    //
+     ASSERT( (physicalAddressOfOffset >> 32) == 0 );
+     return (PVOID)(ULONG)physicalAddressOfOffset;
++#elif defined(_PPC_)
++    ASSERT( (physicalAddressOfOffset >> 32) == 0 );
++    return (PVOID)(KSEG0_BASE | (ULONG)physicalAddressOfOffset);
+ #else
+     return (PVOID)physicalAddressOfOffset;
+ #endif

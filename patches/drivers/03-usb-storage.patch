@@ -1,0 +1,138 @@
+Expose USB boot disks during driver initialization so the XP boot volume is
+visible in time.
+
+diff --git a/@macintosh/macusbdrv/source/usbms.c b/@macintosh/macusbdrv/source/usbms.c
+index b8d47b2ada9b3676ee2fe031fcf4afb05e909ad2..90dcccdbb260cd6b09ea476016c7caa9f56bdcea 100644
+--- a/@macintosh/macusbdrv/source/usbms.c
++++ b/@macintosh/macusbdrv/source/usbms.c
+@@ -4,6 +4,8 @@
+ #define DEVL 1
+ #include <ntddk.h>
+ #include <ntdddisk.h>
++#include <ntddstor.h>
++#include <ntddvol.h>
+ #include <ntddcdrm.h>
+ #include <stdio.h>
+ #include "usbms.h"
+@@ -652,6 +654,8 @@ static VOID UsbMsProcessIrp(PIRP Irp) {
+ 
+         switch (code) {
+         case IOCTL_DISK_CHECK_VERIFY:
++        case IOCTL_STORAGE_CHECK_VERIFY:
++        case IOCTL_STORAGE_CHECK_VERIFY2:
+         case IOCTL_CDROM_CHECK_VERIFY:
+             if ((devObj->Flags & DO_VERIFY_VOLUME) &&
+                 !(stack->Flags & SL_OVERRIDE_VERIFY_VOLUME)) {
+@@ -684,6 +688,7 @@ static VOID UsbMsProcessIrp(PIRP Irp) {
+ 
+         case IOCTL_DISK_GET_DRIVE_GEOMETRY:
+         case IOCTL_DISK_GET_MEDIA_TYPES:
++        case IOCTL_STORAGE_GET_MEDIA_TYPES:
+         case IOCTL_CDROM_GET_DRIVE_GEOMETRY:
+             if (outLen < sizeof(DISK_GEOMETRY)) {
+                 status = STATUS_BUFFER_TOO_SMALL;
+@@ -707,9 +712,95 @@ static VOID UsbMsProcessIrp(PIRP Irp) {
+             break;
+ 
+         case IOCTL_DISK_VERIFY:
++        case IOCTL_VOLUME_ONLINE:
+             status = STATUS_SUCCESS;
+             break;
+ 
++        case IOCTL_DISK_GET_DRIVE_GEOMETRY_EX:
++            if (outLen < FIELD_OFFSET(DISK_GEOMETRY_EX, Data)) {
++                status = STATUS_BUFFER_TOO_SMALL;
++            } else {
++                PDISK_GEOMETRY_EX gex = (PDISK_GEOMETRY_EX)Irp->AssociatedIrp.SystemBuffer;
++                ULONG spt = disk->IsCdRom ? 32u : 63u;
++                ULONG heads = disk->IsCdRom ? 64u : 16u;
++                ULONG cyls = disk->SectorCount / (spt * heads);
++                if (cyls == 0) cyls = 1;
++                RtlZeroMemory(gex, FIELD_OFFSET(DISK_GEOMETRY_EX, Data));
++                gex->Geometry.MediaType = RemovableMedia;
++                gex->Geometry.BytesPerSector = disk->SectorSize;
++                gex->Geometry.SectorsPerTrack = spt;
++                gex->Geometry.TracksPerCylinder = heads;
++                gex->Geometry.Cylinders.QuadPart = cyls;
++                gex->DiskSize.QuadPart = (LONGLONG)((ULONGLONG)disk->SectorCount << disk->SectorShift);
++                info = FIELD_OFFSET(DISK_GEOMETRY_EX, Data);
++                status = STATUS_SUCCESS;
++            }
++            break;
++
++        case IOCTL_DISK_GET_LENGTH_INFO:
++            if (outLen < sizeof(GET_LENGTH_INFORMATION)) {
++                status = STATUS_BUFFER_TOO_SMALL;
++            } else {
++                PGET_LENGTH_INFORMATION li = (PGET_LENGTH_INFORMATION)Irp->AssociatedIrp.SystemBuffer;
++                li->Length.QuadPart = (part != NULL)
++                    ? part->PartitionLength.QuadPart
++                    : (LONGLONG)((ULONGLONG)disk->SectorCount << disk->SectorShift);
++                info = sizeof(GET_LENGTH_INFORMATION);
++                status = STATUS_SUCCESS;
++            }
++            break;
++
++        case IOCTL_DISK_GET_PARTITION_INFO_EX:
++            if (disk->IsCdRom) {
++                status = STATUS_INVALID_DEVICE_REQUEST;
++            } else if (outLen < sizeof(PARTITION_INFORMATION_EX)) {
++                status = STATUS_BUFFER_TOO_SMALL;
++            } else {
++                PPARTITION_INFORMATION_EX pix = (PPARTITION_INFORMATION_EX)Irp->AssociatedIrp.SystemBuffer;
++                RtlZeroMemory(pix, sizeof(*pix));
++                pix->PartitionStyle = PARTITION_STYLE_MBR;
++                if (part != NULL) {
++                    pix->StartingOffset = part->StartingOffset;
++                    pix->PartitionLength = part->PartitionLength;
++                    pix->PartitionNumber = part->PartitionNumber;
++                    pix->Mbr.PartitionType = part->PartitionType;
++                    pix->Mbr.RecognizedPartition = part->RecognizedPartition;
++                    pix->Mbr.HiddenSectors = part->HiddenSectors;
++                } else {
++                    pix->StartingOffset.QuadPart = 0;
++                    pix->PartitionLength.QuadPart = (LONGLONG)((ULONGLONG)disk->SectorCount << disk->SectorShift);
++                    pix->PartitionNumber = 0;
++                }
++                info = sizeof(PARTITION_INFORMATION_EX);
++                status = STATUS_SUCCESS;
++            }
++            break;
++
++        case IOCTL_STORAGE_GET_DEVICE_NUMBER:
++            if (outLen < sizeof(STORAGE_DEVICE_NUMBER)) {
++                status = STATUS_BUFFER_TOO_SMALL;
++            } else {
++                PSTORAGE_DEVICE_NUMBER sdn = (PSTORAGE_DEVICE_NUMBER)Irp->AssociatedIrp.SystemBuffer;
++                sdn->DeviceType = disk->IsCdRom ? FILE_DEVICE_CD_ROM : FILE_DEVICE_DISK;
++                sdn->DeviceNumber = disk->DiskNumber;
++                sdn->PartitionNumber = (part != NULL) ? part->PartitionNumber : 0u;
++                info = sizeof(STORAGE_DEVICE_NUMBER);
++                status = STATUS_SUCCESS;
++            }
++            break;
++
++        case IOCTL_VOLUME_GET_GPT_ATTRIBUTES:
++            if (outLen < sizeof(VOLUME_GET_GPT_ATTRIBUTES_INFORMATION)) {
++                status = STATUS_BUFFER_TOO_SMALL;
++            } else {
++                PVOLUME_GET_GPT_ATTRIBUTES_INFORMATION ga =
++                    (PVOLUME_GET_GPT_ATTRIBUTES_INFORMATION)Irp->AssociatedIrp.SystemBuffer;
++                ga->GptAttributes = 0;
++                info = sizeof(VOLUME_GET_GPT_ATTRIBUTES_INFORMATION);
++                status = STATUS_SUCCESS;
++            }
++            break;
++
+         case IOCTL_DISK_GET_PARTITION_INFO:
+             if (disk->IsCdRom) {
+                 status = STATUS_INVALID_DEVICE_REQUEST;
+@@ -1274,7 +1365,7 @@ static NTSTATUS UsbMsCreateLunDevice(PUSBMS_TARGET Target, UCHAR Lun) {
+     }
+ 
+     // 512-byte disk / USB flash drive: \Device\HarddiskN\Partition0..M.
+-    if (!s_BootScanComplete && RamdiskDeviceObject == NULL) {
++    if (FALSE && !s_BootScanComplete && RamdiskDeviceObject == NULL) {
+         // Defer boot-time 512-byte USB disks until after IoAssignDriveLetters
+         // runs so the internal SSD always claims Harddisk0 / C:. Skip deferral
+         // when the Setup ramdisk is loaded (text-mode Setup needs the USB stick

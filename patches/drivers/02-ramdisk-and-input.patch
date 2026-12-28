@@ -1,0 +1,112 @@
+Adapt RAM disk and class driver sources to the PPC driver headers and
+compiler.
+
+diff --git a/drivers/input/kbdclass/kbdclass.c b/drivers/input/kbdclass/kbdclass.c
+index 6ed2ff3130d174d828be77eb1b3b9d7f6870f512..68d0700e6daeda66ef59ab09ab3f975eec7f92e6 100644
+--- a/drivers/input/kbdclass/kbdclass.c
++++ b/drivers/input/kbdclass/kbdclass.c
+@@ -1446,7 +1446,7 @@ NTSTATUS
+ KeyboardCallAllPorts (
+    PDEVICE_OBJECT       Device,
+    PIRP                 Irp,
+-   PKBD_CALL_ALL_PORTS  CallAll
++   PVOID                CallAllArg
+    )
+ /*++
+ Routine Description:
+@@ -1454,6 +1454,7 @@ Routine Description:
+ 
+ --*/
+ {
++    PKBD_CALL_ALL_PORTS CallAll = (PKBD_CALL_ALL_PORTS)CallAllArg;
+     PIO_STACK_LOCATION  nextSp;
+     NTSTATUS            status;
+     PDEVICE_EXTENSION   port;
+@@ -4760,8 +4761,8 @@ Return Value:
+         //
+         if (data->AllowDisable == FALSE) {
+ 
+-            (PNP_DEVICE_STATE) Irp->IoStatus.Information |=
+-                PNP_DEVICE_NOT_DISABLEABLE;
++            Irp->IoStatus.Information |=
++                (ULONG_PTR)PNP_DEVICE_NOT_DISABLEABLE;
+ 
+             Irp->IoStatus.Status = STATUS_SUCCESS;
+ 
+@@ -5108,7 +5109,7 @@ KeyboardClassEnableGlobalPort(
+ 
+ NTSTATUS
+ KeyboardClassPlugPlayNotification(
+-    IN PTARGET_DEVICE_REMOVAL_NOTIFICATION NotificationStructure,
++    IN PVOID NotificationStructureArg,
+     IN PDEVICE_EXTENSION Port
+     )
+ /*++
+@@ -5131,6 +5132,7 @@ Return Value:
+ 
+ --*/
+ {
++    PTARGET_DEVICE_REMOVAL_NOTIFICATION NotificationStructure = (PTARGET_DEVICE_REMOVAL_NOTIFICATION)NotificationStructureArg;
+     NTSTATUS    status = STATUS_SUCCESS;
+     PVOID       notify = NULL;
+ 
+@@ -5892,10 +5894,11 @@ KeyboardClassPoRequestComplete (
+     IN PDEVICE_OBJECT DeviceObject,
+     IN UCHAR MinorFunction,
+     IN POWER_STATE D_PowerState,
+-    IN PIRP S_Irp, // The S irp that caused us to request the power.
++    IN PVOID S_IrpArg, // The S irp that caused us to request the power.
+     IN PIO_STATUS_BLOCK IoStatus
+     )
+ {
++    PIRP S_Irp = (PIRP)S_IrpArg;
+     PDEVICE_EXTENSION   data;
+     PKEYBOARD_WORK_ITEM_DATA    itemData;
+ 
+diff --git a/drivers/input/mouclass/mouclass.c b/drivers/input/mouclass/mouclass.c
+index d4bca6a6b93f38fc84b189abad19b3115ad7acc4..236107e4da67d030cd4698f65fc8eb9de0e02d22 100644
+--- a/drivers/input/mouclass/mouclass.c
++++ b/drivers/input/mouclass/mouclass.c
+@@ -4830,7 +4830,7 @@ MouseClassEnableGlobalPort(
+ 
+ NTSTATUS
+ MouseClassPlugPlayNotification(
+-    IN PTARGET_DEVICE_REMOVAL_NOTIFICATION NotificationStructure,
++    IN PVOID NotificationStructureArg,
+     IN PDEVICE_EXTENSION Port
+     )
+ /*++
+@@ -4853,6 +4853,7 @@ Return Value:
+ 
+ --*/
+ {
++    PTARGET_DEVICE_REMOVAL_NOTIFICATION NotificationStructure = (PTARGET_DEVICE_REMOVAL_NOTIFICATION)NotificationStructureArg;
+     NTSTATUS    status = STATUS_SUCCESS;
+     PVOID       notify = NULL;
+ 
+@@ -5615,10 +5616,11 @@ MouseClassPoRequestComplete (
+     IN PDEVICE_OBJECT DeviceObject,
+     IN UCHAR MinorFunction,
+     IN POWER_STATE D_PowerState,
+-    IN PIRP S_Irp, // The S irp that caused us to request the power.
++    IN PVOID S_IrpArg, // The S irp that caused us to request the power.
+     IN PIO_STATUS_BLOCK IoStatus
+     )
+ {
++    PIRP S_Irp = (PIRP)S_IrpArg;
+     PDEVICE_EXTENSION   data;
+     PMOUSE_WORK_ITEM_DATA   itemData;
+ 
+diff --git a/drivers/storage/ramdisk/ramdisk.c b/drivers/storage/ramdisk/ramdisk.c
+index 3f2469d5d228be60b284c1d9b6792fb3db63265a..9993dab019264617d23d943b90d1e2180c517c20 100644
+--- a/drivers/storage/ramdisk/ramdisk.c
++++ b/drivers/storage/ramdisk/ramdisk.c
+@@ -744,7 +744,7 @@ Return Value:
+                 //
+ 
+                 originalDataBufferOffset = (ULONG)(originalDataBuffer -
+-                                            (PCHAR)MmGetMdlVirtualAddress( irp->MdlAddress ));
++                                            (PUCHAR)MmGetMdlVirtualAddress( irp->MdlAddress ));
+                 mappedDataBuffer = systemAddress + originalDataBufferOffset;
+                 srb->DataBuffer = mappedDataBuffer;
+ 

@@ -12,6 +12,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shell32"))
+from shell_inputs import stage_shell_inputs
+
 MOD_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = MOD_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -102,6 +106,8 @@ def qflags(flags: list[str]) -> str:
 
 def write_if_changed(path: Path, text: str) -> None:
 	path.parent.mkdir(parents=True, exist_ok=True)
+	if path.is_symlink():
+		path.unlink()
 	if path.exists() and path.read_text(errors="replace") == text:
 		return
 	path.write_text(text)
@@ -261,7 +267,7 @@ def generate_rc_inputs() -> None:
 			raise SystemExit("midl failed for brdispp.idl")
 
 
-def stage_headers() -> None:
+def stage_headers() -> dict[Path, Path]:
 	INC_DIR.mkdir(parents=True, exist_ok=True)
 	STUBS_DIR.mkdir(parents=True, exist_ok=True)
 	header_index: dict[str, Path] = {}
@@ -290,130 +296,10 @@ def stage_headers() -> None:
 					if "/" in ref:
 						continue
 					target = header_index.get(ref.lower())
-					if target and target.name != ref:
+					if target and target.name != ref and ref != "AtlMisc.h":
 						write_if_changed(INC_DIR / ref, f'#include "{target}"\n')
 
-	# Patch WTL10 atlmisc.h for MSVC6 for-loop scope
-	atlmisc = (XP_ROOT / "public/sdk/inc/wtl10/atlmisc.h").read_text(errors="replace")
-	atlmisc = atlmisc.replace(
-		"\tfor(int i = nChar; i > 0; i--)",
-		"\tint i;\n\tfor(i = nChar; i > 0; i--)",
-	)
-	atlmisc = atlmisc.replace(
-		"\t\tfor(int i = 0; i < cchLen - 1; i++)",
-		"\t\tint i;\n\t\tfor(i = 0; i < cchLen - 1; i++)",
-	)
-	write_if_changed(INC_DIR / "atlmisc.h", atlmisc)
-	write_if_changed(INC_DIR / "AtlMisc.h", f'#include "{(INC_DIR / "atlmisc.h").resolve()}"\n')
-
-	# Patch shell/inc/cfdefs.h (member-function pointers require &)
-	cfdefs = (SHELL_ROOT / "inc/cfdefs.h").read_text(errors="replace")
-	for fn in ("QueryInterface", "AddRef", "Release", "CreateInstance", "LockServer"):
-		cfdefs = cfdefs.replace(f"    CClassFactory::{fn}", f"    &CClassFactory::{fn}")
-	write_if_changed(INC_DIR / "cfdefs.h", cfdefs)
-
-	# Patch shell/inc/droptgt.h (friend declaration cannot carry default arg; declare at namespace scope inside guard)
-	droptgt = (SHELL_ROOT / "inc/droptgt.h").read_text(errors="replace")
-	droptgt = droptgt.replace("IDropTarget* pdt3 = NULL);", "IDropTarget* pdt3);")
-	droptgt = droptgt.replace(
-		"#endif // _DROPTGT_H_",
-		"IDropTarget* DropTargetWrap_CreateInstance(IDropTarget* pdtPrimary, IDropTarget* pdtSecondary, HWND hwnd, IDropTarget* pdt3 = NULL);\n#endif // _DROPTGT_H_",
-	)
-	write_if_changed(INC_DIR / "droptgt.h", droptgt)
-
-	# shobjidlp.h -> shobjidl.h + internal FCW_* constants from shobjidl.idl
-	write_if_changed(
-		INC_DIR / "shobjidlp.h",
-		"#include <shobjidl.h>\n"
-		"#ifndef FCW_VIEW\n"
-		"#define FCW_VIEW        0x0004\n"
-		"#define FCW_BROWSER     0x0005\n"
-		"#define FCW_MENUBAR     0x0007\n"
-		"#define FCW_ADDRESSBAR  0x0009\n"
-		"#define FCW_TOOLBAND    0x000a\n"
-		"#define FCW_LINKSBAR    0x000b\n"
-		"#endif\n",
-	)
-
-	# Avoid iepriv.h coclass TrackShellMenu colliding with legacy TrackShellMenu() function
-	iepriv = (XP_ROOT / "public/internal/shell/inc/iepriv.h").read_text(errors="replace")
-	iepriv = iepriv.replace("typedef class TrackShellMenu TrackShellMenu;", "typedef class TrackShellMenu TrackShellMenu_CoClass;")
-	write_if_changed(INC_DIR / "iepriv.h", iepriv)
-
-	# Namespace-scope forward decls for MSVC6 friend-injected functions
-	autocomp_h = (BUI_SRC / "autocomp.h").read_text(errors="replace")
-	autocomp_h = autocomp_h.replace(
-		"class CACString* CreateACString(LPCWSTR pszStr);",
-		"class CACString* CreateACString(LPCWSTR pszStr);\nclass CACString* CreateACString(LPCWSTR pszStr, int iIgnore, ULONG ulSortIndex);",
-	)
-	write_if_changed(INC_DIR / "autocomp.h", autocomp_h)
-
-	mbbehave_h = (BUI_SRC / "mbbehave.h").read_text(errors="replace")
-	mbbehave_h += "\nclass CMediaBehavior;\nclass CMediaBand;\nCMediaBehavior* CMediaBehavior_CreateInstance(CMediaBand* pHost);\n"
-	write_if_changed(INC_DIR / "mbbehave.h", mbbehave_h)
-
-	isfband_h = (BUI_SRC / "legacy/isfband.h").read_text(errors="replace")
-	isfband_h += "\nCISFBand * CISFBand_CreateEx(IShellFolder * psf, LPCITEMIDLIST pidl);\n"
-	write_if_changed(INC_DIR / "isfband.h", isfband_h)
-
-	regdb_h = (BUI_SRC / "emclient/regdb.h").read_text(errors="replace")
-	regdb_h += "\nCEMDBLog *CEMDBLog_Create();\n"
-	write_if_changed(INC_DIR / "regdb.h", regdb_h)
-
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
-	for rel, reps in [
-		("aclmru.cpp", [("HRESULT CACLMRU_CreateInstance(IUnknown *punkOuter, IUnknown **ppunk, LPCOBJECTINFO poi)\n{",
-			"HRESULT CACLMRU_CreateInstance(IUnknown *punkOuter, IUnknown **ppunk, LPCOBJECTINFO poi, LPCTSTR pszMRU);\nHRESULT CACLMRU_CreateInstance(IUnknown *punkOuter, IUnknown **ppunk, LPCOBJECTINFO poi)\n{")]),
-		("commonsb.cpp", [("    for (i=0; i < _GetToolbarCount(); i++)", "    for (int i=0; i < _GetToolbarCount(); i++)")]),
-		("itbar.cpp", [
-			("        nIndex = DSA_AppendItem(_hdsaTBBMPs, &tbl);", "        int nIndex = DSA_AppendItem(_hdsaTBBMPs, &tbl);"),
-			("            for (j = cntButtons - 1; j >= 0; j--)", "            for (int j = cntButtons - 1; j >= 0; j--)"),
-		]),
-		("rgtreeop.cpp", [
-			("static const s_rgParts[]", "static const int s_rgParts[]"),
-			("static const s_rgStates[]", "static const int s_rgStates[]"),
-		]),
-		("mediaband.cpp", [
-			("CComVariant vtURL = _strLastUrl;", "CComVariant vtURL(_strLastUrl.m_str);"),
-			("CComVariant vtMime = _strLastMime;", "CComVariant vtMime(_strLastMime.m_str);"),
-			("(L'' ==", "(L'\\0' =="),
-			("pProxy = CMediaBehavior_CreateInstance(this);", "extern CMediaBehavior* CMediaBehavior_CreateInstance(CMediaBand* pHost); pProxy = CMediaBehavior_CreateInstance(this);"),
-		]),
-		("autocomp.cpp", [
-			("CACString* pStr = CreateACString(L\"\", 0, 0);", "extern CACString* CreateACString(LPCWSTR, int, ULONG); CACString* pStr = CreateACString(L\"\", 0, 0);"),
-		]),
-		("droptgt.cpp", [
-			('#include "..\\inc\\droptgt.h"', '#include "droptgt.h"'),
-			('#include "..\\inc\\droptgt.cpp"', f'#include "{(SHELL_ROOT / "inc/droptgt.cpp").resolve()}"'),
-		]),
-		("shbrows2.cpp", [
-			("    MENUHELPIDS sMenuHelpIDs = {\n        MH_ITEMS, MH_POPUPS,\n        0, NULL,        // Placeholder for specific menu \n        0, NULL         // This list must be NULL terminated \n    };",
-			 "    struct { UINT u1, u2; UINT_PTR u3, u4, u5, u6; } sMenuHelpIDsBuf = { MH_ITEMS, MH_POPUPS, 0, 0, 0, 0 };\n    MENUHELPIDS &sMenuHelpIDs = *(MENUHELPIDS *)&sMenuHelpIDsBuf;"),
-			("    if (v_InitMembers == CShellBrowser2::v_InitMembers)", "    if (1)"),
-		]),
-		("mbbehave.cpp", [
-			("CComQIPtr<ITIMEMediaElement, &IID_ITIMEMediaElement> pMediaElem = pMediaPlayer;",
-			 "CComQIPtr<ITIMEMediaElement, &IID_ITIMEMediaElement> pMediaElem(pMediaPlayer);"),
-		]),
-		("emclient/regdb.cpp", [("friend CGCTask *CGCTask_Create(CEMDBLog *that);", "friend CGCTask *CGCTask_Create(CEMDBLog *that);"), ("CGCTask *pTask = CGCTask_Create(this);", "extern CGCTask *CGCTask_Create(CEMDBLog *that); CGCTask *pTask = CGCTask_Create(this);")]),
-		("emclient/uemapp.cpp", [("hr = CUserAssist_CI2(pUnkOuter, &pua, poi);", "extern HRESULT CUserAssist_CI2(IUnknown*, IUnknown**, LPCOBJECTINFO); hr = CUserAssist_CI2(pUnkOuter, &pua, poi);")]),
-		("legacy/htmlbm.cpp", [
-			("                               DWORD dwItem,\n                               IRunnableTask ** ppTask);",
-			 "                               DWORD dwItem,\n                               const SIZE * prgSize,\n                               IRunnableTask ** ppTask);"),
-		]),
-		("legacy/menubar.cpp", [("static const iPosition[]", "static const int iPosition[]")]),
-		("legacy/menuisf.cpp", [("static dwBuildNumber =", "static DWORD dwBuildNumber =")]),
-		("legacy/mnfolder.cpp", [("    for (int i = 0; i < iCount; i++) {", "    int i;\n    for (i = 0; i < iCount; i++) {")]),
-	]:
-		src_p = resolve_ci(BUI_SRC / Path(rel).parent, Path(rel).name)
-		if not src_p:
-			raise FileNotFoundError(rel)
-		txt = src_p.read_text(errors="replace").replace("\r\n", "\n")
-		for old, new in reps:
-			assert old in txt, f"Patch target not found in {rel}: {old!r}"
-			txt = txt.replace(old, new)
-		out_p = PATCHED_DIR / rel.replace("/", "_")
-		write_if_changed(out_p, txt)
+	return stage_shell_inputs(BUILD_ROOT, XP_ROOT, MOD_DIR.name, INC_DIR, PATCHED_DIR, GEN_LOCAL_DIR)
 
 
 def build(clean: bool = False, jobs: int = 8) -> None:
@@ -424,7 +310,7 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 
 	pub_def, priv_def = generate_implibs()
 	generate_rc_inputs()
-	stage_headers()
+	patched = stage_headers()
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
 
 	base_inc = [
@@ -503,6 +389,11 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 		"",
 	]
 
+	# A changed header set can expose older files on the XP include path.
+	layout = esc(str(GEN_LOCAL_DIR / "shell-inputs.list"))
+	shell_layout = OUT_DIR / "components/shell32.layers"
+	if shell_layout.is_file():
+		layout += " " + esc(str(shell_layout))
 	direct_objs: list[Path] = []
 	archive_groups: dict[str, list[Path]] = {}
 
@@ -512,7 +403,7 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 			archive_groups.setdefault(archive, []).append(obj)
 		else:
 			direct_objs.append(obj)
-		ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(src))}")
+		ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(src))} | {layout}")
 		ninja.append(f"  extra = {extra}")
 
 	for group, sfile, bdir, xtra in [
@@ -525,11 +416,7 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 		for src in parse_sources(sfile, bdir):
 			if src.name.lower() == "unixstuff.cpp":
 				continue
-			rel_from_bui = str(src.relative_to(BUI_SRC)).replace("/", "_").lower()
-			for pf in PATCHED_DIR.iterdir():
-				if pf.name.lower() == rel_from_bui:
-					src = pf
-					break
+			src = patched.get(src.relative_to(BUI_SRC), src)
 			rule = "cc" if src.suffix.lower() == ".c" else "cxx"
 			add_obj(src, f"{group}_{src.stem.lower()}", rule, xtra, archive=None if group in ("srcc", "srccpp") else group)
 
@@ -545,46 +432,12 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 	env["WINEDEBUG"] = "-all"
 	env["WINEPATH"] = win_path(XP_ROOT / "tools/x86")
 	bui_manifest = GEN_LOCAL_DIR / "browseui.manifest"
-	write_if_changed(
-		bui_manifest,
-		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
-		'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\r\n'
-		'<assemblyIdentity\r\n'
-		'    name="Microsoft.Windows.Shell.browseui"\r\n'
-		'    processorArchitecture="ppc"\r\n'
-		'    version="5.1.0.0"\r\n'
-		'    type="win32"/>\r\n'
-		'<description>Windows Shell</description>\r\n'
-		'<dependency>\r\n'
-		'    <dependentAssembly>\r\n'
-		'        <assemblyIdentity\r\n'
-		'            type="win32"\r\n'
-		'            name="Microsoft.Windows.Common-Controls"\r\n'
-		'            version="6.0.0.0"\r\n'
-		'            processorArchitecture="ppc"\r\n'
-		'            publicKeyToken="6595b64144ccf1df"\r\n'
-		'            language="*"\r\n'
-		'        />\r\n'
-		'    </dependentAssembly>\r\n'
-		'</dependency>\r\n'
-		'</assembly>\r\n',
-	)
 	for rc_src, res_out, rc_wrap_name in [
 		(BUI_SRC / "browseui.rc", res_bui, "browseui_wrap.rc"),
 		(BUI_SRC / "browselc.rc", res_lc, "browselc_wrap.rc"),
 	]:
-		if not res_out.exists():
-			rc_wrap = GEN_LOCAL_DIR / rc_wrap_name
-			extra_manifest = '123 24 "browseui.manifest"\n' if rc_src.name == "browseui.rc" else ""
-			write_if_changed(
-				rc_wrap,
-				'#define SXS_ASSEMBLY_VERSION "5.1.0.0"\n'
-				'#define SXS_ASSEMBLY_NAME "Microsoft.Windows.Shell.browseui"\n'
-				'#include <shlobj.h>\n'
-				'#include <shlobjp.h>\n'
-				f'#include "{rc_src.name}"\n'
-				f'{extra_manifest}',
-			)
+		rc_wrap = GEN_LOCAL_DIR / rc_wrap_name
+		if not res_out.exists() or any(p.stat().st_mtime_ns > res_out.stat().st_mtime_ns for p in (rc_wrap, bui_manifest)):
 			rc_cmd = [
 				"wine", str(XP_ROOT / "tools/x86/rc.exe"), "/r",
 				"/dWINNT=1", "/d_M_PPC", "/d_PPC_=1", "/dWIN32=100", "/dUNICODE", "/d_UNICODE",
@@ -672,9 +525,14 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 
 def main() -> None:
 	ap = argparse.ArgumentParser()
-	ap.add_argument("--clean", action="store_true")
+	modes = ap.add_mutually_exclusive_group()
+	modes.add_argument("--clean", action="store_true")
+	modes.add_argument("--implibs-only", action="store_true", help="Prepare browseui and shdocvw import libraries for the first shell32 link")
 	ap.add_argument("-j", type=int, default=os.cpu_count() or 8)
 	args = ap.parse_args()
+	if args.implibs_only:
+		generate_implibs()
+		return
 	build(args.clean, args.j)
 
 

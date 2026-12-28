@@ -1,0 +1,64 @@
+Align character types and exception handling declarations with the PowerPC ABI
+and Clang.
+
+diff --git a/base/crts/crtw32/eh/frame.cpp b/base/crts/crtw32/eh/frame.cpp
+index f0629b08f5a9ccf9ad41c5f6c10f1d4593cd415f..8dc4c31b476f876d314ed064ce9b413543ecde07 100644
+--- a/base/crts/crtw32/eh/frame.cpp
++++ b/base/crts/crtw32/eh/frame.cpp
+@@ -1711,7 +1711,7 @@ bool __uncaught_exception()
+ }
+ 
+ 
+-#if !defined(_M_IA64) && !defined(_M_AMD64) // Enable&fix for IA64 when COM+ C++ EH support available there
++#if !defined(_M_IA64) && !defined(_M_AMD64) && !defined(_M_PPC) // Enable&fix for IA64 when COM+ C++ EH support available there
+ 
+ ////////////////////////////////////////////////////////////////////////////////
+ // Model of C++ eh in COM+
+diff --git a/base/crts/crtw32/h/ehassert.h b/base/crts/crtw32/h/ehassert.h
+index 9142ecc6260d8966e2b1bac7c1ed05713752c6b3..8bf6857745008d5ceea7d5658b99c461d1a44f8c 100644
+--- a/base/crts/crtw32/h/ehassert.h
++++ b/base/crts/crtw32/h/ehassert.h
+@@ -70,7 +70,7 @@ int __cdecl dprintf( char *, ... );
+ // Disable dprintf output
+ #define dprintf
+ 
+-#define DASSERT(c)  ((c)?0:_inconsistency())
++#define DASSERT(c)  ((c)?(void)0:_inconsistency())
+ #define DEXPECT(c)  (c)
+ 
+ #endif
+diff --git a/base/crts/crtw32/h/tchar.h b/base/crts/crtw32/h/tchar.h
+index 4345ac1497a479375189f2bbcf82ae280613cec6..e7193fa39b7ad02f97d9708f9f336e0c9a03e6ff 100644
+--- a/base/crts/crtw32/h/tchar.h
++++ b/base/crts/crtw32/h/tchar.h
+@@ -773,7 +773,7 @@ extern "C" {
+ 
+ #ifndef __TCHAR_DEFINED
+ typedef char            _TCHAR;
+-typedef signed char     _TSCHAR;
++typedef char            _TSCHAR;
+ typedef unsigned char   _TUCHAR;
+ typedef unsigned char   _TXCHAR;
+ typedef unsigned int    _TINT;
+@@ -1017,7 +1017,7 @@ __inline _UI _tcsnextc(_CPC _s1) {_UI _n=0; if (_ismbblead((_UI)*(_PUC)_s1)) {_n
+ 
+ #ifndef __TCHAR_DEFINED
+ typedef char            _TCHAR;
+-typedef signed char     _TSCHAR;
++typedef char            _TSCHAR;
+ typedef unsigned char   _TUCHAR;
+ typedef char            _TXCHAR;
+ typedef int             _TINT;
+diff --git a/base/crts/crtw32/misc/inithelp.c b/base/crts/crtw32/misc/inithelp.c
+index c81974388e084a8ba2738d3abbbbdce069b4b223..888641f6ce5babe213b732160a35ab15acb14f4f 100644
+--- a/base/crts/crtw32/misc/inithelp.c
++++ b/base/crts/crtw32/misc/inithelp.c
+@@ -149,7 +149,7 @@ error:
+             /* assume GetLocaleInfoW returns valid ASCII integer in wcstr format */
+             for (i = 0; i < INT_CHAR_CNT; i++)
+             {
+-                if (isdigit(((unsigned char)c = (unsigned char)wcbuffer[i])))
++                if (isdigit((unsigned char)(c = (char)(unsigned char)wcbuffer[i])))
+                     *(unsigned char *)charaddress = (unsigned char)(10 * (int)(*charaddress) + (c - '0'));
+                 else
+                     break;

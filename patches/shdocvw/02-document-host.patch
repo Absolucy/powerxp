@@ -1,0 +1,439 @@
+diff --git a/shell/shdocvw/basesb.cpp b/shell/shdocvw/basesb.cpp
+index 744b21b1fb47248fbc6f3415763298280c2e23c4..e925ca8b8cd7d1c9930ebc72035763711eeb7ace 100644
+--- a/shell/shdocvw/basesb.cpp
++++ b/shell/shdocvw/basesb.cpp
+@@ -6734,7 +6734,7 @@ HRESULT CBaseBrowser2::QueryService(REFGUID guidService, REFIID riid, void **ppv
+             if (!_pToolbarExt)
+             {
+                 IUnknown* punk;
+-                if (SUCCEEDED(CBrowserExtension_CreateInstance(NULL, &punk, NULL)))
++                extern HRESULT CBrowserExtension_CreateInstance(IUnknown*, IUnknown**, LPCOBJECTINFO); if (SUCCEEDED(CBrowserExtension_CreateInstance(NULL, &punk, NULL)))
+                 {
+                     IUnknown_SetSite(punk, _psbOuter);
+                     punk->QueryInterface(IID_PPV_ARG(IToolbarExt, &_pToolbarExt));
+@@ -7264,7 +7264,7 @@ HRESULT CBaseBrowser2::OnHttpEquiv(IShellView* psv, BOOL fDone, VARIANT *pvararg
+         LPARAM  lParam;
+     } HTTPEQUIVHANDLER;
+ 
+-    const static HTTPEQUIVHANDLER HandlerList[] = {
++    extern HRESULT _HandlePICS(HWND, LPWSTR, LPWSTR, CBaseBrowser2 *, BOOL, LPARAM); const static HTTPEQUIVHANDLER HandlerList[] = {
+                                            {L"PICS-Label",  _HandlePICS,            0},
+                                            };
+     DWORD   i = 0;
+diff --git a/shell/shdocvw/dhuihand.cpp b/shell/shdocvw/dhuihand.cpp
+index adbef218fe800a7cdb3d91867ec1948987fec181..d0743bb72f978cdce7fc065e2bec8796e574cefb 100644
+--- a/shell/shdocvw/dhuihand.cpp
++++ b/shell/shdocvw/dhuihand.cpp
+@@ -47,6 +47,7 @@
+ //
+ //  Page Range structure for PrintDlgEx.
+ //
++#if 0
+ typedef struct tagPRINTPAGERANGE {
+    DWORD  nFromPage;
+    DWORD  nToPage;
+@@ -105,6 +106,7 @@ typedef struct tagPDEXW {
+    DWORD                 nStartPage;           // start page id
+    DWORD                 dwResultAction;       // result action if S_OK is returned
+ } PRINTDLGEXW, *LPPRINTDLGEXW;
++#endif
+ #ifdef UNICODE
+ typedef PRINTDLGEXW PRINTDLGEX;
+ typedef LPPRINTDLGEXW LPPRINTDLGEX;
+@@ -335,15 +337,15 @@ GetHelpFile(int iCtrlID, DWORD * adw)
+         if (ctrlid == iCtrlID)
+         {
+             //TraceTag((tagContextHelp, "for ctrl=%d, topic=%d", ctrlid, helpid));
+-            return (helpid < 50000) ? TEXT("windows.hlp") : TEXT("iexplore.hlp");
++            return (LPTSTR)((helpid < 50000) ? TEXT("windows.hlp") : TEXT("iexplore.hlp"));
+         }
+ 
+         adw += 2;
+     }
+-    return TEXT("windows.hlp");
++    return (LPTSTR)TEXT("windows.hlp");
+ }
+ 
+-GetInterfaceFromClientSite(IUnknown *pUnk, REFIID riid, void ** ppv)
++HRESULT GetInterfaceFromClientSite(IUnknown *pUnk, REFIID riid, void ** ppv)
+ {
+     HRESULT               hr;
+     IOleObject          * pOleObject = NULL;
+@@ -515,7 +517,7 @@ GetParamsFromEvent(
+         goto Cleanup;
+     }
+ 
+-    for (i=0; i<cExpandos; i++)
++    for (int i=0; i<cExpandos; i++)
+     {
+         VariantInit(aVariant+i);
+         aDispid[i] = DISPID_UNKNOWN;
+@@ -525,7 +527,7 @@ GetParamsFromEvent(
+     if (hr)
+         goto Cleanup;
+ 
+-    for (i=0; i<cExpandos; i++)
++    for (int i=0; i<cExpandos; i++)
+     {
+         hr = pDispatchEx->GetDispID(
+             aExpandos[i].name,
+@@ -538,7 +540,7 @@ GetParamsFromEvent(
+             aDispid[i],
+             LOCALE_USER_DEFAULT,
+             DISPATCH_PROPERTYGET,
+-            (DISPPARAMS *)&g_dispparamsNoArgs,
++            (DISPPARAMS *)&c_dispparamsNoArgs,
+             aVariant+i,
+             NULL,
+             NULL);
+@@ -1387,7 +1389,7 @@ void CDocHostUIHandler::ShowErrorDialog(VARIANTARG *pvarargIn, VARIANTARG *pvara
+     if (hr)
+         goto Cleanup;
+ 
+-    hr = MLBuildResURLWrap(TEXT("shdoclc.dll"),
++    hr = MLBuildResURLWrap((LPTSTR)TEXT("shdoclc.dll"),
+                            HINST_THISDLL,
+                            ML_CROSSCODEPAGE,
+                            TEXT("error.dlg"),
+@@ -1546,7 +1548,7 @@ Cleanup:
+     V_VT(pvarargOut) = VT_I4;
+     V_I4(pvarargOut) = (LONG)plResult;
+ 
+-    for (i=0; i<cExpandos; i++)
++    for (int i=0; i<cExpandos; i++)
+         VariantClear(&aVariant[i]);
+ 
+     ATOMICRELEASE(pEventObj);
+@@ -1658,10 +1660,10 @@ CDocHostUIHandler::ShowFindDialog(VARIANTARG *pvarargIn, VARIANTARG *pvarargOut,
+ 
+                             TCHAR   szResURL[MAX_URL_STRING];
+ 
+-                            if (SUCCEEDED(MLBuildResURLWrap(TEXT("shdoclc.dll"),
++                            if (SUCCEEDED(MLBuildResURLWrap((LPTSTR)TEXT("shdoclc.dll"),
+                                                             HINST_THISDLL,
+                                                             ML_CROSSCODEPAGE,
+-                                                            (dwflags ? TEXT("bidifind.dlg") : TEXT("find.dlg")),
++                                                            (LPTSTR)(dwflags ? TEXT("bidifind.dlg") : TEXT("find.dlg")),
+                                                             szResURL,
+                                                             ARRAYSIZE(szResURL),
+                                                             TEXT("shdocvw.dll"))))
+@@ -1880,7 +1882,7 @@ static const SExpandoInfo s_aPagesetupExpandos[] =
+     int                             i;
+     ULONG_PTR uCookie = 0;
+ 
+-    for (i=0; i<cExpandos; i++)
++    for (int i=0; i<cExpandos; i++)
+         VariantInit(aVariant+i);
+ 
+     ASSERT(pvarargIn && (V_VT(pvarargIn) == VT_UNKNOWN));
+@@ -1961,7 +1963,7 @@ Cleanup:
+         SHDeactivateContext(uCookie);
+     }
+ 
+-    for (i=0; i<cExpandos; i++)
++    for (int i=0; i<cExpandos; i++)
+         VariantClear(&aVariant[i]);
+ 
+     if (pvarargOut)
+@@ -2698,7 +2700,7 @@ Cleanup:
+     if (pprintdlg)
+         MLFreeLibrary(pprintdlg->hInstance);
+ 
+-    for (i=0; i<cExpandos; i++)
++    for (int i=0; i<cExpandos; i++)
+         VariantClear(&aVariant[i]);
+ 
+     if (pvarargOut)
+@@ -2962,7 +2964,7 @@ Cleanup:
+     if (pvarargOut)
+         VariantInit(pvarargOut);
+ 
+-    for (i=0; i<cExpandos; i++)
++    for (int i=0; i<cExpandos; i++)
+         VariantClear(&aVariant[i]);
+ 
+     ATOMICRELEASE(pEventObj);
+@@ -3087,7 +3089,7 @@ HRESULT CDocHostUIHandler::ClsidToMoniker(VARIANTARG *pvarargIn, VARIANTARG *pva
+                        szResURL,
+                        ARRAYSIZE(szResURL));
+ #else
+-            hr = MLBuildResURLWrap(TEXT("shdoclc.dll"),
++            hr = MLBuildResURLWrap((LPTSTR)TEXT("shdoclc.dll"),
+                        HINST_THISDLL,
+                        ML_CROSSCODEPAGE,
+                        phtmlentry->ach,
+@@ -3218,7 +3220,7 @@ IMoniker * GetTemplateMoniker(VARIANT varUrl)
+     {
+         TCHAR   szResURL[MAX_URL_STRING];
+ 
+-        hr = MLBuildResURLWrap(TEXT("shdoclc.dll"),
++        hr = MLBuildResURLWrap((LPTSTR)TEXT("shdoclc.dll"),
+                                HINST_THISDLL,
+                                ML_CROSSCODEPAGE,
+                                TEXT("preview.dlg"),
+@@ -3713,7 +3715,7 @@ CDocHostUIHandler::DoTemplatePageSetup(VARIANTARG *pvarargIn)
+                             s_aPrintTemplateExpandos);
+ 
+     // get the resource URL
+-    hr = MLBuildResURLWrap(TEXT("shdoclc.dll"),
++    hr = MLBuildResURLWrap((LPTSTR)TEXT("shdoclc.dll"),
+                            HINST_THISDLL,
+                            ML_CROSSCODEPAGE,
+                            TEXT("pstemplate.dlg"),
+diff --git a/shell/shdocvw/dochost.cpp b/shell/shdocvw/dochost.cpp
+index 1060397dc025b46bba0abaf28334e8fd66d6718a..535c0b9906498a34da5c1eff9d603adc02595f79 100644
+--- a/shell/shdocvw/dochost.cpp
++++ b/shell/shdocvw/dochost.cpp
+@@ -121,7 +121,7 @@ static const GUID CLSID_JITWMP8 = { 0x6BF52A52, 0x394A, 0x11d3, 0xb1, 0x53, 0x00
+ #endif /* UNIX */
+ 
+ EXTERN_C const GUID IID_IDocHostObject  = {0x67431840L, 0xC511, 0x11CF, 0x89, 0xA9, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29};
+-EXTERN_C const GUID IID_IMimeInfo       = {0xF77459A0L, 0xBF9A, 0x11cf, 0xBA, 0x4E, 0x00, 0xC0, 0x4F, 0xD7, 0x08, 0x16};
++EXTERN_C const GUID IID_IMimeInfo;
+ EXTERN_C const GUID IID_IsPicsBrowser   = {0xF114C2C0L, 0x90BE, 0x11D0, 0x83, 0xB1, 0x00, 0xC0, 0x4F, 0xD7, 0x05, 0xB2};
+ 
+ #include <shlwapi.h>
+@@ -992,7 +992,7 @@ void CDocObjectHost::_MarkDefaultButtons(PTBBUTTON tbStd)
+     ASSERT(tbStd[9].idCommand == DVIDM_ENCODING);
+     ASSERT(tbStd[10].idCommand == DVIDM_PRINTPREVIEW);
+ 
+-    for (i = 6; i <= 10; i++)
++    for (int i = 6; i <= 10; i++)
+         tbStd[i].fsState = SHBtnStateFromRestriction(dwRest[i], tbStd[i].fsState | TBSTATE_HIDDEN);
+ 
+     ASSERT(tbStd[0].idCommand == DVIDM_SHOWTOOLS);
+@@ -2284,7 +2284,7 @@ HRESULT GetAmbientBoolProp(IExpDispSupport* peds, DISPID dispid, BOOL *pb)
+     // Assume failure
+     *pb = FALSE;
+ 
+-    HRESULT hres = peds->OnInvoke(dispid, IID_NULL, NULL, DISPATCH_PROPERTYGET, (DISPPARAMS *)&g_dispparamsNoArgs, &var, NULL, NULL);
++    HRESULT hres = peds->OnInvoke(dispid, IID_NULL, NULL, DISPATCH_PROPERTYGET, (DISPPARAMS *)&c_dispparamsNoArgs, &var, NULL, NULL);
+     if (SUCCEEDED(hres))
+     {
+         // VB returns success with VT_EMPTY, so we can't assert here
+@@ -11797,7 +11797,7 @@ HRESULT CDocObjectHost::_OnChangedReadyState()
+         EXCEPINFO exInfo;
+ 
+         va.vt = 0;
+-        if (EVAL(SUCCEEDED(p_idispatch->Invoke( DISPID_READYSTATE, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_PROPERTYGET, (DISPPARAMS *)&g_dispparamsNoArgs, &va, &exInfo, NULL))
++        if (EVAL(SUCCEEDED(p_idispatch->Invoke( DISPID_READYSTATE, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_PROPERTYGET, (DISPPARAMS *)&c_dispparamsNoArgs, &va, &exInfo, NULL))
+           && va.vt == VT_I4))
+         {
+             _OnReadyState(va.lVal);
+@@ -11954,7 +11954,7 @@ BOOL CDocObjectHost::_SetUpTransitionCapability(BOOL fWindowOpen /* = FALSE */)
+         VARIANTARG va;
+         EXCEPINFO exInfo;
+ 
+-        if (SUCCEEDED(p_idispatch->Invoke( DISPID_READYSTATE, IID_NULL, LOCALE_USER_DEFAULT,  DISPATCH_PROPERTYGET, (DISPPARAMS *)&g_dispparamsNoArgs, &va, &exInfo, NULL)))
++        if (SUCCEEDED(p_idispatch->Invoke( DISPID_READYSTATE, IID_NULL, LOCALE_USER_DEFAULT,  DISPATCH_PROPERTYGET, (DISPPARAMS *)&c_dispparamsNoArgs, &va, &exInfo, NULL)))
+         {
+             if ((va.vt == VT_I4) && (va.lVal < READYSTATE_COMPLETE))
+             {
+@@ -12219,7 +12219,7 @@ UINT SHIEErrorMsgBox(IShellBrowser* psb,
+     // NOTES: This table of error code will be mapped to (IDS_ERRMSG_FIRST +
+     //  offset) and we MLLoadString it.
+     //
+-    const static c_ahres[] = {
++    const static HRESULT c_ahres[] = {
+         HRESULT_FROM_WIN32(ERROR_INTERNET_INVALID_URL),
+         HRESULT_FROM_WIN32(ERROR_INTERNET_NAME_NOT_RESOLVED),
+         INET_E_UNKNOWN_PROTOCOL,
+@@ -12227,7 +12227,8 @@ UINT SHIEErrorMsgBox(IShellBrowser* psb,
+         INET_E_DATA_NOT_AVAILABLE,
+     };
+ 
+-    for (int i=0; i<ARRAYSIZE(c_ahres); i++) {
++    int i;
++    for (i=0; i<ARRAYSIZE(c_ahres); i++) {
+         if (c_ahres[i]==hrError) {
+             MLLoadString(IDS_ERRMSG_FIRST+i, szMsg, ARRAYSIZE(szMsg));
+             break;
+diff --git a/shell/shdocvw/dochostbsc.cpp b/shell/shdocvw/dochostbsc.cpp
+index bda92c3bbf80a2bf51c4915378351d7b156df454..f7c7d9d199e90a807d9be03391b49e228c6a5b04 100644
+--- a/shell/shdocvw/dochostbsc.cpp
++++ b/shell/shdocvw/dochostbsc.cpp
+@@ -40,7 +40,7 @@
+ 
+ #define DO_SEARCH_ON_STATUSCODE(x) ((x == 0) || (x == HTTP_STATUS_BAD_GATEWAY) || (x == HTTP_STATUS_GATEWAY_TIMEOUT))
+ 
+-const static c_aidRes[] = {
++const static UINT c_aidRes[] = {
+     IDI_STATE_NORMAL,          // 0
+     IDI_STATE_FINDINGRESOURCE, // BINDSTATUS_FINDINGRESOURCE
+     IDI_STATE_FINDINGRESOURCE, // BINDSTATUS_CONNECTING
+@@ -103,7 +103,8 @@ BOOL IsErrorHandled(DWORD dwError)
+ {
+     BOOL fRet = FALSE;
+ 
+-    for (int i = 0; i < ARRAYSIZE(c_aErrorUrls); i++)
++    int i;
++    for (i = 0; i < ARRAYSIZE(c_aErrorUrls); i++)
+     {
+         if (dwError == c_aErrorUrls[i].dwError)
+         {
+@@ -381,7 +382,8 @@ HRESULT GetSearchKeys(IServiceProvider * psp, LPDWORD pdwSearchStyle, LPDWORD pd
+ 
+ int EUIndexFromError(DWORD dwError)
+ {
+-    for (int i = 0; i < ARRAYSIZE(c_aErrorUrls); i++)
++    int i;
++    for (i = 0; i < ARRAYSIZE(c_aErrorUrls); i++)
+     {
+         if (dwError == c_aErrorUrls[i].dwError)
+             break;
+@@ -427,7 +429,8 @@ BOOL IsErrorUrl(LPCWSTR pwszDisplayName)
+         //
+         // Check each url in order.
+         //
+-        for (int i = 0; i < ARRAYSIZE(c_aErrorUrls); i++)
++        int i;
++    for (i = 0; i < ARRAYSIZE(c_aErrorUrls); i++)
+         {
+             if (0 == StrCmpN(szDisplayName + iResStart, c_aErrorUrls[i].pszUrl,
+                              lstrlen(c_aErrorUrls[i].pszUrl)))
+diff --git a/shell/shdocvw/download.cpp b/shell/shdocvw/download.cpp
+index c469878771d960f0b1c0aae9a5c5c6bf69573750..11598de685954b626284f4b4e401c4f0ba8c95f1 100644
+--- a/shell/shdocvw/download.cpp
++++ b/shell/shdocvw/download.cpp
+@@ -423,7 +423,7 @@ BOOL SetExemptDelta(LPCTSTR pszURL, DWORD dwExemptDelta)
+ 
+ INT_PTR CALLBACK DownloadDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
+ {
+-    static fInBrowseDir = FALSE;
++    static BOOL fInBrowseDir = FALSE;
+     CDownload* pdld = (CDownload*) GetWindowLongPtr(hDlg, DWLP_USER);
+     DWORD dwExStyle = 0;
+     TCHAR szURL[MAX_URL_STRING];    // make copies since EndDialog will delete CDownload obj
+diff --git a/shell/shdocvw/droptgt.cpp b/shell/shdocvw/droptgt.cpp
+index 4f31a451065781d1b7c8154ba14ec644e4a05c0c..0d52b19af4c99452f64e76ef2c13edd4193b0dcc 100644
+--- a/shell/shdocvw/droptgt.cpp
++++ b/shell/shdocvw/droptgt.cpp
+@@ -1,4 +1,4 @@
+ #include "priv.h"
+-#include "..\inc\droptgt.h"
++#include "droptgt.h"
+ 
+-#include "..\inc\droptgt.cpp"
++#include "../inc/droptgt.cpp"
+diff --git a/shell/shdocvw/hlframe.cpp b/shell/shdocvw/hlframe.cpp
+index 576b5f5d0ecd0db6bd36dd75e4ba3a9c081a1b9f..2b2d755ddb0a5904838e628d2fb194b3ff4453b0 100644
+--- a/shell/shdocvw/hlframe.cpp
++++ b/shell/shdocvw/hlframe.cpp
+@@ -1050,7 +1050,7 @@ HRESULT CIEFrameAuto::_JumpTo(IBindCtx *pbc, LPWSTR pszLocation, DWORD grfHLNF,
+                     if (hwnd)
+                     {
+                         FireEvent_NewWindow(_GetOuter(), hwnd, pidl,pszLocation,0,
+-                            StrCmpI(szFrameName, TEXT("_blank")) ? szFrameName : TEXT(""),  // Target frame name
++                            (LPTSTR)(StrCmpI(szFrameName, TEXT("_blank")) ? szFrameName : TEXT("")),  // Target frame name
+                             pPostData,cbPostData,pszHeaders,&fProcessed);
+                     }
+                 }
+diff --git a/shell/shdocvw/iforms.cpp b/shell/shdocvw/iforms.cpp
+index 53ef921eb442e543e687509da29f09a4eb223edb..6d2480052d9a3ecdb6ba69e243f5e9d541d3e60e 100644
+--- a/shell/shdocvw/iforms.cpp
++++ b/shell/shdocvw/iforms.cpp
+@@ -4,7 +4,7 @@
+ #include <iehelpid.h>
+ #include <pstore.h>
+ #include "hlframe.h"
+-#include "iformsp.h"
++#include <iformsp.h>
+ #include "shldisp.h"
+ #include "opsprof.h"
+ #include "resource.h"
+@@ -537,7 +537,8 @@ HRESULT CIntelliForms::UnInit()
+         IHTMLElement2 *pEle2;
+         EVENTS events[] = { EVENT_SUBMIT };
+ 
+-        for (int i=DPA_GetPtrCount(m_hdpaForms)-1; i>=0; i--)
++        int i;
++        for (i=DPA_GetPtrCount(m_hdpaForms)-1; i>=0; i--)
+         {
+             ((IHTMLFormElement *)(DPA_FastGetPtr(m_hdpaForms, i)))->QueryInterface(IID_IHTMLElement2, (void **)&pEle2);
+             m_pSink->UnSinkEvents(pEle2, ARRAYSIZE(events), events);
+@@ -1248,7 +1249,8 @@ HRESULT CIntelliForms::HandleFormSubmit(IHTMLFormElement *pForm)
+ 
+             // Go through list of 'changed' elements and save their values
+             //  make sure we loop backwards since we nuke elements as we find them
+-            for (int i=DPA_GetPtrCount(m_hdpaElements)-1; i>=0; i--)
++            int i;
++        for (i=DPA_GetPtrCount(m_hdpaElements)-1; i>=0; i--)
+             {
+                 IHTMLInputTextElement *pITE = ((IHTMLInputTextElement *)(DPA_FastGetPtr(m_hdpaElements, i)));
+ 
+@@ -1485,7 +1487,8 @@ LPCWSTR CIntelliForms::GetUrlHash()
+ 
+         if (m_pwszUrlHash)
+         {
+-            for (int i=0; i<ARRAYSIZE(bBuf); i++)
++            int i;
++            for (i=0; i<ARRAYSIZE(bBuf); i++)
+             {
+                 // Translate each char into 32-96 range
+                 ((LPWSTR)m_pwszUrlHash)[i] = (WCHAR)((bBuf[i] & 0x3F) + 0x20);
+@@ -2717,7 +2720,8 @@ HRESULT CIntelliForms::FindInElementList(IHTMLInputTextElement *pITE)
+ 
+     if (m_hdpaElements)
+     {
+-        for (int i=DPA_GetPtrCount(m_hdpaElements)-1; i>=0; i--)
++        int i;
++        for (i=DPA_GetPtrCount(m_hdpaElements)-1; i>=0; i--)
+         {
+             IUnknown *punk2;
+ 
+@@ -2747,7 +2751,8 @@ void CIntelliForms::FreeElementList()
+ {
+     if (m_hdpaElements)
+     {
+-        for (int i=DPA_GetPtrCount(m_hdpaElements)-1; i>=0; i--)
++        int i;
++        for (i=DPA_GetPtrCount(m_hdpaElements)-1; i>=0; i--)
+         {
+             ((IUnknown *)(DPA_FastGetPtr(m_hdpaElements, i)))->Release();
+         }
+@@ -2794,7 +2799,8 @@ HRESULT CIntelliForms::FindInFormList(IHTMLFormElement *pFormEle)
+ 
+     if (m_hdpaForms)
+     {
+-        for (int i=DPA_GetPtrCount(m_hdpaForms)-1; i>=0; i--)
++        int i;
++        for (i=DPA_GetPtrCount(m_hdpaForms)-1; i>=0; i--)
+         {
+             IUnknown *punk2;
+ 
+@@ -2824,7 +2830,8 @@ void CIntelliForms::FreeFormList()
+ {
+     if (m_hdpaForms)
+     {
+-        for (int i=DPA_GetPtrCount(m_hdpaForms)-1; i>=0; i--)
++        int i;
++        for (i=DPA_GetPtrCount(m_hdpaForms)-1; i>=0; i--)
+         {
+             ((IUnknown *)(DPA_FastGetPtr(m_hdpaForms, i)))->Release();
+         }
+diff --git a/shell/shdocvw/opsprof.cpp b/shell/shdocvw/opsprof.cpp
+index 0b2d55a9d3d940810f138ba937fdc14e4421e7dc..0301c0d7c68941c2508860a8485b04a900b4f3fd 100644
+--- a/shell/shdocvw/opsprof.cpp
++++ b/shell/shdocvw/opsprof.cpp
+@@ -4,7 +4,7 @@
+ 
+ #include "priv.h"
+ #include "sccls.h"
+-#include "hlframe.h"
++#include <hlframe.h>
+ #include "mshtmdid.h"
+ #include "wtypes.h"
+ 
+diff --git a/shell/shdocvw/packager.cpp b/shell/shdocvw/packager.cpp
+index de31748c7d4e9df8e004abb81cd7ff821de94437..e376586f04c9ffe7de1f3898b49ca1ab8eff9f53 100644
+--- a/shell/shdocvw/packager.cpp
++++ b/shell/shdocvw/packager.cpp
+@@ -26,7 +26,7 @@
+ 
+ #define DEFINE_STRING_CONSTANTS
+ #pragma warning( disable : 4207 ) 
+-#include "htmlstr.h"
++#include <htmlstr.h>
+ #pragma warning( default : 4207 )
+ 
+ const GUID CLSID_IMimeInternational =

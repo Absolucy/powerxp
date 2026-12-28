@@ -1,0 +1,247 @@
+Fix transport prototypes, reference binding and lock declarations for Clang.
+
+diff --git a/com/rpc/runtime/mtrt/binding.cxx b/com/rpc/runtime/mtrt/binding.cxx
+index 3b683336baf4a0cb3d6d16d9d7032fa90075116a..8d7ac6c6f16b16eb2753b42e2b62f979ae9f4b8d 100644
+--- a/com/rpc/runtime/mtrt/binding.cxx
++++ b/com/rpc/runtime/mtrt/binding.cxx
+@@ -1608,7 +1608,7 @@ Return Value:
+ }
+ 
+ 
+-DCE_BINDING::Compare (
++int DCE_BINDING::Compare (
+     IN DCE_BINDING * DceBinding,
+     OUT BOOL *fOnlyEndpointDiffers
+     )
+@@ -1671,7 +1671,7 @@ Return Value:
+     return(Result);
+ }
+ 
+-DCE_BINDING::CompareWithoutSecurityOptions (
++int DCE_BINDING::CompareWithoutSecurityOptions (
+     IN DCE_BINDING * DceBinding,
+     OUT BOOL *fOnlyEndpointDiffers
+     )
+diff --git a/com/rpc/runtime/mtrt/dgpkt.hxx b/com/rpc/runtime/mtrt/dgpkt.hxx
+index c62012765e83cae30011794f919cd2cbcd7e3ffc..5d4492141202c1ea7d0342f1e499c3ad9fbb236d 100644
+--- a/com/rpc/runtime/mtrt/dgpkt.hxx
++++ b/com/rpc/runtime/mtrt/dgpkt.hxx
+@@ -564,8 +564,7 @@ public:
+ 
+     void
+     operator delete(
+-        void PAPI * UserBuffer,
+-        size_t ObjectSize
++        void PAPI * UserBuffer
+         );
+ 
+     static PDG_PACKET
+@@ -732,8 +731,7 @@ Return Value:
+ 
+ inline void
+ DG_PACKET::operator delete(
+-    void PAPI * UserBuffer,
+-    size_t ObjectSize
++    void PAPI * UserBuffer
+     )
+ {
+     RpcFreeBuffer(UserBuffer);
+diff --git a/com/rpc/runtime/mtrt/eeinfo.cxx b/com/rpc/runtime/mtrt/eeinfo.cxx
+index 4c228fa2150df2fbc3049146838944259dcfe844..22063e4eb57e72706f6e42c6ed17ceb65d3ef3f7 100644
+--- a/com/rpc/runtime/mtrt/eeinfo.cxx
++++ b/com/rpc/runtime/mtrt/eeinfo.cxx
+@@ -72,7 +72,7 @@ Return Value:
+     return EEInfo;
+ }
+ 
+-inline void
++void
+ FreeEEInfoRecordShallow (
+     IN ExtendedErrorInfo *InfoToFree
+     )
+@@ -1665,7 +1665,7 @@ ReplaceWithEmptyStringIfNull (
+     IN LPWSTR String
+     )
+ {
+-    return (String ? String : L"");
++    return (String ? String : (LPWSTR)L"");
+ }
+ 
+ inline LPSTR
+@@ -1673,7 +1673,7 @@ ReplaceWithEmptyStringIfNull (
+     IN LPSTR String
+     )
+ {
+-    return (String ? String : "");
++    return (String ? String : (LPSTR)"");
+ }
+ 
+ void
+diff --git a/com/rpc/runtime/mtrt/hndlsvr.hxx b/com/rpc/runtime/mtrt/hndlsvr.hxx
+index 4465008a5d4b1670aed08a5f39e58f4e4e291faf..daffd8b7b697adfce3d584f4e9e059686dddac1d 100644
+--- a/com/rpc/runtime/mtrt/hndlsvr.hxx
++++ b/com/rpc/runtime/mtrt/hndlsvr.hxx
+@@ -1390,7 +1390,7 @@ public:
+     }
+ };
+ 
+-typedef (*NS_EXPORT_FUNC) (
++typedef int (*NS_EXPORT_FUNC) (
+                 IN unsigned long EntryNameSyntax,
+                 IN RPC_CHAR *EntryName,
+                 IN RPC_IF_HANDLE RpcInterfaceInformation,
+@@ -1398,7 +1398,7 @@ typedef (*NS_EXPORT_FUNC) (
+                 IN UUID_VECTOR *UuidVector
+                 );
+ 
+-typedef (*NS_UNEXPORT_FUNC) (
++typedef int (*NS_UNEXPORT_FUNC) (
+                 IN unsigned long EntryNameSyntax,
+                 IN RPC_CHAR *EntryName,
+                 IN RPC_IF_HANDLE RpcInterfaceInformation,
+diff --git a/com/rpc/runtime/mtrt/lpcclnt.cxx b/com/rpc/runtime/mtrt/lpcclnt.cxx
+index 16a7bd5c069db22c658e7441269ca8935b6ee8bd..e3d62a4d5d6ed7b8a1ac8b82024b61a88cfda14d 100644
+--- a/com/rpc/runtime/mtrt/lpcclnt.cxx
++++ b/com/rpc/runtime/mtrt/lpcclnt.cxx
+@@ -31,6 +31,9 @@ Revision History:
+ #include <lpcsvr.hxx>
+ #include <ProtBind.hxx>
+ #include <lpcclnt.hxx>
++class LRPC_SCALL;
++LRPC_CASSOCIATION * FindOrCreateLrpcAssociation(IN DCE_BINDING * DceBinding, IN CLIENT_AUTH_INFO *pClientAuthInfo, IN RPC_CLIENT_INTERFACE *InterfaceInfo);
++void SetFaultPacket(IN LRPC_MESSAGE *LrpcMessage, IN RPC_STATUS Status, IN int Flags, IN LRPC_SCALL *SCall);
+ #include <epmap.h>
+ #include <CharConv.hxx>
+ 
+@@ -3111,6 +3114,7 @@ Arguments:
+ }
+ 
+ 
++// fwd below
+ LRPC_CASSOCIATION *
+ FindOrCreateLrpcAssociation (
+     IN DCE_BINDING * DceBinding,
+diff --git a/com/rpc/runtime/mtrt/mutexwrp.hxx b/com/rpc/runtime/mtrt/mutexwrp.hxx
+index f0e1f0f97b332a290bb21a80d80a0e1d423ec740..ac54bc331b2f6126ec604e6431a7624ee7749d3d 100644
+--- a/com/rpc/runtime/mtrt/mutexwrp.hxx
++++ b/com/rpc/runtime/mtrt/mutexwrp.hxx
+@@ -3,7 +3,7 @@
+ 
+ #include <Mutex.hxx>
+ 
+-template <MUTEX *m> class MutexWrap
++template <MUTEX *&m> class MutexWrap
+ {
+ public:
+     inline void Free(void)
+diff --git a/com/rpc/runtime/mtrt/osfclnt.cxx b/com/rpc/runtime/mtrt/osfclnt.cxx
+index 9e5520f120234e7066820bdb2c84144321bda228..edfc7688bcd5587996357e201485b3778d6020cc 100644
+--- a/com/rpc/runtime/mtrt/osfclnt.cxx
++++ b/com/rpc/runtime/mtrt/osfclnt.cxx
+@@ -11179,7 +11179,8 @@ Return Value:
+             TurnOn,
+             TRUE,
+             tuRuntime,
+-            uTime);
++            uTime,
++            5000);
+         }
+     else
+         {
+diff --git a/com/rpc/runtime/mtrt/principal.cxx b/com/rpc/runtime/mtrt/principal.cxx
+index 4222433d0abac66edab7f232e7c7701154ed5a00..1176f72cdb384bc705526d02fe84c497d4a44055 100644
+--- a/com/rpc/runtime/mtrt/principal.cxx
++++ b/com/rpc/runtime/mtrt/principal.cxx
+@@ -224,7 +224,7 @@ MatchMsPrincipalName(
+         {
+         // Compare the principal name to the certificate subject's
+         // common-name RDN attribute.
+-        return CompareRdnElement(Context, CERT_NAME_ATTR_TYPE, szOID_COMMON_NAME, PrincipalName, FALSE);
++        return CompareRdnElement(Context, CERT_NAME_ATTR_TYPE, (LPSTR)(void *)szOID_COMMON_NAME, PrincipalName, FALSE);
+         }
+ 
+     ASSERT( 0 );
+@@ -1022,7 +1022,7 @@ RpcCertGeneratePrincipalName(
+             NameSize = CertGetNameStringW(Context,
+                                           CERT_NAME_ATTR_TYPE,
+                                           0,
+-                                          szOID_COMMON_NAME,
++                                          (void *)szOID_COMMON_NAME,
+                                           NULL,
+                                           0);
+             
+@@ -1040,7 +1040,7 @@ RpcCertGeneratePrincipalName(
+                 NameSize = CertGetNameString(Context,
+                                              CERT_NAME_ATTR_TYPE,
+                                              0,
+-                                             szOID_COMMON_NAME,
++                                             (void *)szOID_COMMON_NAME,
+                                              outputName + MSSTD_PREFIX_LENGTH,
+                                              NameSize);
+                 
+diff --git a/com/rpc/runtime/mtrt/rpctrans.hxx b/com/rpc/runtime/mtrt/rpctrans.hxx
+index 14279ba95f103b3c4189fe99617c1dc9e28e041e..954f920fb476c790d3edc2eab6083ffe9ba014d5 100644
+--- a/com/rpc/runtime/mtrt/rpctrans.hxx
++++ b/com/rpc/runtime/mtrt/rpctrans.hxx
+@@ -664,7 +664,7 @@ typedef RPC_STATUS
+         IN BOOL bProtectIO,
+         IN KEEPALIVE_TIMEOUT_UNITS Units,
+         IN OUT KEEPALIVE_TIMEOUT KATime,
+-        IN ULONG KAInterval = 5000 OPTIONAL     
++        IN ULONG KAInterval OPTIONAL     
+         );
+ /*++
+ 
+diff --git a/com/rpc/runtime/mtrt/swmr.hxx b/com/rpc/runtime/mtrt/swmr.hxx
+index ccb7615a4470d836945975a87d373682a0eada90..9f1c9384fbc54cb978ba7a8b86046fc62e299eb6 100644
+--- a/com/rpc/runtime/mtrt/swmr.hxx
++++ b/com/rpc/runtime/mtrt/swmr.hxx
+@@ -55,7 +55,7 @@ public:
+     const static long OwnLockMask = 4;
+ 
+     // the waiter types are taken from the SWMRWaiterType enum
+-    const static WaiterTypeMask = 3;
++    const static int WaiterTypeMask = 3;
+ 
+     // if this constant is set in flags, then another writer waiter
+     // was inserted before the current writer after the current
+diff --git a/com/rpc/runtime/mtrt/threads.hxx b/com/rpc/runtime/mtrt/threads.hxx
+index 25657906aa34f2f331a9a910df0422784af014e3..b61efe52c0c98c2c2cdc63514cf0c59665e84a53 100644
+--- a/com/rpc/runtime/mtrt/threads.hxx
++++ b/com/rpc/runtime/mtrt/threads.hxx
+@@ -639,6 +639,8 @@ RpcpClearEEInfo (
+     RpcpClearEEInfoForThread(ThisThread);
+ }
+ 
++inline THREAD * ThreadSelf(void);
++
+ inline RPC_STATUS
+ RpcpSetNDRSlot (
+     IN void *NewSlot
+diff --git a/com/rpc/runtime/trans/common/loader.cxx b/com/rpc/runtime/trans/common/loader.cxx
+index f6ed9179b1fa7a424170018c1b29a6f2ea54039b..f195a72c5836b6bca812488276a1b248b0065cc7 100644
+--- a/com/rpc/runtime/trans/common/loader.cxx
++++ b/com/rpc/runtime/trans/common/loader.cxx
+@@ -372,7 +372,7 @@ TransportLoad (
+     IN const RPC_CHAR * RpcProtocolSequence
+     )
+ {
+-    static fLoaded = FALSE;
++    static BOOL fLoaded = FALSE;
+     RPC_STATUS RpcStatus;
+ 
+     PROTOCOL_ID index;
+diff --git a/com/rpc/runtime/trans/common/tower.cxx b/com/rpc/runtime/trans/common/tower.cxx
+index b0bdda7dfc7cfb050e7758a255d9c455db58c4f9..61f92d4bcb2129a631fe02d9150f34e98a5c9f96 100644
+--- a/com/rpc/runtime/trans/common/tower.cxx
++++ b/com/rpc/runtime/trans/common/tower.cxx
+@@ -472,7 +472,8 @@ Return Value:
+     // and then the next floor.  We only dereference the next
+     // floor if we match the ID on this floor.
+ 
+-    for (unsigned i = 1; i < cTransportTable; i++)
++    unsigned i;
++    for (i = 1; i < cTransportTable; i++)
+         {
+         if (TransportTable[i].ProtocolTowerId == Floor->FloorId)
+             {

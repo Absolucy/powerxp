@@ -1,0 +1,178 @@
+diff --git a/shell/browseui/aclmru.cpp b/shell/browseui/aclmru.cpp
+index e58d8fb4522d3220d76efd14f25b3f7a042d73b1..f1188046d9f3797c2c64667b65c882ef23eaa724 100644
+--- a/shell/browseui/aclmru.cpp
++++ b/shell/browseui/aclmru.cpp
+@@ -184,6 +184,7 @@ CACLMRU::~CACLMRU()
+     MRU, which is used in the Start->Run dialog and
+     in AddressBars that are floating or in the Taskbar.
+ \****************************************************/
++HRESULT CACLMRU_CreateInstance(IUnknown *punkOuter, IUnknown **ppunk, LPCOBJECTINFO poi, LPCTSTR pszMRU);
+ HRESULT CACLMRU_CreateInstance(IUnknown *punkOuter, IUnknown **ppunk, LPCOBJECTINFO poi)
+ {
+     return CACLMRU_CreateInstance(punkOuter, ppunk, poi, SZ_REGKEY_TYPEDCMDMRU);
+diff --git a/shell/browseui/autocomp.cpp b/shell/browseui/autocomp.cpp
+index 4c244ab55393de288723113e81afc3fe34883b4a..46ef477d497e1ce54c80ac70449daec0511dc0db 100644
+--- a/shell/browseui/autocomp.cpp
++++ b/shell/browseui/autocomp.cpp
+@@ -2172,7 +2172,7 @@ void CAutoComplete::_OnSearchComplete
+             // Create a bogus entry and add to the end of the list. This place
+             // holder makes sure the drop-down does not go away when there are no
+             // matching entries.
+-            CACString* pStr = CreateACString(L"", 0, 0);
++            extern CACString* CreateACString(LPCWSTR, int, ULONG); CACString* pStr = CreateACString(L"", 0, 0);
+ 
+             if (pStr)
+             {
+diff --git a/shell/browseui/commonsb.cpp b/shell/browseui/commonsb.cpp
+index b2fadf2d7e1dc22715afd982cbf0e963aba27d82..bb32e93b200d33f136c2704c6dcc0991d36f94aa 100644
+--- a/shell/browseui/commonsb.cpp
++++ b/shell/browseui/commonsb.cpp
+@@ -758,7 +758,7 @@ UINT CCommonBrowser::_FindTBar(IUnknown* punkSrc)
+     }
+ 
+     // If failed, do the real COM object identity check. 
+-    for (i=0; i < _GetToolbarCount(); i++) 
++    for (int i=0; i < _GetToolbarCount(); i++) 
+     {
+         ptbi = _GetToolbarItem(i);
+         if (ptbi->ptbar) 
+diff --git a/shell/browseui/droptgt.cpp b/shell/browseui/droptgt.cpp
+index 1d7a638011ad47b9828a33270af3bb45ff97bcf1..92caa6f6711e19a373a2d986ca13f8680cc5b268 100644
+--- a/shell/browseui/droptgt.cpp
++++ b/shell/browseui/droptgt.cpp
+@@ -1,5 +1,5 @@
+ #include "priv.h"
+ 
+-#include "..\inc\droptgt.h"
+-#include "..\inc\droptgt.cpp"
++#include "droptgt.h"
++#include "../inc/droptgt.cpp"
+ 
+diff --git a/shell/browseui/itbar.cpp b/shell/browseui/itbar.cpp
+index e4dc88af09aea264319b7accdead8c52cf3a1056..fd83a83bd1347518388352132e717938099781d3 100644
+--- a/shell/browseui/itbar.cpp
++++ b/shell/browseui/itbar.cpp
+@@ -6797,7 +6797,7 @@ HRESULT CInternetToolbar::AddBitmap(const GUID * pguidButtonGroup, UINT uiBMPTyp
+     {
+         tbl.hInst = ptb->hInst;
+         tbl.uiResID = ptb->nID;
+-        nIndex = DSA_AppendItem(_hdsaTBBMPs, &tbl);
++        int nIndex = DSA_AppendItem(_hdsaTBBMPs, &tbl);
+         if (nIndex  < 0)
+         {
+             TraceMsg(DM_ERROR, "CITBar::AddBitmap failed - nIndex < 0!");
+@@ -7347,7 +7347,7 @@ void TOOLSBANDCLASS::_AddMediaBarButton()
+         if (iMedia < 0)
+         {
+             cntButtons = (int)SendMessage(_hwnd, TB_BUTTONCOUNT, 0, 0);
+-            for (j = cntButtons - 1; j >= 0; j--)
++            for (int j = cntButtons - 1; j >= 0; j--)
+             {
+                 if (SendMessage(_hwnd, TB_GETBUTTONINFO, j, (LPARAM)&tbbi)!=-1)
+                 {
+diff --git a/shell/browseui/mbbehave.cpp b/shell/browseui/mbbehave.cpp
+index e9fc3dce0ca7e0d421d0d5a77cc4bcdcd6f4e72c..85d78bd3af5d5250aac78d63b0e4a88c1bff0a98 100644
+--- a/shell/browseui/mbbehave.cpp
++++ b/shell/browseui/mbbehave.cpp
+@@ -637,7 +637,7 @@ HRESULT CMediaBehavior::getWMP(IDispatch **ppPlayer)
+     // getMediaPlayer can return NULL and S_FALSE if player isn't loaded yet!
+     if (SUCCEEDED(hr) && pMediaPlayer)
+     {
+-        CComQIPtr<ITIMEMediaElement, &IID_ITIMEMediaElement> pMediaElem = pMediaPlayer;
++        CComQIPtr<ITIMEMediaElement, &IID_ITIMEMediaElement> pMediaElem(pMediaPlayer);
+         if (pMediaElem)
+         {
+             return pMediaElem->get_playerObject(ppPlayer);
+@@ -662,7 +662,7 @@ HRESULT CMediaBehavior::getPlayListIndex(LONG *plIndex, LONG *plCount)
+     // getMediaPlayer can return NULL and S_FALSE if player isn't loaded yet!
+     if (SUCCEEDED(hr) && pMediaPlayer)
+     {
+-        CComQIPtr<ITIMEMediaElement, &IID_ITIMEMediaElement> pMediaElem = pMediaPlayer;
++        CComQIPtr<ITIMEMediaElement, &IID_ITIMEMediaElement> pMediaElem(pMediaPlayer);
+         if (pMediaElem)
+         {
+             CComPtr<ITIMEPlayList> pPlayList;
+diff --git a/shell/browseui/mediaband.cpp b/shell/browseui/mediaband.cpp
+index 98d579a8a2a56085c5c73f65fc9a9d3ffd385d56..8662468cc55f8c0e007220344f613a8077cdbe35 100644
+--- a/shell/browseui/mediaband.cpp
++++ b/shell/browseui/mediaband.cpp
+@@ -389,8 +389,8 @@ HRESULT CMediaBand::Exec(const GUID *pguidCmdGroup,
+                             if (_fLastUrlIsAutoPlay)
+                             {
+                                 // repeat playing last auto-play
+-                                CComVariant vtURL = _strLastUrl;
+-                                CComVariant vtMime = _strLastMime;
++                                CComVariant vtURL(_strLastUrl.m_str);
++                                CComVariant vtMime(_strLastMime.m_str);
+                                 Exec(&CGID_MediaBar, MBID_PLAY, 0, &vtMime, &vtURL);
+                             }
+                             else
+@@ -548,7 +548,7 @@ void CMediaBand::_HandleAutoPlay(VARIANTARG *pvarargMime, VARIANTARG *pvarargUrl
+     if (    (!pvarargMime)
+         ||  (VT_BSTR != V_VT(pvarargMime))
+         ||  (!V_BSTR(pvarargMime))
+-        ||  (L'' == (*V_BSTR(pvarargMime))))
++        ||  (L'\0' == (*V_BSTR(pvarargMime))))
+     {
+         goto done;
+     }
+@@ -557,7 +557,7 @@ void CMediaBand::_HandleAutoPlay(VARIANTARG *pvarargMime, VARIANTARG *pvarargUrl
+     if (    (!pvarargUrl) 
+         ||  ( VT_BSTR != V_VT(pvarargUrl))
+         ||  (!V_BSTR(pvarargUrl)) 
+-        ||  (L'' == (*V_BSTR(pvarargUrl))))
++        ||  (L'\0' == (*V_BSTR(pvarargUrl))))
+     {
+         goto done;
+     }
+@@ -1177,7 +1177,7 @@ STDMETHODIMP CMediaBand::FindBehavior(BSTR bstrBehavior, BSTR bstrBehaviorUrl,
+     HRESULT hr = S_OK;
+     // create new behavior instance for this HTML pane
+     IContentProxy * pProxy = NULL;
+-    pProxy = CMediaBehavior_CreateInstance(this);
++    extern CMediaBehavior* CMediaBehavior_CreateInstance(CMediaBand* pHost); pProxy = CMediaBehavior_CreateInstance(this);
+     if (pProxy)
+     {
+         hr = pProxy->QueryInterface(IID_IElementBehavior, (void**)ppBehavior);
+diff --git a/shell/browseui/rgtreeop.cpp b/shell/browseui/rgtreeop.cpp
+index 3c2ccf7c01d610145c23a04da07283583b91c75f..9390224ce0b6a9c72f09cf95c3fa0f78dd1c6cad 100644
+--- a/shell/browseui/rgtreeop.cpp
++++ b/shell/browseui/rgtreeop.cpp
+@@ -260,8 +260,8 @@ HRESULT CRegTreeOptions::InitTree(HWND hwndTree, HKEY hkeyRoot, LPCSTR pszRegKey
+                 if (hbmp)
+                 {
+                     RECT rc = {0, 0, BITMAP_WIDTH, BITMAP_HEIGHT};
+-                    static const s_rgParts[] = {BP_CHECKBOX,BP_CHECKBOX,BP_RADIOBUTTON,BP_RADIOBUTTON};
+-                    static const s_rgStates[] = {CBS_CHECKEDNORMAL, CBS_UNCHECKEDNORMAL, RBS_CHECKEDNORMAL, RBS_UNCHECKEDNORMAL};
++                    static const int s_rgParts[] = {BP_CHECKBOX,BP_CHECKBOX,BP_RADIOBUTTON,BP_RADIOBUTTON};
++                    static const int s_rgStates[] = {CBS_CHECKEDNORMAL, CBS_UNCHECKEDNORMAL, RBS_CHECKEDNORMAL, RBS_UNCHECKEDNORMAL};
+                     for (int i = 0; i < ARRAYSIZE(s_rgParts); i++)
+                     {
+                         HBITMAP hOld = (HBITMAP)SelectObject(hdc, hbmp);
+diff --git a/shell/browseui/shbrows2.cpp b/shell/browseui/shbrows2.cpp
+index f5c81e808a60cc2e34312a13389d6bd4f689f338..ab23b569db2fa97c0bbda8a2219b1423058d3a2e 100644
+--- a/shell/browseui/shbrows2.cpp
++++ b/shell/browseui/shbrows2.cpp
+@@ -6162,11 +6162,8 @@ void CShellBrowser2::_SetBrowserBarMenuHelp(HMENU hmenu, UINT wID)
+ // the frame.
+ LRESULT CShellBrowser2::_OnMenuSelect(WPARAM wParam, LPARAM lParam, UINT uHelpFlags)
+ {
+-    MENUHELPIDS sMenuHelpIDs = {
+-        MH_ITEMS, MH_POPUPS,
+-        0, NULL,        // Placeholder for specific menu 
+-        0, NULL         // This list must be NULL terminated 
+-    };
++    struct { UINT u1, u2; UINT_PTR u3, u4, u5, u6; } sMenuHelpIDsBuf = { MH_ITEMS, MH_POPUPS, 0, 0, 0, 0 };
++    MENUHELPIDS &sMenuHelpIDs = *(MENUHELPIDS *)&sMenuHelpIDsBuf;
+     TCHAR szHint[MAX_PATH];     // OK with MAX_PATH
+     UINT uMenuFlags = GET_WM_MENUSELECT_FLAGS(wParam, lParam);
+     WORD wID = GET_WM_MENUSELECT_CMD(wParam, lParam);
+@@ -9250,7 +9247,7 @@ void CShellBrowser2::_AfterWindowCreated(IETHREADPARAM *piei)
+ 
+     // delay doing a bunch of registrations
+     // things we don't want our subclass to inherit
+-    if (v_InitMembers == CShellBrowser2::v_InitMembers) 
++    if (1) 
+     {
+         // register to get filesys notifications
+         _uFSNotify = RegisterNotify(_pbbd->_hwnd, CWM_FSNOTIFY, NULL, SHELLBROWSER_FSNOTIFY_FLAGS,

@@ -1,0 +1,86 @@
+diff --git a/shell/explorer/desktop2/logoff.cpp b/shell/explorer/desktop2/logoff.cpp
+index 3a097cf8b4a4ad694b5e910b557dbfec4cf16927..7f0a22fff1d1e7be4de81b2a21e356b4a209755d 100644
+--- a/shell/explorer/desktop2/logoff.cpp
++++ b/shell/explorer/desktop2/logoff.cpp
+@@ -1,5 +1,5 @@
+ #include "stdafx.h"
+-#include "sfthost.h"
++#include <sfthost.h>
+ #include "uxtheme.h"
+ #include "uxthemep.h"
+ #include "rcids.h"
+diff --git a/shell/explorer/desktop2/moreprog.cpp b/shell/explorer/desktop2/moreprog.cpp
+index 1e77d7a8cfb0b355f6d7ba7ec5ff0372cd202556..4c03b29d13845b8132353a9102ab8db691c22c44 100644
+--- a/shell/explorer/desktop2/moreprog.cpp
++++ b/shell/explorer/desktop2/moreprog.cpp
+@@ -1,5 +1,5 @@
+ #include "stdafx.h"
+-#include "sfthost.h"
++#include <sfthost.h>
+ #include "hostutil.h"
+ #include "moreprog.h"
+ 
+diff --git a/shell/explorer/desktop2/proglist.cpp b/shell/explorer/desktop2/proglist.cpp
+index b0a6132da0077e346a29159926a221f6ba8245aa..45aa36cd7d9e59e93240b338bbb80ad9bd52be8e 100644
+--- a/shell/explorer/desktop2/proglist.cpp
++++ b/shell/explorer/desktop2/proglist.cpp
+@@ -1,5 +1,5 @@
+ #include "stdafx.h"
+-#include "proglist.h"
++#include <proglist.h>
+ #include "uemapp.h"
+ #include <shdguid.h>
+ #include "shguidp.h"        // IID_IInitializeObject
+diff --git a/shell/explorer/desktop2/sfthost.cpp b/shell/explorer/desktop2/sfthost.cpp
+index 113dc57630f707e476b831c388ec0a19ae45033e..0b9ef7e13b1e5966d76e2e7aed7c10deeca84043 100644
+--- a/shell/explorer/desktop2/sfthost.cpp
++++ b/shell/explorer/desktop2/sfthost.cpp
+@@ -1,6 +1,6 @@
+ #include "stdafx.h"
+ #include <browseui.h>
+-#include "sfthost.h"
++#include <sfthost.h>
+ #include <shellp.h>
+ #include "startmnu.h"
+ 
+diff --git a/shell/explorer/desktop2/specfldr.cpp b/shell/explorer/desktop2/specfldr.cpp
+index e68034463f7abc5d14576f7839d87a5e3369ceb6..93baac93d45a90d4e9716a6a97639ee1a0ebe6ca 100644
+--- a/shell/explorer/desktop2/specfldr.cpp
++++ b/shell/explorer/desktop2/specfldr.cpp
+@@ -1,5 +1,5 @@
+ #include "stdafx.h"
+-#include "specfldr.h"
++#include <specfldr.h>
+ #include "hostutil.h"
+ #include "rcids.h"              // for IDM_PROGRAMS etc.
+ #include "ras.h"
+@@ -1679,3 +1679,5 @@ void ShowFolder(UINT csidl)
+         ILFree(pidl);
+     }
+ }
++
++STDAPI_(SFTBarHost *) SpecList_CreateInstance() { return new SpecialFolderList(); }
+diff --git a/shell/explorer/desktop2/userpane.cpp b/shell/explorer/desktop2/userpane.cpp
+index 27806ed5ddf879552fd239e4b0b33acc3a29089e..b8387bf2309ae8eb0566a6bf0e4842c567782e13 100644
+--- a/shell/explorer/desktop2/userpane.cpp
++++ b/shell/explorer/desktop2/userpane.cpp
+@@ -1,5 +1,5 @@
+ #include "stdafx.h"
+-#include "sfthost.h"
++#include <sfthost.h>
+ #include "userpane.h"
+ 
+ CUserPane::CUserPane()
+diff --git a/shell/explorer/desktop2/wrapctl.cpp b/shell/explorer/desktop2/wrapctl.cpp
+index a6a894e361fd6a9c0814d88e91b1b35a10cbbc94..f184369d30de9110c93cd8b979e2b3abe62f22b5 100644
+--- a/shell/explorer/desktop2/wrapctl.cpp
++++ b/shell/explorer/desktop2/wrapctl.cpp
+@@ -1,6 +1,6 @@
+ #include "stdafx.h"
+-#include "sfthost.h"
+-#include "proglist.h"
++#include <sfthost.h>
++#include <proglist.h>
+ 
+ BOOL UserPane_RegisterClass();
+ BOOL MorePrograms_RegisterClass();

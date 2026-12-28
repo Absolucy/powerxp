@@ -12,13 +12,15 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import shlex
 import shutil
 import struct
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import prepare_sources
 
 GUI_DIR = Path(__file__).resolve().parent
 HARNESS_DIR = GUI_DIR.parent
@@ -188,49 +190,12 @@ def is_stale(outputs: list[Path], inputs: list[Path]) -> bool:
 	return any(p.exists() and p.stat().st_mtime > oldest_out for p in inputs)
 
 
-def replace_once(text: str, old: str, new: str, label: str) -> str:
-	if old not in text:
-		raise RuntimeError(f"Expected snippet not found for {label}: {old!r}")
-	if text.count(old) != 1:
-		raise RuntimeError(f"Snippet matched {text.count(old)} times for {label}: {old!r}")
-	return text.replace(old, new, 1)
-
-
 def write_if_changed(path: Path, text: str) -> None:
 	path.parent.mkdir(parents=True, exist_ok=True)
 	if path.is_symlink():
 		path.unlink()
 	if not path.exists() or path.read_text(errors="replace") != text:
 		path.write_text(text)
-
-
-def symlink_tree(rel: str) -> None:
-	src_root = XP_ROOT / rel
-	if not src_root.exists():
-		return
-	for dirpath, dirnames, filenames in os.walk(src_root):
-		cur_src = Path(dirpath)
-		rel_dir = cur_src.relative_to(XP_ROOT)
-		cur_dst = OVERLAY_DIR / rel_dir
-		cur_dst.mkdir(parents=True, exist_ok=True)
-		dirnames[:] = [d for d in dirnames if d.lower() not in ("obj", "objfre", "objchk", "wow64", "wow6432", "keizon", "gdiplus")]
-		for fname in filenames:
-			src_file = cur_src / fname
-			dst_file = cur_dst / fname
-			if dst_file.exists() or dst_file.is_symlink():
-				continue
-			dst_file.symlink_to(src_file)
-
-
-def write_overlay(rel: str, transform) -> Path:
-	src_path = XP_ROOT / rel
-	dst_path = OVERLAY_DIR / rel
-	original = src_path.read_text(errors="replace")
-	updated = transform(original)
-	if updated == original:
-		raise RuntimeError(f"Overlay transform made no changes to {rel}")
-	write_if_changed(dst_path, updated)
-	return dst_path
 
 
 def listmung(list_text: str, tpl_text: str) -> str:
@@ -292,454 +257,15 @@ def listmung(list_text: str, tpl_text: str) -> str:
 
 
 def prepare_overlays(clean: bool = False) -> None:
-	if clean and OVERLAY_DIR.exists():
-		shutil.rmtree(OVERLAY_DIR)
-	OVERLAY_DIR.mkdir(parents=True, exist_ok=True)
-	for sub in CORE_SYMLINK_SUBTREES:
-		symlink_tree(sub)
-
-	ov_inc = OVERLAY_DIR / "inc"
-	ov_inc.mkdir(parents=True, exist_ok=True)
-
-	# 1. overlay/inc/ntdef.h: enable DECLSPEC_IMPORT on _M_PPC for DLL data imports.
-	ntdef_src = SRC_DIR / "public/sdk/inc/ntdef.h"
-	write_if_changed(
-		ov_inc / "ntdef.h",
-		replace_once(
-			ntdef_src.read_text(errors="replace"),
-			"#if (defined(_M_IX86) || defined(_M_IA64) || defined(_M_AMD64)) && !defined(MIDL_PASS)\n#define DECLSPEC_IMPORT __declspec(dllimport)",
-			"#if (defined(_M_IX86) || defined(_M_IA64) || defined(_M_AMD64) || defined(_M_PPC)) && !defined(MIDL_PASS)\n#define DECLSPEC_IMPORT __declspec(dllimport)",
-			"ntdef.h PPC DECLSPEC_IMPORT",
-		),
-	)
-
-	# 2. overlay/inc/ntpsapi.h: do not define WX86 on _PPC_.
-	ntpsapi_src = SRC_DIR / "public/sdk/inc/ntpsapi.h"
-	write_if_changed(
-		ov_inc / "ntpsapi.h",
-		replace_once(
-			ntpsapi_src.read_text(errors="replace"),
-			"#if !defined(_X86_) && !defined(_IA64_) && !defined(_AMD64_)\n#define WX86\n#endif",
-			"#if !defined(_X86_) && !defined(_IA64_) && !defined(_AMD64_) && !defined(_PPC_)\n#define WX86\n#endif",
-			"ntpsapi.h PPC WX86 guard",
-		),
-	)
-
-	# 3. overlay/inc/ntrtl.h: declare NlsMbCodePageTag/NlsMbOemCodePageTag as dllimport data.
-	ntrtl_src = SRC_DIR / "public/sdk/inc/ntrtl.h"
-	write_if_changed(
-		ov_inc / "ntrtl.h",
-		replace_once(
-			ntrtl_src.read_text(errors="replace"),
-			"#ifdef _NTSYSTEM_\n"
-			"\n"
-			"#define NLS_MB_CODE_PAGE_TAG NlsMbCodePageTag\n"
-			"#define NLS_MB_OEM_CODE_PAGE_TAG NlsMbOemCodePageTag\n"
-			"\n"
-			"#else\n"
-			"\n"
-			"#define NLS_MB_CODE_PAGE_TAG (*NlsMbCodePageTag)\n"
-			"#define NLS_MB_OEM_CODE_PAGE_TAG (*NlsMbOemCodePageTag)\n"
-			"\n"
-			"#endif // _NTSYSTEM_\n"
-			"\n"
-			"extern BOOLEAN NLS_MB_CODE_PAGE_TAG;     // TRUE -> Multibyte CP, FALSE -> Singlebyte\n"
-			"extern BOOLEAN NLS_MB_OEM_CODE_PAGE_TAG; // TRUE -> Multibyte CP, FALSE -> Singlebyte",
-			"#ifdef _NTSYSTEM_\n"
-			"\n"
-			"#define NLS_MB_CODE_PAGE_TAG NlsMbCodePageTag\n"
-			"#define NLS_MB_OEM_CODE_PAGE_TAG NlsMbOemCodePageTag\n"
-			"extern BOOLEAN NLS_MB_CODE_PAGE_TAG;     // TRUE -> Multibyte CP, FALSE -> Singlebyte\n"
-			"extern BOOLEAN NLS_MB_OEM_CODE_PAGE_TAG; // TRUE -> Multibyte CP, FALSE -> Singlebyte\n"
-			"\n"
-			"#else\n"
-			"\n"
-			"extern __declspec(dllimport) BOOLEAN NlsMbCodePageTag;\n"
-			"extern __declspec(dllimport) BOOLEAN NlsMbOemCodePageTag;\n"
-			"#define NLS_MB_CODE_PAGE_TAG NlsMbCodePageTag\n"
-			"#define NLS_MB_OEM_CODE_PAGE_TAG NlsMbOemCodePageTag\n"
-			"\n"
-			"#endif // _NTSYSTEM_",
-			"ntrtl.h NlsMb* dllimport",
-		),
-	)
-
-	# 4. overlay/inc/ntgdistr.h: enable portable IEEE EFLOAT_S / EFLOAT_* constants on _PPC_.
-	ntgdistr_src = SRC_DIR / "public/internal/windows/inc/ntgdistr.h"
-	write_if_changed(
-		ov_inc / "ntgdistr.h",
-		replace_once(
-			ntgdistr_src.read_text(errors="replace"),
-			"#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432)",
-			"#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432) || defined(_PPC_)",
-			"ntgdistr.h PPC EFLOAT",
-		),
-	)
-
-	# 5. ntgdi/client/csxobj.{hxx,cxx}: portable IEEE EFLOAT on _PPC_ matching efloat.lib + win32k.sys.
-	write_overlay(
-		"windows/core/ntgdi/client/csxobj.hxx",
-		lambda t: replace_once(
-			t,
-			"#if defined(_AMD64_)\n#include \"..\\math\\daytona\\amd64\\efloat.hxx\"\n",
-			"#if defined(_AMD64_) || defined(_PPC_)\n#include \"..\\math\\daytona\\amd64\\efloat.hxx\"\n",
-			"csxobj.hxx PPC efloat.hxx",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/client/csxobj.cxx",
-		lambda t: replace_once(
-			t,
-			"#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432)",
-			"#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432) || defined(_PPC_)",
-			"csxobj.cxx PPC vSetTo1Over16",
-		),
-	)
-
-	# 6. ntgdi/client/metarec.cxx: 32-bit PPC EXTLOGPEN already matches EXTLOGPEN32 (only shrink on _WIN64).
-	write_overlay(
-		"windows/core/ntgdi/client/metarec.cxx",
-		lambda t: replace_once(
-			t,
-			"#if !defined(_X86_)\n                // Adjust the elp to be EXTLOGPEN32 for IA64",
-			"#if defined(_WIN64)\n                // Adjust the elp to be EXTLOGPEN32 for IA64",
-			"metarec.cxx 32-bit PPC EXTLOGPEN",
-		),
-	)
-
-	# 7. windows/core/rtl/debug.c: dump PPC context registers (Iar/Gpr1/Lr) in debug 'i' command.
-	write_overlay(
-		"windows/core/rtl/debug.c",
-		lambda t: replace_once(
-			t,
-			"#elif defined(_AMD64_)\n"
-			"            /*\n"
-			"             * rip = instruction pointer\n"
-			"             * rsp = stack pointer\n"
-			"             * rbp = stack frame pointer\n"
-			"             */\n"
-			"            KdPrint((\"rip = %lx\\n\", pexi->ContextRecord->Rip));\n"
-			"            KdPrint((\"rsp = %lx\\n\", pexi->ContextRecord->Rsp));\n"
-			"            KdPrint((\"rbp = %lx\\n\", pexi->ContextRecord->Rbp));\n",
-			"#elif defined(_AMD64_)\n"
-			"            KdPrint((\"rip = %lx\\n\", pexi->ContextRecord->Rip));\n"
-			"            KdPrint((\"rsp = %lx\\n\", pexi->ContextRecord->Rsp));\n"
-			"            KdPrint((\"rbp = %lx\\n\", pexi->ContextRecord->Rbp));\n"
-			"#elif defined(_PPC_)\n"
-			"            KdPrint((\"iar = %lx\\n\", pexi->ContextRecord->Iar));\n"
-			"            KdPrint((\"sp  = %lx\\n\", pexi->ContextRecord->Gpr1));\n"
-			"            KdPrint((\"lr  = %lx\\n\", pexi->ContextRecord->Lr));\n",
-			"rtl/debug.c PPC context dump",
-		),
-	)
-
-	# 8. ntcon/server/input.c: PPC ntdll critsect uses RecursionCount == 1 on first acquire (like x86/amd64).
-	write_overlay(
-		"windows/core/ntcon/server/input.c",
-		lambda t: replace_once(
-			t,
-			"#if defined(_X86_) || defined(_AMD64_)\n    if (Console->ConsoleLock.RecursionCount == 1) {",
-			"#if defined(_X86_) || defined(_AMD64_) || defined(_PPC_)\n    if (Console->ConsoleLock.RecursionCount == 1) {",
-			"ntcon/server/input.c PPC RecursionCount",
-		),
-	)
-
-	# 9. ntuser/inc/ntcb.h: fix MSVC lvalue cast in CALC_SIZE_STRING_OUT (same as win32k).
-	write_overlay(
-		"windows/core/ntuser/inc/ntcb.h",
-		lambda t: replace_once(
-			t,
-			"CALC_SIZE_STRING_OUT((LONG)retval);",
-			"{ LONG _cchOut = (LONG)retval; CALC_SIZE_STRING_OUT(_cchOut); retval = (LRESULT)_cchOut; }",
-			"ntcb.h CALC_SIZE_STRING_OUT",
-		),
-	)
-
-	# 10. ntgdi/client headers: remove lvalue cast in RESETUSERPOLLCOUNT, add missing C++ return types and friend decls.
-	write_overlay(
-		"windows/core/ntgdi/client/local.h",
-		lambda t: replace_once(
-			replace_once(
-				replace_once(
-					t,
-					"#define RESETUSERPOLLCOUNT() ((DWORD)NtCurrentTebShared()->Win32ClientInfo[WIN32_CLIENT_INFO_SPIN_COUNT] = 0)",
-					"#define RESETUSERPOLLCOUNT() (NtCurrentTebShared()->Win32ClientInfo[WIN32_CLIENT_INFO_SPIN_COUNT] = 0)",
-					"local.h RESETUSERPOLLCOUNT",
-				),
-				"extern WINAPI NamedEscape(HDC,LPWSTR,int,int,LPCSTR,int,LPSTR);",
-				"extern int WINAPI NamedEscape(HDC,LPWSTR,int,int,LPCSTR,int,LPSTR);",
-				"local.h NamedEscape return type",
-			),
-			"extern gbLpk;",
-			"extern BOOL gbLpk;",
-			"local.h gbLpk type",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/client/cliumpd.h",
-		lambda t: replace_once(
-			t,
-			"\nUnloadUserModePrinterDriver(\n",
-			"\nBOOL\nUnloadUserModePrinterDriver(\n",
-			"cliumpd.h UnloadUserModePrinterDriver",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/client/mfdc.hxx",
-		lambda t: replace_once(
-			replace_once(
-				t,
-				"class MDC\n{",
-				"class MDC;\n"
-				"MDC * pmdcAllocMDC(HDC hdcRef, LPCWSTR pwszFilename, LPCWSTR pwszDescription, HANDLE hEMFSpool);\n"
-				"VOID vFreeMDC(MDC *pmdc);\n"
-				"ULONG imheAllocMHE(HDC hdc, HANDLE lhObject);\n"
-				"VOID vFreeMHE(HDC hdc, ULONG imhe);\n\n"
-				"class MDC\n{",
-				"mfdc.hxx MDC friend decls",
-			),
-			"class MF\n{",
-			"class MF;\n"
-			"MF * pmfAllocMF(ULONG fl, CONST UNALIGNED DWORD *pb, LPCWSTR pwszFilename, HANDLE hFile, UINT64 fileOffset, HANDLE hExtra);\n"
-			"VOID vFreeMF(MF *pmf);\n"
-			"VOID vFreeMFAlt(MF *pmf, BOOL bAllocBuffer);\n"
-			"BOOL bInternalPlayEMF(HDC hdc, HENHMETAFILE hemf, ENHMFENUMPROC pfn, LPVOID pv, CONST RECTL *prcl);\n\n"
-			"class MF\n{",
-			"mfdc.hxx MF friend decls",
-		),
-	)
-
-	# 11. ntgdi/client C overlays (lvalue casts and prototype match).
-	for rel in (
-		"windows/core/ntgdi/client/xform.c",
-		"windows/core/ntgdi/client/mfplay16.c",
-		"windows/core/ntgdi/client/region.c",
-	):
-		write_overlay(rel, lambda t: t.replace("PSHARED_GET_VALIDATE((PVOID)", "PSHARED_GET_VALIDATE("))
-
-	write_overlay(
-		"windows/core/ntgdi/client/bitmap.c",
-		lambda t: replace_once(
-			t,
-			"pjBits = (PVOID)pulBits = pvBitsIcm;",
-			"pulBits = (PULONG)pvBitsIcm;\n                    pjBits = (PBYTE)pulBits;",
-			"bitmap.c pulBits cast",
-		),
-	)
-	for rel in (
-		"windows/core/ntgdi/client/object.c",
-		"windows/core/ntgdi/client/pal.c",
-	):
-		write_overlay(
-			rel,
-			lambda t: replace_once(
-				t,
-				"pml16->pv = (PVOID)(((ULONG_PTR)pml16->pv)++);",
-				"pml16->pv = (PVOID)((ULONG_PTR)pml16->pv + 1);",
-				f"{rel} pml16->pv increment",
-			),
-		)
-	write_overlay(
-		"windows/core/ntgdi/client/icm.c",
-		lambda t: replace_once(
-			t,
-			"BOOL\nIcmDeleteColorTransform(\n    PCACHED_COLORTRANSFORM pCXform,\n    BOOL                   bForceDelete\n    )\n{\n    BOOL bStatus = TRUE;",
-			"BOOL\nIcmDeleteColorTransform(\n    HANDLE                 hcmXformToBeDeleted,\n    BOOL                   bForceDelete\n    )\n{\n    PCACHED_COLORTRANSFORM pCXform = (PCACHED_COLORTRANSFORM)hcmXformToBeDeleted;\n    BOOL bStatus = TRUE;",
-			"icm.c IcmDeleteColorTransform prototype",
-		),
-	)
-
-	# 12. ntuser/rtl + ntuser/client C overlays (lvalue/rvalue casts and prototype matches).
-	write_overlay(
-		"windows/core/ntuser/rtl/wow.c",
-		lambda t: replace_once(
-			t,
-			"(KPBYTE)phk -= pci->ulClientDelta;",
-			"phk = (PHOOK)((KPBYTE)phk - pci->ulClientDelta);",
-			"ntuser/rtl/wow.c phk rebase",
-		),
-	)
-	write_overlay(
-		"windows/core/ntuser/client/clenum.c",
-		lambda t: t.replace("&(PVOID)phwndCache", "(PVOID *)&phwndCache"),
-	)
-	write_overlay(
-		"windows/core/ntuser/client/client.c",
-		lambda t: replace_once(
-			replace_once(
-				t,
-				"WCSToMB(pvInfoW, -1, &(PCHAR)pvInfo, nLength, FALSE);",
-				"WCSToMB(pvInfoW, -1, (PCHAR *)&pvInfo, nLength, FALSE);",
-				"client.c pvInfo addr",
-			),
-			"ATOM\nWINAPI\nRegisterClassWOWA(\n    WNDCLASSA *lpWndClass,\n    LPDWORD pdwWOWstuff)\n{\n    WNDCLASSEXA wc;",
-			"ATOM\nWINAPI\nRegisterClassWOWA(\n    PVOID lpWndClassArg,\n    LPDWORD pdwWOWstuff)\n{\n    WNDCLASSA *lpWndClass = (WNDCLASSA *)lpWndClassArg;\n    WNDCLASSEXA wc;",
-			"client.c RegisterClassWOWA prototype",
-		),
-	)
-	write_overlay(
-		"windows/core/ntuser/client/clmenu.c",
-		lambda t: replace_once(
-			replace_once(
-				t,
-				"menuTemplateVersion = *((WORD *)lpMenuTemplate)++;",
-				"menuTemplateVersion = *(WORD *)lpMenuTemplate; lpMenuTemplate += sizeof(WORD);",
-				"clmenu.c menuTemplateVersion",
-			),
-			"menuTemplateHeaderSize = *((WORD *)lpMenuTemplate)++;",
-			"menuTemplateHeaderSize = *(WORD *)lpMenuTemplate; lpMenuTemplate += sizeof(WORD);",
-			"clmenu.c menuTemplateHeaderSize",
-		),
-	)
-	write_overlay(
-		"windows/core/ntuser/client/clres.c",
-		lambda t: replace_once(
-			replace_once(
-				replace_once(
-					replace_once(
-						replace_once(
-							t,
-							"(ULONG_PTR)hMod <<= 4;\n            (ULONG_PTR)hMod += digit;",
-							"hMod = (HANDLE)(((ULONG_PTR)hMod << 4) + digit);",
-							"clres.c hMod shift",
-						),
-						"while (*((PWCHAR)pb)++ != 0);",
-						"{ PWCHAR _pw = (PWCHAR)pb; while (*_pw++ != 0); pb = (LPBYTE)_pw; }",
-						"clres.c SkipIDorString",
-					),
-					"HCURSOR WINAPI CreateCursor(\n    HINSTANCE hModule,\n    int       iXhotspot,\n    int       iYhotspot,\n    int       iWidth,\n    int       iHeight,\n    LPBYTE    lpANDplane,\n    LPBYTE    lpXORplane)\n{\n    CURSORDATA cur;",
-					"HCURSOR WINAPI CreateCursor(\n    HINSTANCE hModule,\n    int       iXhotspot,\n    int       iYhotspot,\n    int       iWidth,\n    int       iHeight,\n    CONST VOID *lpANDplaneArg,\n    CONST VOID *lpXORplaneArg)\n{\n    LPBYTE lpANDplane = (LPBYTE)lpANDplaneArg;\n    LPBYTE lpXORplane = (LPBYTE)lpXORplaneArg;\n    CURSORDATA cur;",
-					"clres.c CreateCursor prototype",
-				),
-				"cColors = HowManyColors(lpbih, FALSE, &(LPBYTE)lpColorTable);",
-				"cColors = HowManyColors(lpbih, FALSE, (LPBYTE *)&lpColorTable);",
-				"clres.c HowManyColors addr",
-			),
-			"cur.xHotspot = (short)(int)*(((LPWORD)lpbih)++);\n        cur.yHotspot = (short)(int)*(((LPWORD)lpbih)++);",
-			"cur.xHotspot = (short)(int)*(LPWORD)lpbih;\n"
-			"        lpbih = (LPBITMAPINFOHEADER)((LPWORD)lpbih + 1);\n"
-			"        cur.yHotspot = (short)(int)*(LPWORD)lpbih;\n"
-			"        lpbih = (LPBITMAPINFOHEADER)((LPWORD)lpbih + 1);",
-			"clres.c hotspot increment",
-		),
-	)
-	write_overlay(
-		"windows/core/ntuser/client/dlgbegin.c",
-		lambda t: replace_once(
-			replace_once(
-				t,
-				"fheight = fontheight = (SHORT)(*((WORD *) *lplpstr)++);",
-				"fheight = fontheight = (SHORT)(*(WORD *)(*lplpstr)); *lplpstr = (LPWORD)((LPBYTE)(*lplpstr) + sizeof(WORD));",
-				"dlgbegin.c fheight",
-			),
-			"LogFont.lfWeight  = *((WORD FAR *) *lplpstr)++;\n"
-			"        LogFont.lfItalic  = *((BYTE FAR *) *lplpstr)++;\n"
-			"        LogFont.lfCharSet = *((BYTE FAR *) *lplpstr)++;",
-			"LogFont.lfWeight  = *(WORD *)(*lplpstr); *lplpstr = (LPWORD)((LPBYTE)(*lplpstr) + sizeof(WORD));\n"
-			"        LogFont.lfItalic  = *(BYTE *)(*lplpstr); *lplpstr = (LPWORD)((LPBYTE)(*lplpstr) + sizeof(BYTE));\n"
-			"        LogFont.lfCharSet = *(BYTE *)(*lplpstr); *lplpstr = (LPWORD)((LPBYTE)(*lplpstr) + sizeof(BYTE));",
-			"dlgbegin.c DIALOGEX font fields",
-		),
-	)
-	write_overlay(
-		"windows/core/ntuser/client/lboxctl3.c",
-		lambda t: replace_once(t, "*((LPWSTR)lpchFile)++ = ch;", "*lpchFile++ = ch;", "lboxctl3.c lpchFile"),
-	)
-	write_overlay(
-		"windows/core/ntuser/client/lboxctl1.c",
-		lambda t: t.replace("&((LPSTR)lpbuffer)", "(LPSTR *)&lpbuffer"),
-	)
-	write_overlay(
-		"windows/core/ntuser/client/menuddc.c",
-		lambda t: replace_once(t, "&((FARPROC)pfnOLEOleInitialize)", "(FARPROC *)&pfnOLEOleInitialize", "menuddc.c gpi"),
-	)
-	write_overlay(
-		"windows/core/ntuser/client/mngrayc.c",
-		lambda t: replace_once(t, "&(LPWSTR)lpwstr", "(LPWSTR *)&lpwstr", "mngrayc.c lpwstr"),
-	)
-	write_overlay(
-		"windows/core/ntuser/client/stdptcl.c",
-		lambda t: replace_once(
-			t,
-			"(ULONG_PTR)hDataReturn &= ~DDE_FACKRESERVED;",
-			"hDataReturn = (HDDEDATA)((ULONG_PTR)hDataReturn & ~DDE_FACKRESERVED);",
-			"stdptcl.c hDataReturn",
-		),
-	)
-
-	# 13. ntcon/server C overlays (lvalue/rvalue casts).
-	write_overlay(
-		"windows/core/ntcon/server/link.c",
-		lambda t: replace_once(
-			t,
-			"(LPBYTE)lpExtraData += dwSize",
-			"lpExtraData = (LPNT_CONSOLE_PROPS)((LPBYTE)lpExtraData + dwSize)",
-			"link.c lpExtraData",
-		),
-	)
-	write_overlay(
-		"windows/core/ntcon/server/private.c",
-		lambda t: replace_once(
-			t,
-			"(PFONT_CACHE_INFORMATION)ScreenInfo->Console->FontCacheInformation = FontCache;",
-			"ScreenInfo->Console->FontCacheInformation = FontCache;",
-			"private.c FontCacheInformation",
-		),
-	)
-	write_overlay(
-		"windows/core/ntcon/server/_stream.h",
-		lambda t: replace_once(
-			replace_once(
-				t,
-				"&(char)RealUnicodeChar,",
-				"(PCHAR)&RealUnicodeChar,",
-				"_stream.h RealUnicodeChar",
-			),
-			"(PCHAR)a->BufPtr += (NumBytes1 / sizeof(WCHAR));",
-			"a->BufPtr = (PCHAR)a->BufPtr + (NumBytes1 / sizeof(WCHAR));",
-			"_stream.h BufPtr",
-		),
-	)
-	write_overlay(
-		"windows/core/ntcon/server/srvinit.c",
-		lambda t: replace_once(
-			replace_once(
-				t,
-				"(PBYTE)ConsoleTitle += cbSystemRoot;",
-				"ConsoleTitle = (LPWSTR)((PBYTE)ConsoleTitle + cbSystemRoot);",
-				"srvinit.c ConsoleTitle",
-			),
-			"(PBYTE)TranslatedConsoleTitle += cbSystemRoot;",
-			"TranslatedConsoleTitle = (LPWSTR)((PBYTE)TranslatedConsoleTitle + cbSystemRoot);",
-			"srvinit.c TranslatedConsoleTitle",
-		),
-	)
-	write_overlay(
-		"windows/core/ntcon/server/eudc.c",
-		lambda t: replace_once(
-			t,
-			"&(PFONT_CACHE_INFORMATION)EudcInfo->EudcFontCacheInformation",
-			"(PFONT_CACHE_INFORMATION *)&EudcInfo->EudcFontCacheInformation",
-			"eudc.c EudcFontCacheInformation",
-		),
-	)
-
-	# 14. Resource overlays for Linux llvm-rc (forward-slash paths, numeric RT_FONT=8, explicit MENUEX separators).
-	write_overlay(
-		"windows/core/winsrv/winsrv.rc",
-		lambda t: t
-			.replace('1001    FONT    ".\\\\vgasys.fnt"', '1001    8       "vgasys.fnt"')
-			.replace('1002    FONT    ".\\\\vgaoem.fnt"', '1002    8       "vgaoem.fnt"'),
-	)
-	write_overlay(
-		"windows/core/ntuser/client/res.rc",
-		lambda t: t
-			.replace("MENUITEM MFT_SEPARATOR", 'MENUITEM "", 0, MFT_SEPARATOR')
-			.replace(",,", ", 0,")
-			.replace('"rcscale\\\\', '"rcscale/')
-			.replace('"rc96dpi\\\\', '"rc96dpi/')
-			.replace('"rc120dpi\\\\', '"rc120dpi/')
-			.replace('"cursicon\\\\', '"cursicon/'),
+	aliases = [
+		("inc/ntdef.h", "../@prepared/public/sdk/inc/ntdef.h"),
+		("inc/ntgdistr.h", "../public/internal/windows/inc/ntgdistr.h"),
+		("inc/ntpsapi.h", "../public/sdk/inc/ntpsapi.h"),
+		("inc/ntrtl.h", "../@prepared/public/sdk/inc/ntrtl.h"),
+	]
+	prepare_sources(
+		HARNESS_DIR, XP_ROOT, OVERLAY_DIR, CORE_SYMLINK_SUBTREES, aliases, clean,
+		layers=("win32-headers", "win32-gdi", "win32gui"),
 	)
 
 
@@ -1068,7 +594,7 @@ def write_ninja(gen: dict[str, Path]) -> Path:
 				flag_expr = ninja_flags([*base, *defs, *per_file_defs[src.name], *inc_flags])
 			else:
 				flag_expr = f"$cxxflags_{tag}" if is_cxx else f"$cflags_{tag}"
-			lines.append(f"build {ninja_esc(obj)}: {rule} {ninja_esc(src)}")
+			lines.append(f"build {ninja_esc(obj)}: {rule} {ninja_esc(src)} | overlay.layers")
 			lines.append(f"  flags = {flag_expr}")
 			lines.append(f"  desc = {tag}/{src.name}")
 		lines.append("")
@@ -1091,7 +617,7 @@ def write_ninja(gen: dict[str, Path]) -> Path:
 			"/U_X86_",
 			*extra_defs,
 		]
-		dep_str = (" | " + " ".join(ninja_esc(d) for d in deps)) if deps else ""
+		dep_str = " | " + " ".join(ninja_esc(d) for d in [*deps, "overlay.layers"])
 		lines.append(f"build {ninja_esc(res_out)}: rc {ninja_esc(rc_in)}{dep_str}")
 		lines.append(f"  rcflags = {ninja_flags(rc_flags)}")
 		lines.append(f"  desc = {tag}/{rc_in.name}")
@@ -1661,7 +1187,7 @@ def main() -> int:
 	args = parser.parse_args()
 
 	if args.clean:
-		for d in (OBJ_DIR, LOCAL_LIB_DIR, GEN_DIR, OVERLAY_DIR):
+		for d in (OBJ_DIR, LOCAL_LIB_DIR, GEN_DIR):
 			if d.exists():
 				shutil.rmtree(d)
 

@@ -29,6 +29,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import publish, stage_component
+
 APPS_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = APPS_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -221,6 +224,7 @@ def rc_sdk_incs() -> list[Path]:
 
 
 def build_wrapped_rc(
+	sources: Path,
 	tag: str,
 	rc_src: Path,
 	res_out: Path,
@@ -230,24 +234,18 @@ def build_wrapped_rc(
 	force: bool = False,
 	preamble: str = "",
 ) -> None:
-	if res_out.exists() and not force:
+	resource_dir = rc_src.parent
+	patched = sources / rc_src.relative_to(XP_ROOT)
+	if patched.is_file():
+		rc_src = patched
+	if res_out.exists() and not force and res_out.stat().st_mtime_ns >= rc_src.stat().st_mtime_ns:
 		return
 	gdir = GEN_LOCAL_DIR / tag
 	gdir.mkdir(parents=True, exist_ok=True)
 	lines = []
 	if preamble:
 		lines.append(preamble)
-	rc_text = rc_src.read_text(errors="replace")
-	# rc.exe's rcpp chokes on legacy `rcinclude` inside wrapped files; convert to #include
-	patched_lines = []
-	for line in rc_text.splitlines():
-		stripped = line.strip()
-		if stripped.lower().startswith("rcinclude "):
-			inc_target = stripped.split(None, 1)[1].strip().strip('"')
-			patched_lines.append(f'#include "{inc_target}"')
-		else:
-			patched_lines.append(line)
-	lines.extend(patched_lines)
+	lines.extend(rc_src.read_text(errors="replace").splitlines())
 	if manifest_spec is not None:
 		asm_name, desc, res_id = manifest_spec
 		mpath = gdir / f"{tag}.manifest"
@@ -258,9 +256,9 @@ def build_wrapped_rc(
 	compile_rc_wine(
 		wrap_rc,
 		res_out,
-		[gdir, rc_src.parent] + extra_incs + rc_sdk_incs(),
+		[gdir, resource_dir] + extra_incs + rc_sdk_incs(),
 		defs=defs,
-		cwd=rc_src.parent,
+		cwd=resource_dir,
 	)
 
 
@@ -332,6 +330,7 @@ def main() -> int:
 	parser.add_argument("--regen-rc", action="store_true")
 	parser.add_argument("--only", nargs="*", help="Subset of targets to build (e.g. cards sol freecell winmine)")
 	args = parser.parse_args()
+	sources = stage_component(BUILD_ROOT, XP_ROOT, "apps-classic")
 
 	if args.clean:
 		for p in (OBJ_DIR, GEN_LOCAL_DIR):
@@ -417,6 +416,7 @@ def main() -> int:
 		cards_src = XP_ROOT / "shell/osshell/ep/carddll"
 		cards_res = OBJ_DIR / "cards" / "res.res"
 		build_wrapped_rc(
+			sources,
 			"cards",
 			cards_src / "res.rc",
 			cards_res,
@@ -451,6 +451,7 @@ def main() -> int:
 		cards_inc = XP_ROOT / "shell/osshell/ep/carddll"
 		sol_res = OBJ_DIR / "sol" / "sol.res"
 		build_wrapped_rc(
+			sources,
 			"sol",
 			sol_src / "sol_new.rc",
 			sol_res,
@@ -460,15 +461,9 @@ def main() -> int:
 			force=args.regen_rc,
 		)
 		sol_gen = GEN_LOCAL_DIR / "sol"
-		# Stage sol.h + patched game.h + thin wrappers in sol_gen so #include "game.h" picks up our fix
-		write_if_changed(
-			sol_gen / "game.h",
-			(sol_src / "game.h").read_text(errors="replace").replace(
-				"LRESULT (FAR *lpfnGmProc)(GM, INT, WPARAM, LPARAM);",
-				"LRESULT (FAR *lpfnGmProc)(struct _gm *, INT, WPARAM, LPARAM);",
-			),
-		)
-		write_if_changed(sol_gen / "sol.h", (sol_src / "sol.h").read_text(errors="replace"))
+		# Stage the including sources beside game.h for quoted includes.
+		publish(sources / "shell/osshell/games/sol/game.h", sol_gen / "game.h")
+		publish(sol_src / "sol.h", sol_gen / "sol.h")
 		sol_flags = (
 			BASE_FLAGS + C_ONLY_FLAGS
 			+ ["-DUNICODE", "-D_UNICODE", "-DWINVER_3", f"-I{sol_gen}", f"-I{sol_src}", f"-I{cards_inc}"]
@@ -477,7 +472,7 @@ def main() -> int:
 		sol_objs = []
 		for f in ["sol.c", "util.c", "game.c", "col.c", "klond.c", "undo.c", "marq.c", "stat.c", "debug.c"]:
 			staged_c = sol_gen / f
-			write_if_changed(staged_c, (sol_src / f).read_text(errors="replace"))
+			publish(sol_src / f, staged_c)
 			sol_objs.append(add_compile(staged_c, OBJ_DIR / "sol" / f"{Path(f).stem}.obj", sol_flags, "cc"))
 		sol_objs.append(stub_obj)
 		sol_lflags = [
@@ -514,6 +509,7 @@ def main() -> int:
 		cards_inc = XP_ROOT / "shell/osshell/ep/carddll"
 		fc_res = OBJ_DIR / "freecell" / "freecell.res"
 		build_wrapped_rc(
+			sources,
 			"freecell",
 			fc_src / "freecell.rc",
 			fc_res,
@@ -565,6 +561,7 @@ def main() -> int:
 		wm_src = XP_ROOT / "shell/osshell/ep/winmine"
 		wm_res = OBJ_DIR / "winmine" / "res.res"
 		build_wrapped_rc(
+			sources,
 			"winmine",
 			wm_src / "res.rc",
 			wm_res,
@@ -616,6 +613,7 @@ def main() -> int:
 		wv_src = XP_ROOT / "shell/osshell/winver"
 		wv_res = OBJ_DIR / "winver" / "res.res"
 		build_wrapped_rc(
+			sources,
 			"winver",
 			wv_src / "res.rc",
 			wv_res,
@@ -661,6 +659,7 @@ def main() -> int:
 		gu_src = XP_ROOT / "shell/osshell/accesory/uce/getuname"
 		gu_res = OBJ_DIR / "getuname" / "getuname.res"
 		build_wrapped_rc(
+			sources,
 			"getuname",
 			gu_src / "getuname.rc",
 			gu_res,
@@ -704,6 +703,7 @@ def main() -> int:
 		cm_src = XP_ROOT / "shell/osshell/accesory/uce/uce"
 		cm_res = OBJ_DIR / "charmap" / "uce.res"
 		build_wrapped_rc(
+			sources,
 			"charmap",
 			cm_src / "uce.rc",
 			cm_res,
@@ -771,6 +771,7 @@ def main() -> int:
 		sv_src = XP_ROOT / "multimedia/media/mixerapp"
 		sv_res = OBJ_DIR / "sndvol32" / "volume.res"
 		build_wrapped_rc(
+			sources,
 			"sndvol32",
 			sv_src / "volume.rc",
 			sv_res,
@@ -822,6 +823,7 @@ def main() -> int:
 		mp_src = XP_ROOT / "multimedia/media/mplayer2"
 		mp_res = OBJ_DIR / "mplay32" / "mplayer.res"
 		build_wrapped_rc(
+			sources,
 			"mplay32",
 			mp_src / "mplayer.rc",
 			mp_res,
@@ -835,11 +837,7 @@ def main() -> int:
 		win_h_alias = mp_gen / "Windows.h"
 		if not win_h_alias.exists():
 			win_h_alias.symlink_to(SRC_DIR / "public/sdk/inc/windows.h")
-		# MSVC's `#define TS L"ws"L` relied on non-standard token pasting; C11 concatenates L"%" "ws" "..." cleanly
-		write_if_changed(
-			mp_gen / "mplayer.h",
-			(mp_src / "mplayer.h").read_text(errors="replace").replace('#define TS  L"ws"L', '#define TS  "ws"'),
-		)
+		publish(sources / "multimedia/media/mplayer2/mplayer.h", mp_gen / "mplayer.h")
 		mp_flags = (
 			BASE_FLAGS + ["-std=gnu11", "-fgnu89-inline", "-DLANGUAGE_C", "-DCOBJMACROS"]
 			+ [
@@ -862,7 +860,7 @@ def main() -> int:
 			src_f = mp_src / f
 			if f in ("mplayer.c", "cdrag.c"):
 				staged = mp_gen / f
-				write_if_changed(staged, src_f.read_text(errors="replace"))
+				publish(src_f, staged)
 				src_f = staged
 			mp_objs.append(add_compile(src_f, OBJ_DIR / "mplay32" / f"{Path(f).stem}.obj", mp_flags, "cc"))
 		mp_objs.append(stub_obj)
@@ -901,6 +899,7 @@ def main() -> int:
 		rd_src = XP_ROOT / "shell/osshell/rundll32"
 		rd_res = OBJ_DIR / "rundll32" / "rundll.res"
 		build_wrapped_rc(
+			sources,
 			"rundll32",
 			rd_src / "rundll.rc",
 			rd_res,
@@ -941,6 +940,7 @@ def main() -> int:
 		ctl_src = XP_ROOT / "shell/applets/control"
 		ctl_res = OBJ_DIR / "control" / "control.res"
 		build_wrapped_rc(
+			sources,
 			"control",
 			ctl_src / "control.rc",
 			ctl_res,
@@ -990,6 +990,7 @@ def main() -> int:
 		td_src = XP_ROOT / "shell/cpls/utc"
 		td_res = OBJ_DIR / "timedate" / "timedate.res"
 		build_wrapped_rc(
+			sources,
 			"timedate",
 			td_src / "timedate.rc",
 			td_res,
@@ -1069,6 +1070,7 @@ def main() -> int:
 		mw_src = XP_ROOT / "multimedia/media/mciwave"
 		mw_res = OBJ_DIR / "mciwave" / "mciwave.res"
 		build_wrapped_rc(
+			sources,
 			"mciwave",
 			mw_src / "mciwave.rc",
 			mw_res,

@@ -1,0 +1,63 @@
+Declare CopyQuerySetW and IP Helper functions with matching return types and parameters.
+
+diff --git a/net/sockets/winsock2/ws2_32/inc/qshelpr.h b/net/sockets/winsock2/ws2_32/inc/qshelpr.h
+index f68102399f33b592ae2ee8224d51518ba4a38c7b..f5d5dd743a4a1234f6978073588bd587732ce3f3 100644
+--- a/net/sockets/winsock2/ws2_32/inc/qshelpr.h
++++ b/net/sockets/winsock2/ws2_32/inc/qshelpr.h
+@@ -67,6 +67,7 @@ CopyQuerySetA(
+     );
+ 
+ 
++INT
+ CopyQuerySetW(
+     IN LPWSAQUERYSETW  Source,
+     OUT LPWSAQUERYSETW *Target
+diff --git a/net/tcpip/apis/iphlpapi/dll/stackex.c b/net/tcpip/apis/iphlpapi/dll/stackex.c
+index 9a30741b55edc686494c098c7f6323228ee0cfa8..262d99ec7b38071626c7710fb44329cc9a3e657d 100644
+--- a/net/tcpip/apis/iphlpapi/dll/stackex.c
++++ b/net/tcpip/apis/iphlpapi/dll/stackex.c
+@@ -119,13 +119,14 @@ GetTcpExTableFromStack(
+ 
+ DWORD
+ AllocateAndGetTcpExTableFromStack(
+-    OUT TCP_EX_TABLE  **ppTcpTable,
++    OUT PVOID         *ppTcpTableArg,
+     IN  BOOL          bOrder,
+     IN  HANDLE        hHeap,
+     IN  DWORD         dwFlags,
+     IN  DWORD         dwFamily
+     )
+ {
++    TCP_EX_TABLE **ppTcpTable = (TCP_EX_TABLE **)ppTcpTableArg;
+     DWORD           dwResult, dwCount, dwOutBufLen;
+     MIB_TCPSTATS    TcpInfo;
+     DWORD           dwEntryLen;
+@@ -289,13 +290,14 @@ GetUdpExTableFromStack(
+ 
+ DWORD
+ AllocateAndGetUdpExTableFromStack(
+-    OUT UDP_EX_TABLE  **ppUdpTable,
++    OUT PVOID         *ppUdpTableArg,
+     IN  BOOL          bOrder,
+     IN  HANDLE        hHeap,
+     IN  DWORD         dwFlags,
+     IN  DWORD         dwFamily
+     )
+ {
++    UDP_EX_TABLE **ppUdpTable = (UDP_EX_TABLE **)ppUdpTableArg;
+     DWORD               dwResult, dwCount, dwOutBufLen;
+     MIB_UDPSTATS        UdpInfo;
+     UDP6_LISTENER_TABLE **ppUdp6Table;
+diff --git a/net/tcpip/apis/iphlpapi/lib/ipconfig.c b/net/tcpip/apis/iphlpapi/lib/ipconfig.c
+index a4fc7db2a70b64ba246e8d3bba673eee0c64b121..b7e9e0151ff923cc8398f05c88c7ea732dd187e3 100644
+--- a/net/tcpip/apis/iphlpapi/lib/ipconfig.c
++++ b/net/tcpip/apis/iphlpapi/lib/ipconfig.c
+@@ -152,7 +152,7 @@ LPSTR  MapAdapterType(UINT);
+ LPSTR  MapAdapterTypeEx(UINT);
+ LPSTR  MapAdapterAddress(PIP_ADAPTER_INFO, LPSTR);
+ LPSTR  MapTime(PIP_ADAPTER_INFO, DWORD_PTR);
+-LPSTR  MapTimeEx(PPIP_ADAPTER_INFO, DWORD_PTR);
++LPSTR  MapTimeEx(PIP_ADAPTER_INFO, DWORD_PTR);
+ LPSTR  MapScopeId(PVOID);
+ VOID   KillFixedInfo(PFIXED_INFO);
+ VOID   KillPerAdapterInfo(PIP_PER_ADAPTER_INFO);

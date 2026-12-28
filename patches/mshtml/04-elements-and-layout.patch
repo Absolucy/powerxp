@@ -1,0 +1,573 @@
+Fix element, layout and utility calls for Clang, and provide an out-of-line CMarkup::Root implementation.
+
+diff --git a/inetcore/mshtml/src/core/cdbase/base.cxx b/inetcore/mshtml/src/core/cdbase/base.cxx
+index fc99d69d8f62c106f34644d19162acf5aa4c1f92..7835946adb5404fdeb96f0516dc52d5358425ff1 100644
+--- a/inetcore/mshtml/src/core/cdbase/base.cxx
++++ b/inetcore/mshtml/src/core/cdbase/base.cxx
+@@ -4871,7 +4871,7 @@ CBase::getAttribute(BSTR bstrPropertyName, LONG lFlags, VARIANT *pvarPropertyVal
+ #ifdef _MAC
+                             propDesc->pfnHandleProperty == &PROPERTYDESC::HandleUrlProperty &&
+ #else
+-                            propDesc->pfnHandleProperty == PROPERTYDESC::HandleUrlProperty &&
++                            propDesc->pfnHandleProperty == &PROPERTYDESC::HandleUrlProperty &&
+ #endif
+                             !hr)
+                         {
+diff --git a/inetcore/mshtml/src/core/cdbase/baseprop.cxx b/inetcore/mshtml/src/core/cdbase/baseprop.cxx
+index 4aae888ba92c84b29d51e616d971233df2a64ddc..460d15057f87df73c6ee50a629f0171ece57f961 100644
+--- a/inetcore/mshtml/src/core/cdbase/baseprop.cxx
++++ b/inetcore/mshtml/src/core/cdbase/baseprop.cxx
+@@ -1405,7 +1405,7 @@ NUMPROPPARAMS::SetNumberProperty(long lValueNew, CBase * pObject, CVoid * pSubOb
+                  &PROPERTYDESC::HandleUnitValueProperty )
+ #else
+             else if ( GetPropertyDesc()->pfnHandleProperty ==
+-                 PROPERTYDESC::HandleUnitValueProperty )
++                 &PROPERTYDESC::HandleUnitValueProperty )
+ #endif
+             {
+                 CUnitValue uv;
+@@ -1429,7 +1429,7 @@ NUMPROPPARAMS::SetNumberProperty(long lValueNew, CBase * pObject, CVoid * pSubOb
+                         goto Cleanup;
+                 }
+             }
+-            else if ( GetPropertyDesc()->pfnHandleProperty == PROPERTYDESC::HandleEnumProperty )
++            else if ( GetPropertyDesc()->pfnHandleProperty == &PROPERTYDESC::HandleEnumProperty )
+             {
+                 ENUMDESC * pEnumDesc = GetPropertyDesc()->GetEnumDescriptor();
+ 
+@@ -1454,7 +1454,7 @@ NUMPROPPARAMS::SetNumberProperty(long lValueNew, CBase * pObject, CVoid * pSubOb
+                 TCHAR      achValueNew[30];
+ 
+                 // UnitValues need to be converted to BSTR's.
+-                if( GetPropertyDesc()->pfnHandleProperty == PROPERTYDESC::HandleUnitValueProperty )
++                if( GetPropertyDesc()->pfnHandleProperty == &PROPERTYDESC::HandleUnitValueProperty )
+                 {
+                     CUnitValue uv( lValueNew );
+ 
+@@ -1465,7 +1465,7 @@ NUMPROPPARAMS::SetNumberProperty(long lValueNew, CBase * pObject, CVoid * pSubOb
+                         pObject->LogAttributeChange( bpp.dispid, &varOld, &varNew );
+                     }
+                 }
+-                else if( GetPropertyDesc()->pfnHandleProperty == PROPERTYDESC::HandleEnumProperty )
++                else if( GetPropertyDesc()->pfnHandleProperty == &PROPERTYDESC::HandleEnumProperty )
+                 {
+                     ENUMDESC * pEnumDesc = GetPropertyDesc()->GetEnumDescriptor();
+ 
+diff --git a/inetcore/mshtml/src/intl/intlcore/altfont.cxx b/inetcore/mshtml/src/intl/intlcore/altfont.cxx
+index 173e74f67283e4fe8dca37f9cf3277da8171587b..ae910fa276dfab5ad06e0f806e246006a9bb01ec 100644
+--- a/inetcore/mshtml/src/intl/intlcore/altfont.cxx
++++ b/inetcore/mshtml/src/intl/intlcore/altfont.cxx
+@@ -697,7 +697,7 @@ CompareStringFunction( const void * v0, const void * v1)
+ const wchar_t *
+ AlternateFontName( const wchar_t * pszName )
+ {
+-    wchar_t **pszNameT = (wchar_t **)bsearch( (const void *)&pszName,
++    const TCHAR * const *pszNameT = (const TCHAR * const *)bsearch( (const void *)&pszName,
+                                           (const void *)&pszAltFontNames,
+                                           sizeof(pszAltFontNames) / sizeof(wchar_t *),
+                                           sizeof(wchar_t *),
+@@ -710,7 +710,7 @@ AlternateFontName( const wchar_t * pszName )
+ const wchar_t *
+ AlternateFontNameIfAvailable( const wchar_t * pszName )
+ {
+-    wchar_t **pszNameT = (wchar_t **)bsearch( (const void *)&pszName,
++    const TCHAR * const *pszNameT = (const TCHAR * const *)bsearch( (const void *)&pszName,
+                                           (const void *)&pszAltFontNames,
+                                           sizeof(pszAltFontNames) / sizeof(wchar_t *),
+                                           sizeof(wchar_t *),
+diff --git a/inetcore/mshtml/src/site/base/attr.cxx b/inetcore/mshtml/src/site/base/attr.cxx
+index 51a6e6325ceacf37886c57171b5d8d2e1602660c..ee9403b5cb479baa38c3ac5c833ca73710e6c353 100644
+--- a/inetcore/mshtml/src/site/base/attr.cxx
++++ b/inetcore/mshtml/src/site/base/attr.cxx
+@@ -504,7 +504,7 @@ CAttrValue::GetIntoDispatchableVariant( VARIANT * pVar, const PROPERTYDESC * pPr
+ 
+     if( fHasValue)
+     {
+-        if (pPropDesc->pfnHandleProperty == PROPERTYDESC::HandleEnumProperty )
++        if (pPropDesc->pfnHandleProperty == &PROPERTYDESC::HandleEnumProperty )
+         {
+             ENUMDESC * pEnumDesc = pPropDesc->GetEnumDescriptor();
+ 
+@@ -513,7 +513,7 @@ CAttrValue::GetIntoDispatchableVariant( VARIANT * pVar, const PROPERTYDESC * pPr
+             pVar->vt = VT_LPWSTR;
+             pVar->byref = (void *)( const_cast<TCHAR *>( pEnumDesc->StringPtrFromEnum( GetLong() ) ) );
+         }
+-        else if (pPropDesc->pfnHandleProperty == PROPERTYDESC::HandleUnitValueProperty)
++        else if (pPropDesc->pfnHandleProperty == &PROPERTYDESC::HandleUnitValueProperty)
+         {
+             TCHAR ach[30];
+             CUnitValue uv( GetLong() );
+@@ -523,7 +523,7 @@ CAttrValue::GetIntoDispatchableVariant( VARIANT * pVar, const PROPERTYDESC * pPr
+             if( SUCCEEDED( FormsAllocString( ach, &V_BSTR(pVar) ) ) )
+                 pVar->vt = VT_BSTR;
+         }
+-        else if(pPropDesc->pfnHandleProperty == PROPERTYDESC::HandleColorProperty)
++        else if(pPropDesc->pfnHandleProperty == &PROPERTYDESC::HandleColorProperty)
+         {
+             TCHAR ach[64];
+             CColorValue cv(GetLong());
+diff --git a/inetcore/mshtml/src/site/base/elementp.cxx b/inetcore/mshtml/src/site/base/elementp.cxx
+index 05e6fa8ff5009e5f8412b5ec15819d4139725e5f..c51ffb51638bc43e30d6c4c976d145adf9493da6 100644
+--- a/inetcore/mshtml/src/site/base/elementp.cxx
++++ b/inetcore/mshtml/src/site/base/elementp.cxx
+@@ -61,7 +61,7 @@ MtDefine(CDefaults,     ObjectModel,        "CDefaults");
+ 
+ BEGIN_TEAROFF_TABLE(CDefaults, IOleCommandTarget)
+     TEAROFF_METHOD(CDefaults, QueryStatus, querystatus, (GUID * pguidCmdGroup, ULONG cCmds, MSOCMD rgCmds[], MSOCMDTEXT * pcmdtext))
+-    TEAROFF_METHOD(CDefault, Exec, exec, (GUID * pguidCmdGroup, DWORD nCmdID, DWORD nCmdexecopt, VARIANTARG * pvarargIn, VARIANTARG * pvarargOut))
++    TEAROFF_METHOD(CDefaults, Exec, exec, (GUID * pguidCmdGroup, DWORD nCmdID, DWORD nCmdexecopt, VARIANTARG * pvarargIn, VARIANTARG * pvarargOut))
+ END_TEAROFF_TABLE()
+ 
+ const CBase::CLASSDESC CDefaults::s_classdesc =
+diff --git a/inetcore/mshtml/src/site/base/elemlyt.cxx b/inetcore/mshtml/src/site/base/elemlyt.cxx
+index b3073a5a6eb35fcaff0c1b89230e627401a9986f..2e587f3988505be364a308dd318e4de9ed90f580 100644
+--- a/inetcore/mshtml/src/site/base/elemlyt.cxx
++++ b/inetcore/mshtml/src/site/base/elemlyt.cxx
+@@ -795,7 +795,7 @@ CLayoutAry::SetEditableDirty( BOOL fEditableDirty )
+     }
+ }
+ 
+-CLayoutAry::WantsMinMaxNotification()
++BOOL CLayoutAry::WantsMinMaxNotification()
+ {
+     Assert( _aryLE.Size() );
+     
+diff --git a/inetcore/mshtml/src/site/base/fpersist.cxx b/inetcore/mshtml/src/site/base/fpersist.cxx
+index a0e5ed303fbf2bffe4c30e85ce1aec93446d26af..e2c1521da0938615fa45f7256d062535c526aa2c 100644
+--- a/inetcore/mshtml/src/site/base/fpersist.cxx
++++ b/inetcore/mshtml/src/site/base/fpersist.cxx
+@@ -2070,13 +2070,13 @@ CMarkup::WriteTagToStream(CStreamWriteBuff *pStreamWriteBuff, LPTSTR szTag)
+ HRESULT 
+ CMarkup::WriteTagNameToStream(CStreamWriteBuff *pStreamWriteBuff, LPTSTR szTagName, BOOL fEnd, BOOL fClose)
+ {
+-    HRESULT hr = THR(WriteTagToStream(pStreamWriteBuff, fEnd ? _T("</") : _T("<")));
++    HRESULT hr = THR(WriteTagToStream(pStreamWriteBuff, (LPTSTR)(fEnd ? _T("</") : _T("<"))));
+     if (hr)
+         goto Cleanup;
+ 
+     if (pStreamWriteBuff->TestFlag(WBF_SAVE_FOR_PRINTDOC) && pStreamWriteBuff->TestFlag(WBF_SAVE_FOR_XML))
+     {
+-        hr = THR(WriteTagToStream(pStreamWriteBuff, _T("HTML:")));
++        hr = THR(WriteTagToStream(pStreamWriteBuff, (LPTSTR)_T("HTML:")));
+         if (hr)
+             goto Cleanup;
+     }
+diff --git a/inetcore/mshtml/src/site/base/hlink.cxx b/inetcore/mshtml/src/site/base/hlink.cxx
+index 04c42ec1eef270b02fa4c4af90aa9d756db8c017..336b8524699cf621f2e1149e39a6330c92a5c4b8 100644
+--- a/inetcore/mshtml/src/site/base/hlink.cxx
++++ b/inetcore/mshtml/src/site/base/hlink.cxx
+@@ -2493,7 +2493,7 @@ CDoc::DoNavigate(CStr *            pcstrInExpandedUrl,
+             _webOCEvents.BeforeNavigate2(pWindowForEvents,
+                                          &fCancel,
+                                          *pcstrInExpandedUrl,
+-                                         pcstrLocation ? *pcstrLocation : NULL,
++                                         pcstrLocation ? (LPTSTR)*pcstrLocation : (LPTSTR)NULL,
+                                          pchName ? pchName : pWindowForEvents->Window()->_cstrName,
+                                          pPostData, 
+                                          cbPostData, 
+diff --git a/inetcore/mshtml/src/site/base/rootelem.cxx b/inetcore/mshtml/src/site/base/rootelem.cxx
+index ba20192e507d1dfae182c4a8c505618b2beeb2f7..8ca885bd71c3a06f10c79862f60524113b538e29 100644
+--- a/inetcore/mshtml/src/site/base/rootelem.cxx
++++ b/inetcore/mshtml/src/site/base/rootelem.cxx
+@@ -460,3 +460,9 @@ CRootElement::QueryStatusUndoRedo(
+ }
+ #endif // NO_EDIT
+ 
++
++__attribute__((used, noinline))
++CRootElement *CMarkup::Root()
++{
++    return _ptpFirst ? DYNCAST(CRootElement, _ptpFirst->Branch()->Element()) : NULL;
++}
+diff --git a/inetcore/mshtml/src/site/base/security.cxx b/inetcore/mshtml/src/site/base/security.cxx
+index 8299a2580aebd5f7988bf446a655530d8df8a4df..ca92a7af8e2db1291e3f28e0b1202770de68f591 100644
+--- a/inetcore/mshtml/src/site/base/security.cxx
++++ b/inetcore/mshtml/src/site/base/security.cxx
+@@ -5464,7 +5464,7 @@ BEGIN_TEAROFF_TABLE_NAMED(COmLocationProxy, s_apfnLocationVTable)
+ END_TEAROFF_TABLE()
+ 
+ BEGIN_TEAROFF_TABLE_(COmLocationProxy, IObjectIdentity)
+-    TEAROFF_METHOD(CCOmLocationProxy, IsEqualObject, isequalobject, (IUnknown*))
++    TEAROFF_METHOD(COmLocationProxy, IsEqualObject, isequalobject, (IUnknown*))
+ END_TEAROFF_TABLE()
+ 
+ BEGIN_TEAROFF_TABLE_(COmLocationProxy, IServiceProvider)
+diff --git a/inetcore/mshtml/src/site/base/window.cxx b/inetcore/mshtml/src/site/base/window.cxx
+index 0ec56ad206ca4666c02487ff12c4bd21d44296c5..17a2656a509a5895801c52ed778a588dc04986f6 100644
+--- a/inetcore/mshtml/src/site/base/window.cxx
++++ b/inetcore/mshtml/src/site/base/window.cxx
+@@ -3033,7 +3033,7 @@ CWindow::GetMemberName(DISPID id,
+         goto Cleanup;
+ 
+     hr = DispatchGetMemberNameCollection(this,
+-                                         super::GetMemberName,
++                                         &super::GetMemberName,
+                                          pMarkup->CollectionCache(),
+                                          CMarkup::FRAMES_COLLECTION,
+                                          id,
+@@ -7597,7 +7597,7 @@ CDocument::InvokeEx(DISPID       dispid,
+             dispid = DISPID_CDocument_Script;
+ 
+         hr = THR_NOTRACE(DispatchInvokeCollection(this,
+-                                                  super::InvokeEx,
++                                                  &super::InvokeEx,
+                                                   pMarkup->CollectionCache(),
+                                                   CMarkup::NAVDOCUMENT_COLLECTION,
+                                                   dispid,
+@@ -7636,7 +7636,7 @@ CDocument::GetDispID(BSTR bstrName,
+         goto Cleanup;
+ 
+     hr = THR_NOTRACE(DispatchGetDispIDCollection(this,
+-                                                 super::GetDispID,
++                                                 &super::GetDispID,
+                                                  pMarkup->CollectionCache(),
+                                                  CMarkup::NAVDOCUMENT_COLLECTION,
+                                                  bstrName,
+@@ -7663,7 +7663,7 @@ CDocument::GetNextDispID(DWORD grfdex,
+     // Notice here that we set the fIgnoreOrdinals to TRUE for Nav compatability
+     // We don't want ordinals in the document name space
+     hr = DispatchGetNextDispIDCollection(this,
+-                                         super::GetNextDispID,
++                                         &super::GetNextDispID,
+                                          Markup()->CollectionCache(),
+                                          CMarkup::NAVDOCUMENT_COLLECTION,
+                                          grfdex,
+@@ -7685,7 +7685,7 @@ CDocument::GetMemberName(DISPID id,
+         goto Cleanup;
+ 
+     hr = DispatchGetMemberNameCollection(this,
+-                                         super::GetMemberName,
++                                         &super::GetMemberName,
+                                          Markup()->CollectionCache(),
+                                          CMarkup::NAVDOCUMENT_COLLECTION,
+                                          id,
+diff --git a/inetcore/mshtml/src/site/builtin/eselect.cxx b/inetcore/mshtml/src/site/builtin/eselect.cxx
+index c081a270bfcdf1b44be8622f2e5ef226f95d122d..1ac188d00ca1edbed3331e603226fe9d4a9a7b59 100644
+--- a/inetcore/mshtml/src/site/builtin/eselect.cxx
++++ b/inetcore/mshtml/src/site/builtin/eselect.cxx
+@@ -344,7 +344,8 @@ CSelectElement::AbsIdxFromRel(long lIndex)
+ 
+     if (_fHasOptGroup)
+     {
+-        for ( long i = 0; i < _aryOptions.Size() && lr >= 0; i++ )
++        long i;
++        for ( i = 0; i < _aryOptions.Size() && lr >= 0; i++ )
+         {
+             if ( _aryOptions[i]->_fIsOptGroup )
+             {
+@@ -618,6 +619,7 @@ CSelectElement::Init()
+     if (hr)
+         goto Cleanup;
+ 
++    LRESULT CALLBACK SelectElementWndProc(HWND, UINT, WPARAM, LPARAM);
+     if ( ! GetWndClassAtom(WNDCLASS_COMBOBOX) )
+     {
+         if (g_fThemedPlatform && IsThemeActive())
+@@ -4896,7 +4898,7 @@ CSelectElement::GetDispID(BSTR bstrName, DWORD grfdex, DISPID *pid)
+         goto Cleanup;
+ 
+     hr = DispatchGetDispIDCollection(this,
+-                                     (GetDispIDPROC) super::GetDispID,
++                                     (GetDispIDPROC) &super::GetDispID,
+                                      _pCollectionCache,
+                                      SELECT_OPTION_COLLECTION,
+                                      bstrName,
+@@ -4952,7 +4954,7 @@ CSelectElement::GetMemberName(
+ 
+     hr = DispatchGetMemberNameCollection(this,
+ #ifndef WIN16
+-                                         (GetGetMemberNamePROC)super::GetMemberName,
++                                         (GetGetMemberNamePROC)&super::GetMemberName,
+ #else
+                                          CBase::GetMemberName,
+ #endif
+@@ -5320,13 +5322,15 @@ long CSelectElement::GetNearestOption(long lIndex, BOOL fDir)
+     if (fDir)
+     {
+         // Search UP
+-        for(int i = lIndex - 1; i >= 0 && _aryOptions[i]->_fIsOptGroup; i--);
++        int i;
++        for(i = lIndex - 1; i >= 0 && _aryOptions[i]->_fIsOptGroup; i--);
+         return i;
+     }
+     else
+     {
+         // Search DOWN
+-        for(int i = lIndex + 1; i < _aryOptions.Size() && _aryOptions[i]->_fIsOptGroup; i++);
++        int i;
++        for(i = lIndex + 1; i < _aryOptions.Size() && _aryOptions[i]->_fIsOptGroup; i++);
+         return i < _aryOptions.Size() ? i : -1 ;
+     }
+ }
+diff --git a/inetcore/mshtml/src/site/download/htmpost.cxx b/inetcore/mshtml/src/site/download/htmpost.cxx
+index c369c6184362332f7cf742eba745038bd1bcf538..4a496c37a6768c60b8656850bcd15b7c8d2a9ef8 100644
+--- a/inetcore/mshtml/src/site/download/htmpost.cxx
++++ b/inetcore/mshtml/src/site/download/htmpost.cxx
+@@ -449,7 +449,7 @@ CHtmPost::Exec(DWORD dwTimeout)
+             {
+                 // prepare parsers for a run of tokens
+ 
+-                hr = THR(Broadcast(CHtmParse::Prepare));
++                hr = THR(Broadcast(&CHtmParse::Prepare));
+                 if (hr)
+                     goto Cleanup;
+ 
+@@ -472,7 +472,7 @@ CHtmPost::Exec(DWORD dwTimeout)
+                 {
+                     // commit parsers
+ 
+-                    hr = THR(Broadcast(CHtmParse::Commit));
++                    hr = THR(Broadcast(&CHtmParse::Commit));
+                     if (hr)
+                         goto Cleanup;
+                 }
+@@ -494,7 +494,7 @@ CHtmPost::Exec(DWORD dwTimeout)
+                     if (hr)
+                         goto Cleanup;
+ 
+-                    hr = THR(Broadcast(CHtmParse::Finish));
++                    hr = THR(Broadcast(&CHtmParse::Finish));
+                     if (hr)
+                         goto Cleanup;
+ 
+@@ -1016,7 +1016,7 @@ SlowProcess:
+                 {
+                     // Make sure the ParseCtx is in a sane state
+                     // before EnsureFormatCacheChange
+-                    hr = THR(Broadcast(CHtmParse::Commit));
++                    hr = THR(Broadcast(&CHtmParse::Commit));
+                     if (hr)
+                         goto Cleanup;
+ 
+@@ -1025,7 +1025,7 @@ SlowProcess:
+                     _pMarkup->EnsureFormatCacheChange(
+                         ELEMCHNG_CLEARCACHES|ELEMCHNG_REMEASURECONTENTS);
+ 
+-                    hr = THR(Broadcast(CHtmParse::Prepare));
++                    hr = THR(Broadcast(&CHtmParse::Prepare));
+                     if (hr)
+                         goto Cleanup;
+                 }
+@@ -1147,11 +1147,11 @@ SlowProcess:
+ 
+     if (dwFlags & TAGDESC_ENTER_TREE_IMMEDIATELY)
+     {
+-        hr = THR(Broadcast(CHtmParse::Commit));
++        hr = THR(Broadcast(&CHtmParse::Commit));
+         if (hr)
+             goto Cleanup;
+ 
+-        hr = THR(Broadcast(CHtmParse::Prepare));
++        hr = THR(Broadcast(&CHtmParse::Prepare));
+         if (hr)
+             goto Cleanup;
+     }
+diff --git a/inetcore/mshtml/src/site/download/imgjpg.cxx b/inetcore/mshtml/src/site/download/imgjpg.cxx
+index 26a18389742d7b77caa7115aa4a4f781bb04c30d..8ac970cffe0368afcdbc8e0ebac3b0364c7ba72e 100644
+--- a/inetcore/mshtml/src/site/download/imgjpg.cxx
++++ b/inetcore/mshtml/src/site/download/imgjpg.cxx
+@@ -83,7 +83,6 @@ public:
+  * or jpeg_destroy) at some point.
+  */
+ 
+-EXTERN_C
+ METHODDEF(void)
+ error_exit (j_common_ptr cinfo)
+ {
+@@ -97,7 +96,6 @@ error_exit (j_common_ptr cinfo)
+  * other than stderr.
+  */
+ 
+-EXTERN_C
+ METHODDEF(void)
+ output_message (j_common_ptr cinfo)
+ {
+@@ -115,7 +113,6 @@ output_message (j_common_ptr cinfo)
+  * or change the policy about which messages to display.
+  */
+ 
+-EXTERN_C
+ METHODDEF(void)
+ emit_message (j_common_ptr cinfo, int msg_level)
+ {
+@@ -129,7 +126,6 @@ emit_message (j_common_ptr cinfo, int msg_level)
+  * Few applications should need to override this method.
+  */
+ 
+-EXTERN_C
+ METHODDEF(void)
+ format_message (j_common_ptr cinfo, char * buffer)
+ {
+@@ -144,7 +140,6 @@ format_message (j_common_ptr cinfo, char * buffer)
+  * this method if it has additional error processing state.
+  */
+ 
+-EXTERN_C
+ METHODDEF(void)
+ reset_error_mgr (j_common_ptr cinfo)
+ {
+@@ -209,7 +204,6 @@ typedef my_source_mgr * my_src_ptr;
+  * before any data is actually read.
+  */
+ 
+-EXTERN_C
+ METHODDEF(void)
+ init_source (j_decompress_ptr cinfo)
+ {
+@@ -256,7 +250,6 @@ init_source (j_decompress_ptr cinfo)
+  * the front of the buffer rather than discarding it.
+  */
+ 
+-EXTERN_C
+ METHODDEF(boolean)
+ fill_input_buffer (j_decompress_ptr cinfo)
+ {
+@@ -301,7 +294,6 @@ fill_input_buffer (j_decompress_ptr cinfo)
+  * buffer is the application writer's problem.
+  */
+ 
+-EXTERN_C
+ METHODDEF(void)
+ skip_input_data (j_decompress_ptr cinfo, long num_bytes)
+ {
+@@ -340,7 +332,6 @@ skip_input_data (j_decompress_ptr cinfo, long num_bytes)
+  * for error exit.
+  */
+ 
+-EXTERN_C
+ METHODDEF(void)
+ term_source (j_decompress_ptr cinfo)
+ {
+@@ -420,7 +411,6 @@ const int x_MapGraysToVGAPalette[3] = {
+  * Here's the routine that will replace the standard error_exit method:
+  */
+ 
+-EXTERN_C
+ METHODDEF(void)
+ my_error_exit (j_common_ptr cinfo)
+ {
+diff --git a/inetcore/mshtml/src/site/encode/encode.cxx b/inetcore/mshtml/src/site/encode/encode.cxx
+index 307993f557c5cc7a959fd67f245ac55c976320d8..24fc0cac2bf6f540e1ad4465be7e725db74d9686 100644
+--- a/inetcore/mshtml/src/site/encode/encode.cxx
++++ b/inetcore/mshtml/src/site/encode/encode.cxx
+@@ -636,7 +636,7 @@ CEncodeWriter::SwitchCodePage( CODEPAGE cp, BOOL *pfDifferentEncoding, BOOL fNee
+                 _pfnMultiByteFromWideChar = &CEncodeWriter::MultiByteFromWideCharMlang2;
+             else
+             {
+-                _pfnMultiByteFromWideChar = MultiByteFromWideCharGeneric;
++                _pfnMultiByteFromWideChar = &CEncodeWriter::MultiByteFromWideCharGeneric;
+                 CPINFO cpinfo;
+                 fSuccess = GetCPInfo(cp, &cpinfo);
+             }
+diff --git a/inetcore/mshtml/src/site/miscelem/eform.cxx b/inetcore/mshtml/src/site/miscelem/eform.cxx
+index a9c9295509c46ca14f999c0ada274d8b8dcadfd2..e0b2fa3ec05e681d17fe05f7863ff21a0c8f7ff4 100644
+--- a/inetcore/mshtml/src/site/miscelem/eform.cxx
++++ b/inetcore/mshtml/src/site/miscelem/eform.cxx
+@@ -1357,7 +1357,7 @@ CFormElement::GetMemberName(
+ 
+     hr = DispatchGetMemberNameCollection(this,
+ #ifndef WIN16
+-                                         (GetGetMemberNamePROC)super::GetMemberName,
++                                         (GetGetMemberNamePROC)&super::GetMemberName,
+ #else
+                                          CBase::GetMemberName,
+ #endif
+diff --git a/inetcore/mshtml/src/site/miscsite/frameset.cxx b/inetcore/mshtml/src/site/miscsite/frameset.cxx
+index 5c7d2fe2a1b9943386ef41f1ac9aae62ae924620..069a7d554164d12e23795c3be677681e403a314d 100644
+--- a/inetcore/mshtml/src/site/miscsite/frameset.cxx
++++ b/inetcore/mshtml/src/site/miscsite/frameset.cxx
+@@ -487,7 +487,7 @@ CFrameSetSite::DoNetscapeMappings()
+             case 3:
+             case 4:
+                 iFrameSpacing.iVal = _fFrameBorder ? 1 : 4;
+-                put_StringHelper(_fFrameBorder ? _T("1") : _T("0"), (PROPERTYDESC *)&s_propdescCFrameSetSiteframeBorder);
++                put_StringHelper((BSTR)(_fFrameBorder ? _T("1") : _T("0")), (PROPERTYDESC *)&s_propdescCFrameSetSiteframeBorder);
+                 break;
+             default:
+                 iFrameSpacing.iVal = (_fFrameBorder ? iPixelValueFrameSpacing-4
+diff --git a/inetcore/mshtml/src/site/ole/pluginst.cxx b/inetcore/mshtml/src/site/ole/pluginst.cxx
+index eea80ee1382a67b0569fd36e0d7ab17960227d3e..0ceabb9c218272b8c22400edf2f85838a4ef8491 100644
+--- a/inetcore/mshtml/src/site/ole/pluginst.cxx
++++ b/inetcore/mshtml/src/site/ole/pluginst.cxx
+@@ -1011,7 +1011,7 @@ BOOL UserPrefersControlOverPlugin(CDoc *pDoc, TCHAR const *szName, TCHAR *fileEx
+ //
+ BOOL FindPlugin(TCHAR *szFileExt, TCHAR *szName, TCHAR const *szMime)
+ {
+-   typedef (WINAPI *PFN_FINDPLUGIN)(char *ext, char *name, char *mime);
++   typedef BOOL (WINAPI *PFN_FINDPLUGIN)(char *ext, char *name, char *mime);
+    PFN_FINDPLUGIN pfnFindPlugin;
+    BOOL fRet = FALSE;
+ 
+diff --git a/inetcore/mshtml/src/site/table/ltable.cxx b/inetcore/mshtml/src/site/table/ltable.cxx
+index 6b5d2338fabc1b0c657a7ec9962bbaf0ed6de87c..79a8ef38893ade1c83c2e6d565d602ec2200900d 100644
+--- a/inetcore/mshtml/src/site/table/ltable.cxx
++++ b/inetcore/mshtml/src/site/table/ltable.cxx
+@@ -173,7 +173,8 @@ CTableLayoutBlock::GetTableOuterDispNode()
+     {
+         Assert(GetElementDispNode());
+ 
+-        for (CDispNode* pDispNode = GetElementDispNode()->GetFirstFlowChildNode();
++        CDispNode* pDispNode;
++        for (pDispNode = GetElementDispNode()->GetFirstFlowChildNode();
+                         pDispNode;
+                         pDispNode = pDispNode->GetNextFlowNode())
+         {
+diff --git a/inetcore/mshtml/src/site/util/cfpf.cxx b/inetcore/mshtml/src/site/util/cfpf.cxx
+index e4d425dde46c70526eb07adc4d7e84f2daa7f40c..7d59829349575a541e60fe078291194c78a28b7f 100644
+--- a/inetcore/mshtml/src/site/util/cfpf.cxx
++++ b/inetcore/mshtml/src/site/util/cfpf.cxx
+@@ -517,7 +517,7 @@ CCharFormat::ChangeHeightRelative(int diff)
+     _yHeight = ConvertHtmlSizeToTwips( ConvertTwipsToHtmlSize( _yHeight ) + diff );
+ }
+ 
+-static TwipsFromHtmlSize[9][7] =
++static int TwipsFromHtmlSize[9][7] =
+ {
+ // scale fonts up for TV
+ #ifndef NTSC
+@@ -1232,7 +1232,7 @@ CFancyFormat::ComputeCrc() const
+ //  Synopsis:   Check to see if backgrounds have been set
+ //
+ //-------------------------------------------------------------------------
+-CFancyFormat::HasBackgrounds(BOOL fIsPseudo) const
++BOOL CFancyFormat::HasBackgrounds(BOOL fIsPseudo) const
+ {
+     if (fIsPseudo)
+     {
+diff --git a/inetcore/mshtml/src/site/util/intl.cxx b/inetcore/mshtml/src/site/util/intl.cxx
+index 85248d2fc572101d7e589c5e60fa4c263d287b98..8256ece7ecafa15d9e7d6e23b1491dc9a486c892 100644
+--- a/inetcore/mshtml/src/site/util/intl.cxx
++++ b/inetcore/mshtml/src/site/util/intl.cxx
+@@ -559,7 +559,7 @@ CCachedCPInfo::LoadSetting( OPTIONSETTINGS *pOS )
+     // load registry path from option settings
+     if (_pchRegKey == NULL)
+     {
+-        LPTSTR pchKeyRoot = pOS ? pOS->achKeyPath : TSZIEPATH;
++        LPCTSTR pchKeyRoot = pOS ? pOS->achKeyPath : TSZIEPATH;
+         _pchRegKey = (LPTSTR)MemAlloc(Mt(achKeyForCpCache), 
+                   (_tcslen(pchKeyRoot)+ARRAY_SIZE(s_szPathInternational)+1) * sizeof(TCHAR));
+         if (!_pchRegKey)
+diff --git a/inetcore/mshtml/src/site/view/view.cxx b/inetcore/mshtml/src/site/view/view.cxx
+index 81cc8bba19e5202d391cc22ac5916fa62408f82c..eb46542fe874b8401f21a4512efd81632149b77f 100644
+--- a/inetcore/mshtml/src/site/view/view.cxx
++++ b/inetcore/mshtml/src/site/view/view.cxx
+@@ -2456,7 +2456,8 @@ CView::Invalidate(
+             //  Ignore the rectangle if contained within another
+             //
+ 
+-            for (int i = 0; i < _cInvalidRects; i++)
++            int i;
++            for (i = 0; i < _cInvalidRects; i++)
+             {
+                 if (_aryInvalidRects[i].Contains(*prcInvalid))
+                     break;
+@@ -5178,7 +5179,8 @@ CView::MergeInvalid()
+         }
+         else
+         {
+-            for (int i = 0; i < _cInvalidRects; i++)
++            int i;
++            for (i = 0; i < _cInvalidRects; i++)
+             {
+                 TraceTag((tagViewInvalidate, "add to inval region (%d, %d, %d, %d)",
+                     _aryInvalidRects[i].left,

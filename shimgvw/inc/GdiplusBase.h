@@ -1,1 +1,0 @@
-#include <gdiplusbase.h>

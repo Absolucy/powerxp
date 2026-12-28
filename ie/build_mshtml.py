@@ -11,9 +11,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from ie_common import (
+	stage_support,
+	publish,
 	BASE_DEFINES,
-	BUILD_ROOT,
 	C_ONLY_FLAGS,
 	CLANG,
 	CLANGXX,
@@ -31,7 +34,6 @@ from ie_common import (
 	preprocess_def,
 	qflags,
 	resolve_ci,
-	stage_ci_headers,
 	standard_sdk_includes,
 	verify_imports,
 	win_path,
@@ -41,9 +43,7 @@ from ie_common import (
 MOD_DIR = IE_DIR / "mshtml"
 OBJ_DIR = MOD_DIR / "obj"
 GEN_DIR = MOD_DIR / "gen"
-INC_DIR = MOD_DIR / "inc"
-PATCHED_DIR = MOD_DIR / "patched"
-STUBS_DIR = MOD_DIR / "stubs"
+INC_DIR = GEN_DIR / "inc"
 
 MSHTML_ROOT = XP_ROOT / "inetcore/mshtml"
 MSHTML_SRC = MSHTML_ROOT / "src"
@@ -474,7 +474,7 @@ def write_ppc_tearoff_asm() -> Path:
 			f"\tli\t12, {n}",
 			f"\tb\t{target}",
 		])
-	asm_path = MOD_DIR / "ppc_tearoff.s"
+	asm_path = GEN_DIR / "ppc_tearoff.s"
 	write_if_changed(asm_path, "\n".join(lines) + "\n")
 	return asm_path
 
@@ -498,15 +498,13 @@ def write_vfs_overlay(mappings: list[tuple[Path, Path]]) -> Path:
 			for d, entries in sorted(by_dir.items())
 		],
 	}
-	vfs_path = MOD_DIR / "vfs_overlay.json"
+	vfs_path = GEN_DIR / "vfs_overlay.json"
 	write_if_changed(vfs_path, json.dumps(overlay, indent=2) + "\n")
 	return vfs_path
 
 
-def stage_patches() -> tuple[dict[str, Path], Path]:
+def stage_patches() -> tuple[Path, Path]:
 	INC_DIR.mkdir(parents=True, exist_ok=True)
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
-	STUBS_DIR.mkdir(parents=True, exist_ok=True)
 
 	# Rewrite Wine Z:\...\gen\foo.h paths and qualify &PROPERTYDESC::Handle* in generated .hdl files
 	z_prefix = win_path(GEN_DIR) + "\\"
@@ -520,331 +518,20 @@ def stage_patches() -> tuple[dict[str, Path], Path]:
 			if new_txt != txt:
 				f.write_text(new_txt)
 
+	sources = stage_support("mshtml", GEN_DIR) / "inetcore/mshtml/src"
 	vfs_map: list[tuple[Path, Path]] = []
-
-	def vfs_patch(rel: str, dst_name: str, reps: list[tuple[str, str]], prefix: str = "") -> None:
-		orig = (MSHTML_SRC / rel).resolve()
-		txt = orig.read_text(errors="replace")
-		for old, new in reps:
-			if old not in txt:
-				raise RuntimeError(f"VFS patch pattern not found in {rel}: {old!r}")
-			txt = txt.replace(old, new)
-		dst = INC_DIR / dst_name
-		write_if_changed(dst, prefix + txt)
-		vfs_map.append((orig, dst))
-
-	vfs_patch("core/include/tearoff.hxx", "tearoff.hxx", [
-		("#if defined(_M_AMD64) || defined(_M_IA64)",
-		 "#if defined(_M_AMD64) || defined(_M_IA64) || defined(_M_PPC)"),
-		("#elif defined(_M_AMD64) || defined(_M_IA64) || defined(UNIX)",
-		 "#elif defined(_M_AMD64) || defined(_M_IA64) || defined(_M_PPC) || defined(UNIX)"),
-	])
-	vfs_patch("core/include/wintoff.hxx", "wintoff.hxx", [
-		("#if defined(_M_AMD64) || defined(_M_IA64)",
-		 "#if defined(_M_AMD64) || defined(_M_IA64) || defined(_M_PPC)"),
-		("#elif !defined(UNIX) && (defined(_M_AMD64) || defined(_M_IA64))",
-		 "#elif !defined(UNIX) && (defined(_M_AMD64) || defined(_M_IA64) || defined(_M_PPC))"),
-		("TEAROFF_METHOD (klass::subklass, klass::subklass::QueryInterface, klass::subklass::queryinterface, (REFIID, void **))\\\n"
-		 "    TEAROFF_METHOD_(klass::subklass, klass::subklass::AddRef, klass::subklass::addref, ULONG, ())\\\n"
-		 "    TEAROFF_METHOD_(klass::subklass, klass::subklass::Release, klass::subklass::release, ULONG, ())\\",
-		 "TEAROFF_METHOD (klass::subklass, QueryInterface, queryinterface, (REFIID, void **))\\\n"
-		 "    TEAROFF_METHOD_(klass::subklass, AddRef, addref, ULONG, ())\\\n"
-		 "    TEAROFF_METHOD_(klass::subklass, Release, release, ULONG, ())\\"),
-		("#define _TEAROFF_METHOD(fn, FN, args)\\\n"
-		 "    (PFNTEAROFF)(HRESULT (STDMETHODCALLTYPE CVoid::*const)args)fn,",
-		 "#define _TEAROFF_METHOD(fn, FN, args)\\\n"
-		 "    (PFNTEAROFF)(HRESULT (STDMETHODCALLTYPE CVoid::*const)args)&thisclass::fn,"),
-		("#define _TEAROFF_METHOD_(fn, FN, ret, args)\\\n"
-		 "    (PFNTEAROFF)(ret (STDMETHODCALLTYPE CVoid::*const)args)fn,",
-		 "#define _TEAROFF_METHOD_(fn, FN, ret, args)\\\n"
-		 "    (PFNTEAROFF)(ret (STDMETHODCALLTYPE CVoid::*const)args)&thisclass::fn,"),
-		("#define TEAROFF_METHOD(klass, fn, FN, args)\\\n"
-		 "    (PFNTEAROFF)(HRESULT (STDMETHODCALLTYPE CVoid::*const)args)fn,",
-		 "#define TEAROFF_METHOD(klass, fn, FN, args)\\\n"
-		 "    (PFNTEAROFF)(HRESULT (STDMETHODCALLTYPE CVoid::*const)args)&klass::fn,"),
-		("#define TEAROFF_METHOD_(klass, fn, FN, ret, args)\\\n"
-		 "    (PFNTEAROFF)(ret (STDMETHODCALLTYPE CVoid::*const)args)fn,",
-		 "#define TEAROFF_METHOD_(klass, fn, FN, ret, args)\\\n"
-		 "    (PFNTEAROFF)(ret (STDMETHODCALLTYPE CVoid::*const)args)&klass::fn,"),
-		("#define TEAROFF_METHOD_SUB(klass, subklass, fn, FN, args)\\\n"
-		 "    TEAROFF_METHOD(klass::subklass, klass::subklass::fn, klass::subklass::FN, args)",
-		 "#define TEAROFF_METHOD_SUB(klass, subklass, fn, FN, args)\\\n"
-		 "    TEAROFF_METHOD(klass::subklass, fn, FN, args)"),
-	])
-	vfs_patch("core/include/buffer.hxx", "buffer.hxx", [
-		("inline Length( void ) const", "inline LONG Length( void ) const"),
-	])
-	vfs_patch("other/include/frameweboc.hxx", "frameweboc.hxx", [], prefix="interface IHlinkBrowseContext;\n")
-	vfs_patch("site/text/_font.h", "_font.h", [
-		("    friend CWidthCache::FillWidth(", "    friend BOOL CWidthCache::FillWidth("),
-		("    friend CWidthCache::PopulateFastWidthCache(", "    friend BOOL CWidthCache::PopulateFastWidthCache("),
-	])
-	vfs_patch("site/base/element.hxx", "element.hxx", [
-		("\nCTreeNode::GetCascadedhasScrollbarColors(", "\ninline BOOL CTreeNode::GetCascadedhasScrollbarColors("),
-	])
-	vfs_patch("site/view/view.hxx", "view.hxx", [
-		("inline \nCView::HasDeferredTransition() const", "inline BOOL\nCView::HasDeferredTransition() const"),
-	])
-	vfs_patch("site/base/markup.hxx", "markup.hxx", [
-		("BubbleDownAction(BubbleCP,", "BubbleDownAction(&CMarkup::BubbleCP,"),
-		("BubbleDownAction(BubbleCDCF,", "BubbleDownAction(&CMarkup::BubbleCDCF,"),
-		("BubbleDownAction(BubbleCTDF,", "BubbleDownAction(&CMarkup::BubbleCTDF,"),
-	])
-	vfs_patch("site/ole/olesite.hxx", "olesite.hxx", [
-		("    virtual IsEnabled()", "    virtual BOOL IsEnabled()"),
-		("    virtual IsValid()", "    virtual BOOL IsValid()"),
-	])
-	vfs_patch("site/text/lsrender.hxx", "lsrender.hxx", [
-		("inline CLSRenderer::ShouldSkipThisRun(", "inline BOOL CLSRenderer::ShouldSkipThisRun("),
-	])
-	# PowerPC little-endian (MSR_LE=1) cannot do unaligned 32-bit lwz/stw across
-	# 8-byte boundaries without trapping (and QEMU munges addr^4); keep
-	# CBorderDefinition naturally 4-byte aligned just like _WIN64.
-	vfs_patch("site/include/cfpf.hxx", "cfpf.hxx", [
-		("#ifndef _WIN64\n#pragma pack(push, 1)\n#endif",
-		 "#if !defined(_WIN64) && !defined(_M_PPC)\n#pragma pack(push, 1)\n#endif"),
-		("#ifndef _WIN64\n#pragma pack(pop)\n#endif",
-		 "#if !defined(_WIN64) && !defined(_M_PPC)\n#pragma pack(pop)\n#endif"),
-	])
-	vfs_patch("core/include/assoc.hxx", "assoc.hxx", [
-		("CPtrBagVTable const *_VTables[ ];", "CPtrBagVTable const *_VTables[8];"),
-	])
-	cdoc_tearoffs = (
-		"    DECLARE_TEAROFF_TABLE(IMarqueeInfo)\n"
-		"    DECLARE_TEAROFF_TABLE(IServiceProvider)\n"
-		"    DECLARE_TEAROFF_TABLE(IPersistFile)\n"
-		"    DECLARE_TEAROFF_TABLE(IPersistMoniker)\n"
-		"    DECLARE_TEAROFF_TABLE(IMonikerProp)\n"
-		"    DECLARE_TEAROFF_TABLE(IPersistHistory)\n"
-		"    DECLARE_TEAROFF_TABLE(IHlinkTarget)\n"
-		"    DECLARE_TEAROFF_TABLE(DataSource)\n"
-		"    DECLARE_TEAROFF_TABLE(ITargetContainer)\n"
-		"    DECLARE_TEAROFF_TABLE(IShellPropSheetExt)\n"
-		"    DECLARE_TEAROFF_TABLE(IObjectSafety)\n"
-		"    DECLARE_TEAROFF_TABLE(ICustomDoc)\n"
-		"    DECLARE_TEAROFF_TABLE(IAuthenticate)\n"
-		"    DECLARE_TEAROFF_TABLE(IWindowForBindingUI)\n"
-		"    DECLARE_TEAROFF_TABLE(IMarkupServices2)\n"
-		"    DECLARE_TEAROFF_TABLE(IHighlightRenderingServices)\n"
-		"    DECLARE_TEAROFF_TABLE(IXMLGenericParse)\n"
-		"#if DBG == 1\n"
-		"    DECLARE_TEAROFF_TABLE(IEditDebugServices)\n"
-		"#endif\n"
-		"    DECLARE_TEAROFF_TABLE(IDisplayServices)\n"
-		"    DECLARE_TEAROFF_TABLE(IIMEServices)\n"
-		"    DECLARE_TEAROFF_TABLE(IPrivacyServices)\n"
-	)
-	ext_scrptlet = str((MSHTML_ROOT / "external/inc/scrptlet.h").resolve())
-	vfs_patch("site/base/formkrnl.hxx", "formkrnl.hxx", [
-		('#include "scrptlet.h"', f'#include "{ext_scrptlet}"'),
-		(cdoc_tearoffs, ""),
-		("    DECLARE_PRIVATE_QI_FUNCS(CServer)\n", "    DECLARE_PRIVATE_QI_FUNCS(CServer)\n" + cdoc_tearoffs),
-	])
-	vfs_patch("site/download/jpglib6a/jmorecfg.h", "jmorecfg.h", [
-		("typedef long INT32;", "typedef int INT32;"),
-	])
-	vfs_patch("site/base/rootelem.hxx", "rootelem.hxx", [
-		("inline CRootElement *     \nCMarkup::Root()\n{ \n    Assert( !_ptpFirst || _ptpFirst->IsBeginElementScope() );\n    return _ptpFirst ? DYNCAST(CRootElement, _ptpFirst->Branch()->Element()) : NULL; \n}",
-		 "// CMarkup::Root() defined out-of-line in rootelem.cxx"),
-	])
-
-	write_if_changed(INC_DIR / "ADOGuids.h", '#include <adoguids.h>\n')
-	write_if_changed(INC_DIR / "Qi_impl.h", '#include <qi_impl.h>\n')
-
-	patched: dict[str, Path] = {}
-
-	def cxx_patch(gname: str, rel: str, reps: list[tuple[str, str]], fn=None) -> None:
-		orig = (MSHTML_SRC / rel).resolve()
-		txt = orig.read_text(errors="replace")
-		for old, new in reps:
-			if old not in txt:
-				raise RuntimeError(f"CXX patch pattern not found in {rel}: {old!r}")
-			txt = txt.replace(old, new)
-		if fn is not None:
-			txt = fn(txt)
-		dst = PATCHED_DIR / f"{gname}_{orig.name}"
-		write_if_changed(dst, txt)
-		patched[f"{gname}/{orig.name.lower()}"] = dst
-
-	cxx_patch("cdbase", "core/cdbase/baseprop.cxx", [
-		("==\n                 PROPERTYDESC::HandleUnitValueProperty", "==\n                 &PROPERTYDESC::HandleUnitValueProperty"),
-		("== PROPERTYDESC::HandleUnitValueProperty", "== &PROPERTYDESC::HandleUnitValueProperty"),
-		("== PROPERTYDESC::HandleEnumProperty", "== &PROPERTYDESC::HandleEnumProperty"),
-	])
-	cxx_patch("cdbase", "core/cdbase/base.cxx", [
-		("== PROPERTYDESC::HandleUrlProperty", "== &PROPERTYDESC::HandleUrlProperty"),
-	])
-	tls_init = (
-		'extern "C" DWORD g_dwTearoffTlsOffset = 0;\n'
-		'static void EnsureTearoffTls(void)\n'
-		'{\n'
-		'    if (!g_dwTearoffTlsOffset)\n'
-		'    {\n'
-		'        DWORD slot = TlsAlloc();\n'
-		'        if (slot != TLS_OUT_OF_INDEXES && slot < 64)\n'
-		'            g_dwTearoffTlsOffset = 0xE10 + slot * 4;\n'
-		'    }\n'
-		'}\n\n'
-	)
-	cxx_patch("cdutil", "core/cdutil/tearoff.cxx", [], fn=lambda t: t.replace(
-		"HRESULT\nCreateTearOffThunk(", tls_init + "HRESULT\nCreateTearOffThunk(", 1
-	).replace(
-		"    TEAROFF_THUNK * pthunk;\n", "    EnsureTearoffTls();\n    TEAROFF_THUNK * pthunk;\n", 1
-	))
-
-	cxx_patch("sitebase", "site/base/attr.cxx", [
-		("== PROPERTYDESC::HandleEnumProperty", "== &PROPERTYDESC::HandleEnumProperty"),
-		("== PROPERTYDESC::HandleUnitValueProperty", "== &PROPERTYDESC::HandleUnitValueProperty"),
-		("== PROPERTYDESC::HandleColorProperty", "== &PROPERTYDESC::HandleColorProperty"),
-	])
-	cxx_patch("sitebase", "site/base/elementp.cxx", [
-		("TEAROFF_METHOD(CDefault, Exec, exec,", "TEAROFF_METHOD(CDefaults, Exec, exec,"),
-	])
-	cxx_patch("sitebase", "site/base/elemlyt.cxx", [
-		("\nCLayoutAry::WantsMinMaxNotification()", "\nBOOL CLayoutAry::WantsMinMaxNotification()"),
-	])
-	cxx_patch("sitebase", "site/base/fpersist.cxx", [
-		('WriteTagToStream(pStreamWriteBuff, fEnd ? _T("</") : _T("<"))',
-		 'WriteTagToStream(pStreamWriteBuff, (LPTSTR)(fEnd ? _T("</") : _T("<")))'),
-		('WriteTagToStream(pStreamWriteBuff, _T("HTML:"))',
-		 'WriteTagToStream(pStreamWriteBuff, (LPTSTR)_T("HTML:"))'),
-	])
-	cxx_patch("sitebase", "site/base/hlink.cxx", [
-		("pcstrLocation ? *pcstrLocation : NULL,",
-		 "pcstrLocation ? (LPTSTR)*pcstrLocation : (LPTSTR)NULL,"),
-	])
-	cxx_patch("sitebase", "site/base/security.cxx", [
-		("TEAROFF_METHOD(CCOmLocationProxy, IsEqualObject,", "TEAROFF_METHOD(COmLocationProxy, IsEqualObject,"),
-	])
-	cxx_patch("sitebase", "site/base/window.cxx", [
-		("super::GetMemberName,", "&super::GetMemberName,"),
-		("super::InvokeEx,", "&super::InvokeEx,"),
-		("super::GetDispID,", "&super::GetDispID,"),
-		("super::GetNextDispID,", "&super::GetNextDispID,"),
-		("&&super::", "&super::"),
-	])
-	cxx_patch("table", "site/table/ltable.cxx", [
-		("        for (CDispNode* pDispNode = GetElementDispNode()->GetFirstFlowChildNode();",
-		 "        CDispNode* pDispNode;\n        for (pDispNode = GetElementDispNode()->GetFirstFlowChildNode();"),
-	])
-	cxx_patch("display", "site/display/region2.cxx", [
-		("    for (int i = 0, j = (q-p)>>1; j-i != 1;)",
-		 "    int i, j;\n    for (i = 0, j = (q-p)>>1; j-i != 1;)"),
-		("        for (int i = 0; i < _nCount-1; i++)\n            _aStripe[i].Scale(coef);",
-		 "        int i;\n        for (i = 0; i < _nCount-1; i++)\n            _aStripe[i].Scale(coef);"),
-		("        for (int i = 0; i < _nCount; i++)",
-		 "        int i;\n        for (i = 0; i < _nCount; i++)"),
-		("        for (int i = 0; i < _nCount-1; i++)\n        {\n            if (!_aStripe[i].IsEqualTo(d._aStripe[i]))",
-		 "        int i;\n        for (i = 0; i < _nCount-1; i++)\n        {\n            if (!_aStripe[i].IsEqualTo(d._aStripe[i]))"),
-		("    for (int i = 0; i < ilimit; i++)",
-		 "    int i;\n    for (i = 0; i < ilimit; i++)"),
-		("            for (int j = 0; j < srcLen-1;)",
-		 "            int j;\n            for (j = 0; j < srcLen-1;)"),
-		("                for (int k = 0; k < nthis; k++)",
-		 "                int k;\n                for (k = 0; k < nthis; k++)"),
-	])
-	cxx_patch("display", "site/display/dispnode.cxx", [
-		("    for (CDispNode const* pNode = this; pNode->_pParent; pNode = pNode->_pParent) {}",
-		 "    CDispNode const* pNode;\n    for (pNode = this; pNode->_pParent; pNode = pNode->_pParent) {}"),
-		("    for (CDispNode* pNode = _pParent; ; pNode = pNode->_pParent)",
-		 "    CDispNode* pNode;\n    for (pNode = _pParent; ; pNode = pNode->_pParent)"),
-		("    for (CDispNode* pChild = pParent->_pLastChild; ; pChild = pChild->_pPrevious)",
-		 "    CDispNode* pChild;\n    for (pChild = pParent->_pLastChild; ; pChild = pChild->_pPrevious)"),
-	])
-	cxx_patch("text", "site/text/cglyph.cxx", [
-		('if ( _tcsstr( pchTagName, _T(":") ) > 0 )', 'if ( _tcsstr( pchTagName, _T(":") ) != NULL )'),
-	])
-	cxx_patch("text", "site/text/dxfrobj.cxx", [
-		("        SetText,\n        SetUnicodeText,\n        SetCFHTMLText,\n#ifndef NO_RTF\n        SetLazyRTFText",
-		 "        &CTextXBag::SetText,\n        &CTextXBag::SetUnicodeText,\n        &CTextXBag::SetCFHTMLText,\n#ifndef NO_RTF\n        &CTextXBag::SetLazyRTFText"),
-	])
-	cxx_patch("text", "site/text/linesrv.cxx", [
-		("\\/*", "/*"),
-		("                for( int j = 0; j < papHighlight->Size(); j++ )",
-		 "                int j;\n                for( j = 0; j < papHighlight->Size(); j++ )"),
-	])
-	lsconst_re = re.compile(r"([ \t]|\))((?:CLineServices|C\w*(?:ILSObj|Dobj|DobjBase))::\w+)(?=[,\s]*$)", re.MULTILINE)
-	cxx_patch("text", "site/text/lsconst.cxx", [], fn=lambda t: lsconst_re.sub(r"\1&\2", t).replace("const &CLineServices::SYNTHDATA", "const CLineServices::SYNTHDATA"))
-	cxx_patch("text", "site/text/text.cxx", [
-		("static inline AutoUrl_IsEmailSpecialChar( TCHAR ch )", "static inline BOOL AutoUrl_IsEmailSpecialChar( TCHAR ch )"),
-	])
-	cxx_patch("text", "site/text/fontcache.cxx", [
-		("CompareFunc = CBaseCcs::CompareForFontLink;", "CompareFunc = &CBaseCcs::CompareForFontLink;"),
-		("CompareFunc = CBaseCcs::Compare;", "CompareFunc = &CBaseCcs::Compare;"),
-	])
-	cxx_patch("siteutil", "site/util/cfpf.cxx", [
-		("static TwipsFromHtmlSize[9][7] =", "static int TwipsFromHtmlSize[9][7] ="),
-		("\nCFancyFormat::HasBackgrounds(BOOL fIsPseudo) const", "\nBOOL CFancyFormat::HasBackgrounds(BOOL fIsPseudo) const"),
-	])
-	cxx_patch("siteutil", "site/util/intl.cxx", [
-		("LPTSTR pchKeyRoot = pOS ? pOS->achKeyPath : TSZIEPATH;",
-		 "LPCTSTR pchKeyRoot = pOS ? pOS->achKeyPath : TSZIEPATH;"),
-	])
-	cxx_patch("view", "site/view/view.cxx", [
-		("            for (int i = 0; i < _cInvalidRects; i++)",
-		 "            int i;\n            for (i = 0; i < _cInvalidRects; i++)"),
-	])
-	cxx_patch("builtin", "site/builtin/eselect.cxx", [
-		("        for ( long i = 0; i < _aryOptions.Size() && lr >= 0; i++ )",
-		 "        long i;\n        for ( i = 0; i < _aryOptions.Size() && lr >= 0; i++ )"),
-		("    if ( ! GetWndClassAtom(WNDCLASS_COMBOBOX) )",
-		 "    LRESULT CALLBACK SelectElementWndProc(HWND, UINT, WPARAM, LPARAM);\n    if ( ! GetWndClassAtom(WNDCLASS_COMBOBOX) )"),
-		("(GetDispIDPROC) super::GetDispID,", "(GetDispIDPROC) &super::GetDispID,"),
-		("(GetGetMemberNamePROC)super::GetMemberName,", "(GetGetMemberNamePROC)&super::GetMemberName,"),
-		("        for(int i = lIndex - 1; i >= 0 && _aryOptions[i]->_fIsOptGroup; i--);",
-		 "        int i;\n        for(i = lIndex - 1; i >= 0 && _aryOptions[i]->_fIsOptGroup; i--);"),
-		("        for(int i = lIndex + 1; i < _aryOptions.Size() && _aryOptions[i]->_fIsOptGroup; i++);",
-		 "        int i;\n        for(i = lIndex + 1; i < _aryOptions.Size() && _aryOptions[i]->_fIsOptGroup; i++);"),
-	])
-	cxx_patch("download", "site/download/htmpost.cxx", [
-		("Broadcast(CHtmParse::Prepare)", "Broadcast(&CHtmParse::Prepare)"),
-		("Broadcast(CHtmParse::Commit)", "Broadcast(&CHtmParse::Commit)"),
-		("Broadcast(CHtmParse::Finish)", "Broadcast(&CHtmParse::Finish)"),
-	])
-	cxx_patch("download", "site/download/imgjpg.cxx", [
-		("EXTERN_C\nMETHODDEF(", "METHODDEF("),
-	])
-	cxx_patch("ole", "site/ole/pluginst.cxx", [
-		("typedef (WINAPI *PFN_FINDPLUGIN)(char *ext, char *name, char *mime);",
-		 "typedef BOOL (WINAPI *PFN_FINDPLUGIN)(char *ext, char *name, char *mime);"),
-	])
-	cxx_patch("miscelem", "site/miscelem/eform.cxx", [
-		("(GetGetMemberNamePROC)super::GetMemberName,", "(GetGetMemberNamePROC)&super::GetMemberName,"),
-	])
-	cxx_patch("miscsite", "site/miscsite/frameset.cxx", [
-		('put_StringHelper(_fFrameBorder ? _T("1") : _T("0"),',
-		 'put_StringHelper((BSTR)(_fFrameBorder ? _T("1") : _T("0")),'),
-	])
-	cxx_patch("encode", "site/encode/encode.cxx", [
-		("_pfnMultiByteFromWideChar = MultiByteFromWideCharGeneric;",
-		 "_pfnMultiByteFromWideChar = &CEncodeWriter::MultiByteFromWideCharGeneric;"),
-	])
-	cxx_patch("intlcore", "intl/intlcore/altfont.cxx", [
-		("wchar_t **pszNameT = (wchar_t **)bsearch(",
-		 "const TCHAR * const *pszNameT = (const TCHAR * const *)bsearch("),
-	])
-	cxx_patch("sitebase", "site/base/rootelem.cxx", [], fn=lambda t: t + (
-		"\n__attribute__((used, noinline))\n"
-		"CRootElement *CMarkup::Root()\n"
-		"{\n"
-		"    return _ptpFirst ? DYNCAST(CRootElement, _ptpFirst->Branch()->Element()) : NULL;\n"
-		"}\n"
-	))
-
-	guids_c = STUBS_DIR / "mshtml_guids.c"
-	write_if_changed(guids_c, """\
-#define INITGUID
-#include <windows.h>
-#include <objbase.h>
-#include <ddraw.h>
-#include <control.h>
-#include <uuids.h>
-DEFINE_GUID(IID_IMediaSeeking, 0x36b73880, 0xc2c8, 0x11cf, 0x8b, 0x46, 0x00, 0x80, 0x5f, 0x6c, 0xef, 0x60);
-DEFINE_GUID(IID_IGraphBuilder, 0x56a868a9, 0x0ad4, 0x11ce, 0xb0, 0x3a, 0x00, 0x20, 0xaf, 0x0b, 0xa7, 0x70);
-""")
-
-	vfs_path = write_vfs_overlay(vfs_map)
-	return patched, vfs_path
+	for src in sorted(sources.rglob("*")):
+		if src.suffix not in (".h", ".hxx"):
+			continue
+		rel = src.relative_to(sources)
+		if src.name == "headers.hxx":
+			# Core and site each supply a different local headers.hxx.
+			publish(src, GEN_DIR / f"{rel.parts[0]}_inc" / src.name)
+			continue
+		publish(src, INC_DIR / src.name)
+		if src.name not in ("always.h", "cdutil.hxx"):
+			vfs_map.append(((MSHTML_SRC / rel).resolve(), INC_DIR / src.name))
+	return sources, write_vfs_overlay(vfs_map)
 
 
 def build(jobs: int) -> None:
@@ -861,7 +548,7 @@ def build(jobs: int) -> None:
 		f"-I{IE_DIR / 'imgfilt/gen'}",
 		f"-I{MSHTML_SRC / 'f3/include'}",
 		f"-I{MSHTML_SRC / 'f3/trirt'}",
-		f"-I{MOD_DIR / 'site_inc'}",
+		f"-I{GEN_DIR / 'site_inc'}",
 		f"-I{MSHTML_SRC / 'site/include'}",
 		f"-I{MSHTML_SRC / 'site/base'}",
 		f"-I{MSHTML_SRC / 'site/builtin'}",
@@ -896,6 +583,7 @@ def build(jobs: int) -> None:
 		f"-I{MSHTML_SRC / 'intl/include'}",
 		f"-I{MSHTML_SRC / 'intl/intlcore'}",
 		f"-I{MSHTML_SRC / 'intl/fontlinkcore'}",
+		f"-I{MSHTML_ROOT}",
 		f"-I{MSHTML_ROOT / 'external/inc'}",
 		f"-I{MSHTML_ROOT / 'external/inc/msls'}",
 		f"-I{MSHTML_ROOT / 'imgfilt'}",
@@ -959,9 +647,9 @@ def build(jobs: int) -> None:
 		sfile = gdir / "sources"
 		srcs = parse_mshtml_sources(sfile, gdir)
 		for src in srcs:
-			key = f"{gname}/{src.name.lower()}"
-			if key in patched:
-				src = patched[key]
+			override = patched / src.resolve().relative_to(MSHTML_SRC)
+			if override.is_file():
+				src = override
 			obj = OBJ_DIR / f"{gname}_{src.stem.lower()}.obj"
 			if gname == "dll":
 				direct_objs.append(obj)
@@ -970,14 +658,14 @@ def build(jobs: int) -> None:
 			rule = "cc" if src.suffix.lower() == ".c" else "cxx"
 			pre_inc_list = [f"-I{INC_DIR}"]
 			if gname in ("coremisc", "wrappers", "cdutil", "cdbase", "dlc", "trirt"):
-				pre_inc_list.append(f"-I{MOD_DIR / 'core_inc'}")
+				pre_inc_list.append(f"-I{GEN_DIR / 'core_inc'}")
 				pre_inc_list.append(f"-I{MSHTML_SRC / 'core/include'}")
 			elif gname in ("htmldlg", "htmlapp", "moniker", "proppage"):
 				pre_inc_list.append(f"-I{MSHTML_SRC / 'other/include'}")
 			elif gname in ("dl", "nile2std"):
 				pre_inc_list.append(f"-I{MSHTML_SRC / 'dlay/include'}")
 			else:
-				pre_inc_list.append(f"-I{MOD_DIR / 'site_inc'}")
+				pre_inc_list.append(f"-I{GEN_DIR / 'site_inc'}")
 			pre_inc_list.append(f"-I{gdir}")
 			extra_list: list[str] = []
 			if gname == "jpglib":
@@ -1004,7 +692,7 @@ def build(jobs: int) -> None:
 
 	guids_obj = OBJ_DIR / "mshtml_guids.obj"
 	archive_groups.setdefault("gen", []).append(guids_obj)
-	ninja.append(f"build {esc(str(guids_obj))}: cc {esc(str(STUBS_DIR / 'mshtml_guids.c'))}")
+	ninja.append(f"build {esc(str(guids_obj))}: cc {esc(str(GEN_DIR / 'mshtml_guids.c'))}")
 	ninja.append("  pre_inc =")
 
 	ninja_path = MOD_DIR / "build.ninja"

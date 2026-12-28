@@ -1,0 +1,198 @@
+Select the PPC processor architecture, activation contexts and portable
+MulDiv. Match API signatures under Clang.
+
+diff --git a/base/win32/client/dllini.c b/base/win32/client/dllini.c
+index 9e7fc4ebe38e7bb48d55b9634b4daf015f93e246..bedd363efbe73eb54d68c3710191835abeeb19be 100644
+--- a/base/win32/client/dllini.c
++++ b/base/win32/client/dllini.c
+@@ -190,7 +190,7 @@ GetPrivateProfileStructA(
+             }
+ 
+             checksum += bStruct;
+-            *((LPBYTE)lpStruct)++ = bStruct;
++            *(LPBYTE)lpStruct = bStruct; lpStruct = (LPBYTE)lpStruct + 1;
+         }
+     } else {
+         SetLastError( ERROR_BAD_LENGTH );
+@@ -272,7 +272,7 @@ GetPrivateProfileStructW(
+             }
+ 
+             checksum += bStruct;
+-            *((LPBYTE)lpStruct)++ = bStruct;
++            *(LPBYTE)lpStruct = bStruct; lpStruct = (LPBYTE)lpStruct + 1;
+         }
+     } else {
+         SetLastError( ERROR_BAD_LENGTH );
+@@ -334,7 +334,7 @@ WritePrivateProfileStructA(
+     for (lpBufTemp=lpBuf; uSizeStruct != 0; --uSizeStruct) {
+         BYTE bStruct;
+ 
+-        bStruct = *((LPBYTE)lpStruct)++;
++        bStruct = *(LPBYTE)lpStruct; lpStruct = (LPBYTE)lpStruct + 1;
+         checksum = checksum + bStruct;
+ 
+         *lpBufTemp++ = NibbleToChar((bStruct>>4)&0x000f);
+@@ -406,7 +406,7 @@ WritePrivateProfileStructW(
+     for (lpBufTemp=lpBuf; uSizeStruct != 0; --uSizeStruct) {
+         BYTE bStruct;
+ 
+-        bStruct = *((LPBYTE)lpStruct)++;
++        bStruct = *(LPBYTE)lpStruct; lpStruct = (LPBYTE)lpStruct + 1;
+         checksum = checksum + bStruct;
+ 
+         *lpBufTemp++ = (WCHAR)NibbleToChar((bStruct>>4)&0x000f);
+@@ -3361,7 +3361,7 @@ BaseDllWriteApplicationVariables(
+                     }
+                     s1 -= 1;
+                 }
+-                a->VariableName.Length = (USHORT)(s1 - a->VariableName.Buffer);
++                a->VariableName.Length = (USHORT)((PCHAR)s1 - a->VariableName.Buffer);
+                 if (a->VariableName.Length == 0) {
+                     break;
+                 }
+@@ -3380,10 +3380,10 @@ BaseDllWriteApplicationVariables(
+                     break;
+                 }
+ 
+-                a->ValueLength = (USHORT)(s - a->ValueBuffer);
++                a->ValueLength = (USHORT)((PCHAR)s - a->ValueBuffer);
+                 n--;
+                 s++;
+-                CurrentVariableLength = (ULONG)(s - (PCHAR)CurrentVariableStart);
++                CurrentVariableLength = (ULONG)((PCHAR)s - (PCHAR)CurrentVariableStart);
+                 CurrentValueBuffer = s;
+                 CurrentValueLength = n;
+ 
+@@ -3598,7 +3598,7 @@ BaseDllReadWriteIniFileOnDisk(
+                  (*(PWCHAR)a->TextCurrent == REVERSE_BYTE_ORDER_MARK)))
+             {
+                 // Skip past the BOM.
+-                ((PWCHAR)a->TextCurrent)++;
++                a->TextCurrent = (PCHAR)((PWCHAR)a->TextCurrent + 1);
+             }
+ 
+             if (a->Operation == ReadSectionNames) {
+diff --git a/base/win32/client/lcompat.c b/base/win32/client/lcompat.c
+index 05528928e787a3461fdb2d93ff0969220c44ada7..4a376a7843747509ac7be8eacd69dadc048975db 100644
+--- a/base/win32/client/lcompat.c
++++ b/base/win32/client/lcompat.c
+@@ -211,7 +211,7 @@ _llseek(
+     return (int)SetFilePointer((HANDLE)IntToPtr(hFile), lOffset, NULL, SeekType);
+ }
+ 
+-#if defined(_AMD64_) || defined(_IA64_)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)
+ 
+ int
+ WINAPI
+diff --git a/base/win32/client/lmem.c b/base/win32/client/lmem.c
+index 8ccf4c262247e7c40d6c58280b4ce8066314c6ca..2fe0849feb2b557e3a414ceb1bf63626921e4963 100644
+--- a/base/win32/client/lmem.c
++++ b/base/win32/client/lmem.c
+@@ -819,10 +819,10 @@ WINAPI
+ HeapValidate(
+     HANDLE hHeap,
+     DWORD dwFlags,
+-    LPVOID lpMem
++    LPCVOID lpMem
+     )
+ {
+-    return RtlValidateHeap( hHeap, dwFlags, lpMem );
++    return RtlValidateHeap( hHeap, dwFlags, (PVOID)lpMem );
+ }
+ 
+ HANDLE
+diff --git a/base/win32/client/process.c b/base/win32/client/process.c
+index ef3495f5f3ae4b3a708c7a57414b5d6727ed8d4f..0b8292f704f10c37c96982eeb09d83ba54782ab9 100644
+--- a/base/win32/client/process.c
++++ b/base/win32/client/process.c
+@@ -2376,7 +2376,7 @@ Return Value:
+         while (*s || *(s+1))            // find end of block
+             s++;
+ 
+-        Ansi.Length = (USHORT)(s - Ansi.Buffer) + 1;
++        Ansi.Length = (USHORT)((PCHAR)s - Ansi.Buffer) + 1;
+         Ansi.MaximumLength = Ansi.Length + 1;
+         MemoryInformation.RegionSize = Ansi.MaximumLength * sizeof(WCHAR);
+         Unicode.Buffer = NULL;
+@@ -4008,6 +4008,10 @@ RaiseInvalidWin32Error:
+             a->ProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;
+             break;
+ 
++        case IMAGE_FILE_MACHINE_POWERPC:
++            a->ProcessorArchitecture = PROCESSOR_ARCHITECTURE_PPC;
++            break;
++
+         default:
+             DbgPrint("kernel32: No mapping for ImageInformation.Machine == %04x\n", ImageInformation.Machine);
+             a->ProcessorArchitecture = PROCESSOR_ARCHITECTURE_UNKNOWN;
+diff --git a/base/win32/client/sxs.c b/base/win32/client/sxs.c
+index f626eab894337fe90108e6ffbe477da396cb40ef..13bb59f11c3fe450cedb8e345a41136435735425 100644
+--- a/base/win32/client/sxs.c
++++ b/base/win32/client/sxs.c
+@@ -255,6 +255,8 @@ BasepSxsGetProcessorArchitecture(
+     Result = PROCESSOR_ARCHITECTURE_IA64;
+ #elif defined(_M_AMD64)
+     Result = PROCESSOR_ARCHITECTURE_AMD64;
++#elif defined(_PPC_)
++    Result = PROCESSOR_ARCHITECTURE_PPC;
+ #else
+     static USHORT StaticResult;
+     static BOOL   Inited = FALSE;
+diff --git a/base/win32/client/toolhelp.c b/base/win32/client/toolhelp.c
+index 046781c6e08c097380aae3b6f1431e485caa9f2f..f1432efedebb7bf5edb1a7fe7cb6951f0337ed0f 100644
+--- a/base/win32/client/toolhelp.c
++++ b/base/win32/client/toolhelp.c
+@@ -675,7 +675,7 @@ WINAPI
+ Toolhelp32ReadProcessMemory(
+    IN DWORD th32ProcessID,
+    IN LPCVOID lpBaseAddress,
+-   OUT PUCHAR lpBuffer,
++   OUT LPVOID lpBuffer,
+    IN SIZE_T cbRead,
+    OUT SIZE_T *lpNumberOfBytesRead)
+ /*++
+diff --git a/base/win32/client/updrsrc.h b/base/win32/client/updrsrc.h
+index 2775ef29a33d5d0e3f23bd93554f5d8e147369dd..1884c1970172ea221675020aa38d3c15bc381c7f 100644
+--- a/base/win32/client/updrsrc.h
++++ b/base/win32/client/updrsrc.h
+@@ -339,9 +339,9 @@ PatchRVAs(
+         MuMoveFilePos(inpfh, offset - hdrdelta);
+         MuRead(inpfh, (PUCHAR) &Exp, sizeof(Exp));
+         Exp.Name += hdrdelta;
+-        (ULONG)Exp.AddressOfFunctions += hdrdelta;
+-        (ULONG)Exp.AddressOfNames += hdrdelta;
+-        (ULONG)Exp.AddressOfNameOrdinals += hdrdelta;
++        Exp.AddressOfFunctions += hdrdelta;
++        Exp.AddressOfNames += hdrdelta;
++        Exp.AddressOfNameOrdinals += hdrdelta;
+         MuMoveFilePos(outfh, offset);
+         MuWrite(outfh, (PUCHAR) &Exp, sizeof(Exp));
+     }
+diff --git a/base/win32/server/srvsxs.c b/base/win32/server/srvsxs.c
+index a16c21e3ad37ce633899b7333e9b67582303b342..6b819ee7a7ff464d291a14a3ca1389e5c6507fe3 100644
+--- a/base/win32/server/srvsxs.c
++++ b/base/win32/server/srvsxs.c
+@@ -85,7 +85,8 @@ BASE_SRV_SXS_SYSTEM_DEFAULT_ACTIVATION_CONTEXT SxsSystemDefaultActivationContext
+     { NULL, RTL_CONSTANT_STRING(L"x86"),  PROCESSOR_ARCHITECTURE_INTEL },
+ #endif
+     { NULL, RTL_CONSTANT_STRING(L"ia64"), PROCESSOR_ARCHITECTURE_IA64 },
+-    { NULL, RTL_CONSTANT_STRING(L"amd64"), PROCESSOR_ARCHITECTURE_AMD64 }
++    { NULL, RTL_CONSTANT_STRING(L"amd64"), PROCESSOR_ARCHITECTURE_AMD64 },
++    { NULL, RTL_CONSTANT_STRING(L"ppc"), PROCESSOR_ARCHITECTURE_PPC }
+ };
+ 
+ #define STRING(x) #x
+@@ -503,6 +504,12 @@ Return Value:
+ 
+     Status = BaseSrvSxsGetActivationContextGenerationFunction(&FunctionPointer, &Cookie);
+     if (Status == STATUS_DLL_NOT_FOUND) {
++        Status = (Struct->Flags & BASE_MSG_SXS_SYSTEM_DEFAULT_TEXTUAL_ASSEMBLY_IDENTITY_PRESENT)
++            ? STATUS_SXS_SYSTEM_DEFAULT_ACTIVATION_CONTEXT_EMPTY
++            : STATUS_SUCCESS;
++        goto Exit;
++    }
++    if (0 && Status == STATUS_DLL_NOT_FOUND) {
+         // This happens under stress.
+         // We will probably propagate STATUS_NO_MEMORY post beta1 here,
+         // if RtlAllocateHeap on a small amount fails.

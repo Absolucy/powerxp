@@ -1,0 +1,77 @@
+diff --git a/base/win32/fusion/sxs/csecuritymetadata.cpp b/base/win32/fusion/sxs/csecuritymetadata.cpp
+index 928820332ab775730db9e38247fb2e3c475a1f27..affa4563d7a577616adfae80a4b64f9e027b5464 100644
+--- a/base/win32/fusion/sxs/csecuritymetadata.cpp
++++ b/base/win32/fusion/sxs/csecuritymetadata.cpp
+@@ -133,7 +133,7 @@ CMetaDataFileElement::GetHashDataForKind(
+ 
+     IFW32FALSE_EXIT( arrHashData.Win32Reset() );
+ 
+-    IFW32FALSE_EXIT( this->Find( buffId, pFoundData ) );
++    IFW32FALSE_EXIT( const_cast<CMetaDataFileElement*>(this)->Find( buffId, pFoundData ) );
+ 
+     if ( pFoundData != NULL )
+     {
+diff --git a/base/win32/fusion/sxs/nodefactory.cpp b/base/win32/fusion/sxs/nodefactory.cpp
+index 1dc4befb5a495f5e2ec270e47cc5dc693a2983d4..8f905035864ee05317d59a457215d41101e3ec6d 100644
+--- a/base/win32/fusion/sxs/nodefactory.cpp
++++ b/base/win32/fusion/sxs/nodefactory.cpp
+@@ -2125,7 +2125,7 @@ CNodeFactory::XMLParser_Element_doc_assembly_dependency_dependentAssembly_assemb
+             ::FusionpDbgPrintEx(
+                 FUSION_DBG_LEVEL_POLICY | FUSION_DBG_LEVEL_INFO,
+                 "SXS.DLL: unexpected assemblyidentity within dependency tag in component policy \"%ls\"\n",                
+-                m_buffCurrentFileName
++                static_cast<PCWSTR>(m_buffCurrentFileName)
+                 );
+         }
+         } // end of this case   
+diff --git a/base/win32/fusion/sxs/parsepolicy.cpp b/base/win32/fusion/sxs/parsepolicy.cpp
+index 21764aef6b0e83403b32208275ca0031a16bf433..80766acf2920b07a96f5ff1411650f394797be15 100644
+--- a/base/win32/fusion/sxs/parsepolicy.cpp
++++ b/base/win32/fusion/sxs/parsepolicy.cpp
+@@ -32,6 +32,7 @@ Revision History:
+ 
+ extern CHAR NodefactoryTypeName[] = "CNodeFactory";
+ 
++BOOL
+ SxspComponentParsePolicyCore(
+     ULONG Flags,
+     PACTCTXGENCTX pGenContext,
+diff --git a/base/win32/fusion/sxs/sxsdebug.cpp b/base/win32/fusion/sxs/sxsdebug.cpp
+index 827417473c371cfbea50563b642b70d96d4061f4..2a571e83f25293603b8d91a958904d60f1520899 100644
+--- a/base/win32/fusion/sxs/sxsdebug.cpp
++++ b/base/win32/fusion/sxs/sxsdebug.cpp
+@@ -1394,7 +1394,7 @@ SxspDebug(
+             // Make a copy of the input string
+             IFW32FALSE_EXIT(::FusionDupString(&pszTemp, pszParameter1, ::wcslen(pszParameter1)));
+ 
+-            pszTemp2 = ::SxspInterlockedExchange(&g_AlternateAssemblyStoreRoot, pszTemp);
++            pszTemp2 = ::SxspInterlockedExchange(&g_AlternateAssemblyStoreRoot, static_cast<PCWSTR>(pszTemp));
+             if (pszTemp2 != NULL)
+                 FUSION_DELETE_ARRAY(pszTemp2);
+ 
+diff --git a/base/win32/fusion/sxs/sxsinstall.cpp b/base/win32/fusion/sxs/sxsinstall.cpp
+index df9db6c7e1662565ad8713d587d14cfc1cf225ad..69ce233c22a263358a9dc7eda0cab5abbeabf756 100644
+--- a/base/win32/fusion/sxs/sxsinstall.cpp
++++ b/base/win32/fusion/sxs/sxsinstall.cpp
+@@ -572,7 +572,7 @@ SxspGenerateInstallationInfo(
+                     URLHEAD_CDROM,                  URLHEAD_LENGTH_CDROM,                   //  cdrom:
+                     URLHEAD_CDROM_TYPE_VOLUMENAME,  URLHEAD_LENGTH_CDROM_TYPE_VOLUMENAME,   //  volumename
+                     L"/",                           1,                                      //  /
+-                    pcwszVolumeName,                static_cast<int>((pcwszVolumeName != NULL) ? ::wcslen(pcwszVolumeName) : 0),      // <volume-name>
++                    static_cast<PCWSTR>(pcwszVolumeName), static_cast<int>((pcwszVolumeName != NULL) ? ::wcslen(pcwszVolumeName) : 0),      // <volume-name>
+                     L"/",                           1,                                      //  /
+                     pszPostVolumeRootPath,          wcslen(pszPostVolumeRootPath)));        //  <rest-of-path>
+ 
+diff --git a/base/win32/fusion/utils/stringpool.cpp b/base/win32/fusion/utils/stringpool.cpp
+index bf3ddc75305ae1b832577acf01fad69cbb402fe1..f3fcf8979344281dffc8163b423e3667b8107030 100644
+--- a/base/win32/fusion/utils/stringpool.cpp
++++ b/base/win32/fusion/utils/stringpool.cpp
+@@ -332,7 +332,7 @@ Exit:
+ 
+ CStringPool::~CStringPool()
+ {
+-    m_dequeEntryClumps.Clear<CStringPool>(this, CStringPool::ClearDequeEntry);
++    m_dequeEntryClumps.Clear<CStringPool>(this, &CStringPool::ClearDequeEntry);
+ }
+ 
+ BOOL

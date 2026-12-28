@@ -1,0 +1,72 @@
+Fix pointer assignments in Power Options and skip the legacy low-power probe in the battery meter.
+
+diff --git a/shell/osshell/cpls/batmeter/batmeter.c b/shell/osshell/cpls/batmeter/batmeter.c
+index a124ec1458557cbdb213e16431997a189e916de5..1e5412354ebd0bf461af38faa81296527387fcd8 100644
+--- a/shell/osshell/cpls/batmeter/batmeter.c
++++ b/shell/osshell/cpls/batmeter/batmeter.c
+@@ -50,7 +50,7 @@
+ #include "powrprofp.h"
+ #include "batmeter.h"
+ #include "bmresid.h"
+-#include "..\powercfg\PwrMn_cs.h"
++#include "PwrMn_cs.h"
+ #include "shfusion.h"
+ 
+ #define ARRAYSIZE(x)    (sizeof(x)/sizeof(x[0]))
+@@ -244,11 +244,7 @@ BOOL PowerCapabilities()
+             (spc.SystemBatteriesPresent)) {
+             return TRUE;
+         }
+-        else {
+-            if (SystemParametersInfo(SPI_GETLOWPOWERACTIVE, 0, &dummy, 0)) {
+-                return TRUE;
+-            }
+-        }
++        return TRUE;
+     }
+     return FALSE;
+ #else
+diff --git a/shell/osshell/cpls/powercfg/alarm.c b/shell/osshell/cpls/powercfg/alarm.c
+index 5ff2ecf11413d5000ccfd0b9fff6a600a0d6130d..18fcf75171ec95066db3212b11fd5f59c031ba12 100644
+--- a/shell/osshell/cpls/powercfg/alarm.c
++++ b/shell/osshell/cpls/powercfg/alarm.c
+@@ -748,7 +748,7 @@ void EditWorkItem(HWND hWnd, LPTSTR pszTaskName)
+         hr = pISchedAgent->lpVtbl->Activate(pISchedAgent,
+                                        pszTaskName,
+                                        &IID_ITask,
+-                                       &(IUnknown *)pITask);
++                                       (IUnknown **)&pITask);
+ 
+         if (SUCCEEDED(hr)) {
+             pITask->lpVtbl->EditWorkItem(pITask, hWnd, 0);
+@@ -760,7 +760,7 @@ void EditWorkItem(HWND hWnd, LPTSTR pszTaskName)
+                     pszTaskName,
+                     &CLSID_CTask,
+                     &IID_ITask,
+-                    &(IUnknown *)pITask);
++                    (IUnknown **)&pITask);
+ 
+             if (SUCCEEDED(hr)) {
+                 hr = pITask->lpVtbl->QueryInterface(pITask, &IID_IPersistFile,
+@@ -943,7 +943,7 @@ BOOLEAN SetAlarmStatusText(HWND hWnd)
+                   hr = pISchedAgent->lpVtbl->Activate(pISchedAgent,
+                                                       g_szAlarmTaskName [uiIndex],
+                                                       &IID_ITask,
+-                                                      &(IUnknown *)pITask);
++                                                      (IUnknown **)&pITask);
+ 
+                   if (SUCCEEDED(hr)) {
+                      pITask->lpVtbl->GetApplicationName(pITask, &lpszRunProg);
+diff --git a/shell/osshell/cpls/powercfg/prshthlp.c b/shell/osshell/cpls/powercfg/prshthlp.c
+index fe2313257be4322dbd2f6fccb3d53e485e98bc53..037524a412b4dd1c1b25267f7cfd9b4803f4525f 100644
+--- a/shell/osshell/cpls/powercfg/prshthlp.c
++++ b/shell/osshell/cpls/powercfg/prshthlp.c
+@@ -161,7 +161,7 @@ BOOL PASCAL DoPropSheetPages(
+             break;
+         }
+ 
+-        (PPOWER_PAGES)psp.lParam    = &(PowerPages[uPage]);
++        psp.lParam = (LPARAM)&(PowerPages[uPage]);
+         psp.pszTemplate             = PowerPages[uPage].pDlgTemplate;
+         psp.pfnDlgProc              = PowerPages[uPage].pfnDlgProc;
+ 

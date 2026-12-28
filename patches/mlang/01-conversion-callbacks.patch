@@ -1,0 +1,505 @@
+Qualify member function pointers in the encoding converters.
+
+diff --git a/shell/ext/mlang/eucjobj.cpp b/shell/ext/mlang/eucjobj.cpp
+index 20680e8432f57e8f647695999a11ae8e99564db0..082942225da9693805a575fd7048ebd510d752cd 100644
+--- a/shell/ext/mlang/eucjobj.cpp
++++ b/shell/ext/mlang/eucjobj.cpp
+@@ -23,8 +23,8 @@ CInccEucJIn::CInccEucJIn(UINT uCodePage, int nCodeSet) : CINetCodeConverter(uCod
+ 
+ void CInccEucJIn::Reset()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccEucJIn::ConvMain;
++	m_pfnCleanUp = &CInccEucJIn::CleanUpMain;
+ 	m_tcLeadByte = 0 ;
+     return ;
+ }
+@@ -62,12 +62,12 @@ BOOL CInccEucJIn::ConvMain(UCHAR tc)
+ 
+ 
+ 	if (tc >= 0xa1 && tc <= 0xfe) {
+-		m_pfnConv = ConvDoubleByte;
+-		m_pfnCleanUp = CleanUpDoubleByte;
++		m_pfnConv = &CInccEucJIn::ConvDoubleByte;
++		m_pfnCleanUp = &CInccEucJIn::CleanUpDoubleByte;
+ 		m_tcLeadByte = tc;
+ 	} else if (tc == 0x8e) { // Single Byte Katakana
+-		m_pfnConv = ConvKatakana;
+-		m_pfnCleanUp = CleanUpKatakana;
++		m_pfnConv = &CInccEucJIn::ConvKatakana;
++		m_pfnCleanUp = &CInccEucJIn::CleanUpKatakana;
+ 	} else {
+ 		fDone = Output(tc);
+ 	}
+@@ -91,8 +91,8 @@ BOOL CInccEucJIn::ConvDoubleByte(UCHAR tc)
+ {
+ 	BOOL fRet ;
+ 
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccEucJIn::ConvMain;
++	m_pfnCleanUp = &CInccEucJIn::CleanUpMain;
+ 	if (m_tcLeadByte <= 0xde) { // && m_tcLeadByte >= 0xa1
+ 		if (m_tcLeadByte % 2) // odd
+ 			(void)Output((m_tcLeadByte - 0xa1) / 2 + 0x81);
+@@ -122,8 +122,8 @@ BOOL CInccEucJIn::ConvDoubleByte(UCHAR tc)
+ 
+ BOOL CInccEucJIn::CleanUpDoubleByte()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccEucJIn::ConvMain;
++	m_pfnCleanUp = &CInccEucJIn::CleanUpMain;
+ 	return TRUE;
+ }
+ 
+@@ -133,8 +133,8 @@ BOOL CInccEucJIn::CleanUpDoubleByte()
+ 
+ BOOL CInccEucJIn::ConvKatakana(UCHAR tc)
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccEucJIn::ConvMain;
++	m_pfnCleanUp = &CInccEucJIn::CleanUpMain;
+ 	return Output(tc);
+ }
+ 
+@@ -144,14 +144,14 @@ BOOL CInccEucJIn::ConvKatakana(UCHAR tc)
+ 
+ BOOL CInccEucJIn::CleanUpKatakana()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccEucJIn::ConvMain;
++	m_pfnCleanUp = &CInccEucJIn::CleanUpMain;
+ 	return TRUE;
+ }
+ 
+ int CInccEucJIn::GetUnconvertBytes()
+ {
+-    if (m_tcLeadByte || m_pfnConv == ConvKatakana)
++    if (m_tcLeadByte || m_pfnConv == &CInccEucJIn::ConvKatakana)
+     	return 1;
+     else
+     	return 0;
+diff --git a/shell/ext/mlang/hzgbobj.cpp b/shell/ext/mlang/hzgbobj.cpp
+index e7059530d804e338ec02fcdd000780ef38b26b71..f794ae9e151b3c41d64669e7b1cc9ecf27e20e12 100644
+--- a/shell/ext/mlang/hzgbobj.cpp
++++ b/shell/ext/mlang/hzgbobj.cpp
+@@ -23,8 +23,8 @@ CInccHzGbIn::CInccHzGbIn(UINT uCodePage, int nCodeSet) : CINetCodeConverter(uCod
+ 
+ void CInccHzGbIn::Reset()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccHzGbIn::ConvMain;
++	m_pfnCleanUp = &CInccHzGbIn::CleanUpMain;
+ 	m_fGBMode = FALSE;
+ 	m_tcLeadByte = 0 ;
+ 	m_nESCBytes = 0 ;  
+@@ -63,16 +63,16 @@ BOOL CInccHzGbIn::ConvMain(UCHAR tc)
+ 
+ 	if (!m_fGBMode) {
+ 		if (tc == '~') {
+-			m_pfnConv = ConvTilde;
+-			m_pfnCleanUp = CleanUpTilde;
++			m_pfnConv = &CInccHzGbIn::ConvTilde;
++			m_pfnCleanUp = &CInccHzGbIn::CleanUpTilde;
+ 			m_nESCBytes = 1 ;  
+ 		} else {
+ 			fDone = Output(tc);
+ 		}
+ 	} else {
+ 		if (tc >= 0x20 && tc <= 0x7e) {
+-			m_pfnConv = ConvDoubleByte;
+-			m_pfnCleanUp = CleanUpDoubleByte;
++			m_pfnConv = &CInccHzGbIn::ConvDoubleByte;
++			m_pfnCleanUp = &CInccHzGbIn::CleanUpDoubleByte;
+ 			m_tcLeadByte = tc;
+ 		} else {
+ 			fDone = Output(tc);
+@@ -96,8 +96,8 @@ BOOL CInccHzGbIn::CleanUpMain()
+ 
+ BOOL CInccHzGbIn::ConvTilde(UCHAR tc)
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccHzGbIn::ConvMain;
++	m_pfnCleanUp = &CInccHzGbIn::CleanUpMain;
+ 
+ 	m_nESCBytes = 0 ;  
+ 
+@@ -127,8 +127,8 @@ BOOL CInccHzGbIn::ConvTilde(UCHAR tc)
+ 
+ BOOL CInccHzGbIn::CleanUpTilde()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccHzGbIn::ConvMain;
++	m_pfnCleanUp = &CInccHzGbIn::CleanUpMain;
+ 
+ 	return Output('~');
+ }
+@@ -140,8 +140,8 @@ BOOL CInccHzGbIn::CleanUpTilde()
+ BOOL CInccHzGbIn::ConvDoubleByte(UCHAR tc)
+ {
+ 	BOOL fRet ;
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccHzGbIn::ConvMain;
++	m_pfnCleanUp = &CInccHzGbIn::CleanUpMain;
+ 
+ 	if (m_tcLeadByte >= 0x21 && m_tcLeadByte <= 0x77 && tc >= 0x21 && tc <= 0x7e) { // Check if GB char
+ 		(void)Output(m_tcLeadByte | 0x80);
+@@ -174,8 +174,8 @@ BOOL CInccHzGbIn::ConvDoubleByte(UCHAR tc)
+ 
+ BOOL CInccHzGbIn::CleanUpDoubleByte()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccHzGbIn::ConvMain;
++	m_pfnCleanUp = &CInccHzGbIn::CleanUpMain;
+ 
+ 	return Output(m_tcLeadByte);
+ }
+diff --git a/shell/ext/mlang/jisobj.cpp b/shell/ext/mlang/jisobj.cpp
+index 6d08afe69ddd35e3ac08b4cfd97b2040fdfec216..b70d1ec7c25d39224147dcd3f98ce220fb159451 100644
+--- a/shell/ext/mlang/jisobj.cpp
++++ b/shell/ext/mlang/jisobj.cpp
+@@ -24,8 +24,8 @@ CInccJisIn::CInccJisIn(UINT uCodePage, int nCodeSet) : CINetCodeConverter(uCodeP
+ 
+ void CInccJisIn::Reset()
+ {
+-	m_pfnConv = ConvMain;   
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccJisIn::ConvMain;   
++	m_pfnCleanUp = &CInccJisIn::CleanUpMain;
+ 	m_fShift = FALSE;
+ 	m_fJapan = FALSE;
+ 	m_fLeadByte = FALSE ; 
+@@ -83,17 +83,17 @@ BOOL CInccJisIn::ConvMain(UCHAR tc)
+ 			m_fLeadByte = ~m_fLeadByte ;
+ 		} else {
+ 			if (tc == ESC) {
+-				m_pfnConv = ConvEsc;
+-				m_pfnCleanUp = CleanUpEsc;
++				m_pfnConv = &CInccJisIn::ConvEsc;
++				m_pfnCleanUp = &CInccJisIn::CleanUpEsc;
+ 				m_nESCBytes++;
+ 			} else {
+ 				if (m_fJapan) {
+ 					if (tc == '*') {
+-						m_pfnConv = ConvStar;
+-						m_pfnCleanUp = CleanUpStar;
++						m_pfnConv = &CInccJisIn::ConvStar;
++						m_pfnCleanUp = &CInccJisIn::CleanUpStar;
+ 					} else {
+-						m_pfnConv = ConvDoubleByte;
+-						m_pfnCleanUp = CleanUpDoubleByte;
++						m_pfnConv = &CInccJisIn::ConvDoubleByte;
++						m_pfnCleanUp = &CInccJisIn::CleanUpDoubleByte;
+ 						m_tcLeadByte = tc;
+ 					}
+ 				} else {
+@@ -147,20 +147,20 @@ BOOL CInccJisIn::ConvEsc(UCHAR tc)
+ {
+ 	switch (tc) {
+ 	case ISO2022_IN_CHAR:
+-		m_pfnConv = ConvIsoIn;
+-		m_pfnCleanUp = CleanUpIsoIn;
++		m_pfnConv = &CInccJisIn::ConvIsoIn;
++		m_pfnCleanUp = &CInccJisIn::CleanUpIsoIn;
+ 		m_nESCBytes++;
+ 		return TRUE;
+ 
+ 	case ISO2022_OUT_CHAR:
+-		m_pfnConv = ConvIsoOut;
+-		m_pfnCleanUp = CleanUpIsoOut;
++		m_pfnConv = &CInccJisIn::ConvIsoOut;
++		m_pfnCleanUp = &CInccJisIn::CleanUpIsoOut;
+ 		m_nESCBytes++;
+ 		return TRUE;
+ 
+ 	default:
+-		m_pfnConv = ConvMain;
+-		m_pfnCleanUp = CleanUpMain;
++		m_pfnConv = &CInccJisIn::ConvMain;
++		m_pfnCleanUp = &CInccJisIn::CleanUpMain;
+ 		m_nESCBytes = 0 ;
+ 		(void)Output(ESC);
+ 		if (SUCCEEDED(ConvertChar(tc)))
+@@ -176,8 +176,8 @@ BOOL CInccJisIn::ConvEsc(UCHAR tc)
+ 
+ BOOL CInccJisIn::CleanUpEsc()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccJisIn::ConvMain;
++	m_pfnCleanUp = &CInccJisIn::CleanUpMain;
+ 	return Output(ESC);
+ }
+ 
+@@ -190,21 +190,21 @@ BOOL CInccJisIn::ConvIsoIn(UCHAR tc)
+ 	switch (tc) {
+ 	case ISO2022_IN_JP_CHAR1:       /* 'B' */
+ 	case ISO2022_IN_JP_CHAR2:       /* '@' */
+-		m_pfnConv = ConvMain;
+-		m_pfnCleanUp = CleanUpMain;
++		m_pfnConv = &CInccJisIn::ConvMain;
++		m_pfnCleanUp = &CInccJisIn::CleanUpMain;
+ 		m_fJapan = TRUE;
+ 		m_nESCBytes = 0 ;
+ 		return TRUE;
+ 
+ 	case ISO2022_IN_JP_CHAR3_1:     /* '(' */
+-		m_pfnConv = ConvIsoInJp;
+-		m_pfnCleanUp = CleanUpIsoInJp;
++		m_pfnConv = &CInccJisIn::ConvIsoInJp;
++		m_pfnCleanUp = &CInccJisIn::CleanUpIsoInJp;
+ 		m_nESCBytes++ ;
+ 		return TRUE;
+ 
+ 	default:
+-		m_pfnConv = ConvMain;
+-		m_pfnCleanUp = CleanUpMain;
++		m_pfnConv = &CInccJisIn::ConvMain;
++		m_pfnCleanUp = &CInccJisIn::CleanUpMain;
+ 		m_nESCBytes = 0 ;
+ 		(void)Output(ESC);
+ 		(void)ConvertChar(ISO2022_IN_CHAR);
+@@ -221,8 +221,8 @@ BOOL CInccJisIn::ConvIsoIn(UCHAR tc)
+ 
+ BOOL CInccJisIn::CleanUpIsoIn()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccJisIn::ConvMain;
++	m_pfnCleanUp = &CInccJisIn::CleanUpMain;
+ 
+ 	(void)Output(ESC);
+ 	(void)ConvertChar(ISO2022_IN_CHAR);
+@@ -235,8 +235,8 @@ BOOL CInccJisIn::CleanUpIsoIn()
+ 
+ BOOL CInccJisIn::ConvIsoInJp(UCHAR tc)
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccJisIn::ConvMain;
++	m_pfnCleanUp = &CInccJisIn::CleanUpMain;
+ 	m_nESCBytes = 0 ;
+ 
+ 	if (tc == ISO2022_IN_JP_CHAR3_2) {
+@@ -259,8 +259,8 @@ BOOL CInccJisIn::ConvIsoInJp(UCHAR tc)
+ 
+ BOOL CInccJisIn::CleanUpIsoInJp()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccJisIn::ConvMain;
++	m_pfnCleanUp = &CInccJisIn::CleanUpMain;
+ 	m_nESCBytes = 0 ;
+ 
+ 	(void)Output(ESC);
+@@ -275,8 +275,8 @@ BOOL CInccJisIn::CleanUpIsoInJp()
+ 
+ BOOL CInccJisIn::ConvIsoOut(UCHAR tc)
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccJisIn::ConvMain;
++	m_pfnCleanUp = &CInccJisIn::CleanUpMain;
+ 	m_nESCBytes = 0 ;
+ 
+ 	switch (tc) {
+@@ -312,8 +312,8 @@ BOOL CInccJisIn::ConvIsoOut(UCHAR tc)
+ 
+ BOOL CInccJisIn::CleanUpIsoOut()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccJisIn::ConvMain;
++	m_pfnCleanUp = &CInccJisIn::CleanUpMain;
+ 	m_nESCBytes = 0 ;
+ 
+ 	(void)Output(ESC);
+@@ -327,8 +327,8 @@ BOOL CInccJisIn::CleanUpIsoOut()
+ 
+ BOOL CInccJisIn::ConvStar(UCHAR tc)
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccJisIn::ConvMain;
++	m_pfnCleanUp = &CInccJisIn::CleanUpMain;
+ 
+ 	return Output(tc | 0x80);
+ }
+@@ -339,8 +339,8 @@ BOOL CInccJisIn::ConvStar(UCHAR tc)
+ 
+ BOOL CInccJisIn::CleanUpStar()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccJisIn::ConvMain;
++	m_pfnCleanUp = &CInccJisIn::CleanUpMain;
+ 
+ 	return Output('*');
+ }
+@@ -355,8 +355,8 @@ BOOL CInccJisIn::ConvDoubleByte(UCHAR tc)
+ 	UCHAR tcSJisLB;
+ 	UCHAR tcSJisTB;
+ 
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccJisIn::ConvMain;
++	m_pfnCleanUp = &CInccJisIn::CleanUpMain;
+ 
+ 	tcSJisLB = ((m_tcLeadByte - 0x21) >> 1) + 0x81;
+ 	if (tcSJisLB > 0x9f)
+@@ -380,8 +380,8 @@ BOOL CInccJisIn::ConvDoubleByte(UCHAR tc)
+ BOOL CInccJisIn::CleanUpDoubleByte()
+ {
+ 	BOOL bRet ;
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccJisIn::ConvMain;
++	m_pfnCleanUp = &CInccJisIn::CleanUpMain;
+ 
+ 	bRet = Output(m_tcLeadByte);
+ 	m_tcLeadByte = 0 ;
+diff --git a/shell/ext/mlang/kscobj.cpp b/shell/ext/mlang/kscobj.cpp
+index 73bc26b03a09949bee2151836b5978252872b4ec..5757c9239677b34cada4fc702615571eda4d04fe 100644
+--- a/shell/ext/mlang/kscobj.cpp
++++ b/shell/ext/mlang/kscobj.cpp
+@@ -23,8 +23,8 @@ CInccKscIn::CInccKscIn(UINT uCodePage, int nCodeSet) : CINetCodeConverter(uCodeP
+ 
+ void CInccKscIn::Reset()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccKscIn::ConvMain;
++	m_pfnCleanUp = &CInccKscIn::CleanUpMain;
+ 	m_fShift = FALSE;
+     // bug #57570, Korean ISP DACOM only labels one designator in the 
+     // conversion of a MIME mail. To decode the other part of MIME correctly, 
+@@ -67,8 +67,8 @@ BOOL CInccKscIn::ConvMain(UCHAR tc)
+ 	BOOL fDone = TRUE;
+ 
+ 	if (tc == ESC) {
+-		m_pfnConv = ConvEsc;
+-		m_pfnCleanUp = CleanUpEsc;
++		m_pfnConv = &CInccKscIn::ConvEsc;
++		m_pfnCleanUp = &CInccKscIn::CleanUpEsc;
+ 		m_nESCBytes++ ;
+ 	} else {
+ 		if (m_fKorea) {
+@@ -124,13 +124,13 @@ BOOL CInccKscIn::CleanUpMain()
+ BOOL CInccKscIn::ConvEsc(UCHAR tc)
+ {
+ 	if (tc == ISO2022_IN_CHAR) {
+-		m_pfnConv = ConvIsoIn;
+-		m_pfnCleanUp = CleanUpIsoIn;
++		m_pfnConv = &CInccKscIn::ConvIsoIn;
++		m_pfnCleanUp = &CInccKscIn::CleanUpIsoIn;
+ 		m_nESCBytes++ ;
+ 		return TRUE;
+ 	} else {
+-		m_pfnConv = ConvMain;
+-		m_pfnCleanUp = CleanUpMain;
++		m_pfnConv = &CInccKscIn::ConvMain;
++		m_pfnCleanUp = &CInccKscIn::CleanUpMain;
+ 		m_nESCBytes = 0 ;
+ 		(void)Output(ESC);
+         if (SUCCEEDED(ConvertChar(tc)))
+@@ -146,8 +146,8 @@ BOOL CInccKscIn::ConvEsc(UCHAR tc)
+ 
+ BOOL CInccKscIn::CleanUpEsc()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccKscIn::ConvMain;
++	m_pfnCleanUp = &CInccKscIn::CleanUpMain;
+ 	m_nESCBytes = 0 ;
+ 	return Output(ESC);
+ }
+@@ -159,13 +159,13 @@ BOOL CInccKscIn::CleanUpEsc()
+ BOOL CInccKscIn::ConvIsoIn(UCHAR tc)
+ {
+ 	if (tc == ISO2022_IN_KR_CHAR_1) {
+-		m_pfnConv = ConvIsoInKr;
+-		m_pfnCleanUp = CleanUpIsoInKr;
++		m_pfnConv = &CInccKscIn::ConvIsoInKr;
++		m_pfnCleanUp = &CInccKscIn::CleanUpIsoInKr;
+ 		m_nESCBytes++ ;
+ 		return TRUE;
+ 	} else {
+-		m_pfnConv = ConvMain;
+-		m_pfnCleanUp = CleanUpMain;
++		m_pfnConv = &CInccKscIn::ConvMain;
++		m_pfnCleanUp = &CInccKscIn::CleanUpMain;
+ 		m_nESCBytes = 0 ;
+ 		(void)Output(ESC);
+ 		(void)ConvertChar(ISO2022_IN_CHAR);
+@@ -182,8 +182,8 @@ BOOL CInccKscIn::ConvIsoIn(UCHAR tc)
+ 
+ BOOL CInccKscIn::CleanUpIsoIn()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccKscIn::ConvMain;
++	m_pfnCleanUp = &CInccKscIn::CleanUpMain;
+    	m_nESCBytes = 0 ;
+ 
+ 	(void)Output(ESC);
+@@ -197,8 +197,8 @@ BOOL CInccKscIn::CleanUpIsoIn()
+ 
+ BOOL CInccKscIn::ConvIsoInKr(UCHAR tc)
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccKscIn::ConvMain;
++	m_pfnCleanUp = &CInccKscIn::CleanUpMain;
+    	m_nESCBytes = 0 ;
+ 
+ 	if (tc == ISO2022_IN_KR_CHAR_2) {
+@@ -221,8 +221,8 @@ BOOL CInccKscIn::ConvIsoInKr(UCHAR tc)
+ 
+ BOOL CInccKscIn::CleanUpIsoInKr()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccKscIn::ConvMain;
++	m_pfnCleanUp = &CInccKscIn::CleanUpMain;
+    	m_nESCBytes = 0 ;
+ 
+ 	(void)Output(ESC);
+diff --git a/shell/ext/mlang/utf7obj.cpp b/shell/ext/mlang/utf7obj.cpp
+index 5f31181dcad77165f0eff65f4ee9576ddf71d17d..61958fd25d4b92a1c227d90ba3b4b05d653e6e84 100644
+--- a/shell/ext/mlang/utf7obj.cpp
++++ b/shell/ext/mlang/utf7obj.cpp
+@@ -78,8 +78,8 @@ CInccUTF7In::CInccUTF7In(UINT uCodePage, int nCodeSet) : CINetCodeConverter(uCod
+ 
+ void CInccUTF7In::Reset()
+ {
+-    m_pfnConv = ConvMain;
+-    m_pfnCleanUp = CleanUpMain;
++    m_pfnConv = &CInccUTF7In::ConvMain;
++    m_pfnCleanUp = &CInccUTF7In::CleanUpMain;
+     m_fUTF7Mode = FALSE ;
+     m_nBitCount = 0 ;
+     m_tcUnicode = 0 ;
+diff --git a/shell/ext/mlang/utf8obj.cpp b/shell/ext/mlang/utf8obj.cpp
+index d0c2acb1d198aef78c464e43f99e26078b9f04bd..bd5fe109aa6646a5804094e2f015119652f05290 100644
+--- a/shell/ext/mlang/utf8obj.cpp
++++ b/shell/ext/mlang/utf8obj.cpp
+@@ -22,8 +22,8 @@ CInccUTF8In::CInccUTF8In(UINT uCodePage, int nCodeSet) : CINetCodeConverter(uCod
+ 
+ void CInccUTF8In::Reset()
+ {
+-	m_pfnConv = ConvMain;
+-	m_pfnCleanUp = CleanUpMain;
++	m_pfnConv = &CInccUTF8In::ConvMain;
++	m_pfnCleanUp = &CInccUTF8In::CleanUpMain;
+ 	m_nByteFollow = 0 ;
+ 	m_tcUnicode = 0 ;
+ 	m_tcSurrogateUnicode = 0 ;

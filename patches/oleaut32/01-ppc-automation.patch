@@ -1,0 +1,179 @@
+Add the PowerPC DispCallFunc implementation and use XP anonymous VARIANT unions.
+
+diff --git a/@reactos/dll/win32/oleaut32/typelib.c b/@reactos/dll/win32/oleaut32/typelib.c
+index f421a76fe95b89db85775be429c0312874384ecd..a9c463d7486b6189cdc29432ddf6abe2dfc9760a 100644
+--- a/@reactos/dll/win32/oleaut32/typelib.c
++++ b/@reactos/dll/win32/oleaut32/typelib.c
+@@ -6819,8 +6819,142 @@ HRESULT WINAPI DispCallFunc( void *instance, ULONG_PTR offset, CALLCONV cc, VART
+     return S_OK;
+ }
+ 
++#elif defined(_M_PPC) || defined(_PPC_)
++
++extern LONGLONG ppc_call_method(void *func, int nwords, const DWORD *words, const double *fregs);
++extern float ppc_call_float_method(void *func, int nwords, const DWORD *words, const double *fregs);
++extern double ppc_call_double_method(void *func, int nwords, const DWORD *words, const double *fregs);
++
++HRESULT WINAPI DispCallFunc( void* pvInstance, ULONG_PTR oVft, CALLCONV cc, VARTYPE vtReturn,
++                             UINT cActuals, VARTYPE* prgvt, VARIANTARG** prgpvarg, VARIANT* pvargResult )
++{
++    void *func;
++    UINT i;
++    DWORD *words;
++    double fregs[13];
++    int nwords = 0;
++    int nfregs = 0;
++
++    if (cc != CC_STDCALL && cc != CC_CDECL)
++        return E_INVALIDARG;
++
++    if (pvInstance)
++    {
++        const FARPROC *vtable = *(FARPROC **)pvInstance;
++        func = vtable[oVft / sizeof(void *)];
++    }
++    else
++    {
++        func = (void *)oVft;
++    }
++
++    memset(fregs, 0, sizeof(fregs));
++    words = calloc(cActuals * 4 + 16, sizeof(DWORD));
++    if (!words)
++        return E_OUTOFMEMORY;
++
++    if (pvInstance)
++        words[nwords++] = (DWORD)(ULONG_PTR)pvInstance;
++
++    switch (vtReturn)
++    {
++    case VT_DECIMAL:
++    case VT_VARIANT:
++        words[nwords++] = (DWORD)(ULONG_PTR)pvargResult;
++        break;
++    case VT_HRESULT:
++        free(words);
++        return E_INVALIDARG;
++    default:
++        break;
++    }
++
++    for (i = 0; i < cActuals; i++)
++    {
++        VARIANT *arg = prgpvarg[i];
++        switch (prgvt[i])
++        {
++        case VT_R8:
++        case VT_DATE:
++            if (nwords & 1) nwords++;
++            if (nfregs < 13) fregs[nfregs++] = V_R8(arg);
++            memcpy(&words[nwords], &V_R8(arg), sizeof(double));
++            nwords += 2;
++            break;
++        case VT_R4:
++            if (nfregs < 13) fregs[nfregs++] = (double)V_R4(arg);
++            words[nwords++] = V_UI4(arg);
++            break;
++        case VT_I8:
++        case VT_UI8:
++        case VT_CY:
++            if (nwords & 1) nwords++;
++            memcpy(&words[nwords], &V_UI8(arg), sizeof(ULONGLONG));
++            nwords += 2;
++            break;
++        case VT_VARIANT:
++        case VT_DECIMAL:
++            if (nwords & 1) nwords++;
++            memcpy(&words[nwords], arg, sizeof(VARIANT));
++            nwords += sizeof(VARIANT) / sizeof(DWORD);
++            break;
++        case VT_I1:
++            words[nwords++] = (DWORD)(LONG)V_I1(arg);
++            break;
++        case VT_UI1:
++            words[nwords++] = (DWORD)V_UI1(arg);
++            break;
++        case VT_I2:
++            words[nwords++] = (DWORD)(LONG)V_I2(arg);
++            break;
++        case VT_UI2:
++            words[nwords++] = (DWORD)V_UI2(arg);
++            break;
++        case VT_BOOL:
++            words[nwords++] = (DWORD)(LONG)V_BOOL(arg);
++            break;
++        default:
++            words[nwords++] = V_UI4(arg);
++            break;
++        }
++    }
++
++    switch (vtReturn)
++    {
++    case VT_DECIMAL:
++    case VT_VARIANT:
++        ppc_call_method(func, nwords, words, fregs);
++        break;
++    case VT_R4:
++        V_R4(pvargResult) = ppc_call_float_method(func, nwords, words, fregs);
++        break;
++    case VT_R8:
++    case VT_DATE:
++        V_R8(pvargResult) = ppc_call_double_method(func, nwords, words, fregs);
++        break;
++    case VT_I8:
++    case VT_UI8:
++    case VT_CY:
++        V_UI8(pvargResult) = (ULONGLONG)ppc_call_method(func, nwords, words, fregs);
++        break;
++    case VT_EMPTY:
++    case VT_VOID:
++        ppc_call_method(func, nwords, words, fregs);
++        break;
++    default:
++        V_UI4(pvargResult) = (ULONG)ppc_call_method(func, nwords, words, fregs);
++        break;
++    }
++
++    free(words);
++    if (vtReturn != VT_VARIANT)
++        V_VT(pvargResult) = vtReturn;
++    return S_OK;
++}
++
+ #else  /* __aarch64__ */
+ 
++
+ HRESULT WINAPI DispCallFunc( void* pvInstance, ULONG_PTR oVft, CALLCONV cc, VARTYPE vtReturn,
+                              UINT cActuals, VARTYPE* prgvt, VARIANTARG** prgpvarg, VARIANT* pvargResult )
+ {
+diff --git a/@reactos/dll/win32/oleaut32/usrmarshal.c b/@reactos/dll/win32/oleaut32/usrmarshal.c
+index 619b59558155b15f1a6de7767c85652970f022fc..0e3c9c9a8e5c2cadd844b372fab71e9008cc2937 100644
+--- a/@reactos/dll/win32/oleaut32/usrmarshal.c
++++ b/@reactos/dll/win32/oleaut32/usrmarshal.c
+@@ -401,9 +401,9 @@ unsigned char * WINAPI VARIANT_UserMarshal(ULONG *pFlags, unsigned char *Buffer,
+     header->rpcReserved = 0;
+     header->vt = V_VT(pvar);
+ #ifdef __REACTOS__
+-    header->wReserved1 = pvar->n1.n2.wReserved1;
+-    header->wReserved2 = pvar->n1.n2.wReserved2;
+-    header->wReserved3 = pvar->n1.n2.wReserved3;
++    header->wReserved1 = pvar->wReserved1;
++    header->wReserved2 = pvar->wReserved2;
++    header->wReserved3 = pvar->wReserved3;
+ #else
+     header->wReserved1 = pvar->wReserved1;
+     header->wReserved2 = pvar->wReserved2;
+@@ -573,9 +573,9 @@ unsigned char * WINAPI VARIANT_UserUnmarshal(ULONG *pFlags, unsigned char *Buffe
+ 
+     V_VT(pvar) = header->vt;
+ #ifdef __REACTOS__
+-    pvar->n1.n2.wReserved1 = header->wReserved1;
+-    pvar->n1.n2.wReserved2 = header->wReserved2;
+-    pvar->n1.n2.wReserved3 = header->wReserved3;
++    pvar->wReserved1 = header->wReserved1;
++    pvar->wReserved2 = header->wReserved2;
++    pvar->wReserved3 = header->wReserved3;
+ #else
+     pvar->wReserved1 = header->wReserved1;
+     pvar->wReserved2 = header->wReserved2;

@@ -1,0 +1,101 @@
+Use a minimal export list for main.cpl. Fix invalid casts and correct the empty-list loop in the Regional Options dialog.
+
+diff --git a/shell/cpls/main/main.def b/shell/cpls/main/main.def
+index e74e80a9d1ccf1a53e78585623998f9d3b8ac7ad..9c0ae1dd5efc94aa5eed631d13d61b069d36afe4 100644
+--- a/shell/cpls/main/main.def
++++ b/shell/cpls/main/main.def
+@@ -1,13 +1,3 @@
+-LIBRARY         MAIN
+-SECTIONS
+-    .bss READ WRITE
+-    .data READ WRITE
+-    .rodata READ
+-    .idata READ WRITE
+-    .instance READ WRITE
+-    .rsrc READ
+-
+-HEAPSIZE  1024
+-
++LIBRARY MAIN
+ EXPORTS
+-        CPlApplet
++	CPlApplet
+diff --git a/shell/cpls/main/main.h b/shell/cpls/main/main.h
+index 584af6b52682af4ca4813dbf28108b05e04df535..6d922c4aac25976b9d9a6ff384d1d049c6946078 100644
+--- a/shell/cpls/main/main.h
++++ b/shell/cpls/main/main.h
+@@ -36,6 +36,7 @@ Revision History:
+ //
+ 
+ #include <windows.h>
++#include <winuserp.h>
+ #include <windowsx.h>
+ #include <dlgs.h>
+ #include <cpl.h>
+diff --git a/shell/cpls/system/syspart.c b/shell/cpls/system/syspart.c
+index 1555c867c29130023f9fa31a10a73a2b7a937d70..ca41fce5bbe308ab118b2d4f73ab2dd7ca22d189 100644
+--- a/shell/cpls/system/syspart.c
++++ b/shell/cpls/system/syspart.c
+@@ -636,7 +636,7 @@ Return Value:
+ 
+             DriveLayoutSize += 1024;
+             if(p = REALLOC((PVOID)DriveLayout,DriveLayoutSize)) {
+-                (PVOID)DriveLayout = p;
++                DriveLayout = (PDRIVE_LAYOUT_INFORMATION)p;
+             } else {
+                 GotIt = FALSE;
+                 goto c2;
+@@ -733,10 +733,10 @@ InitializeArcStuff(
+ 
+         }
+ 
+-        (FARPROC)NtOpenSymLinkRoutine = GetProcAddress(NtdllLib,"NtOpenSymbolicLinkObject");
+-        (FARPROC)NtQuerSymLinkRoutine = GetProcAddress(NtdllLib,"NtQuerySymbolicLinkObject");
+-        (FARPROC)NtOpenDirRoutine = GetProcAddress(NtdllLib,"NtOpenDirectoryObject");
+-        (FARPROC)NtQuerDirRoutine = GetProcAddress(NtdllLib,"NtQueryDirectoryObject");
++        NtOpenSymLinkRoutine = (PVOID) GetProcAddress(NtdllLib,"NtOpenSymbolicLinkObject");
++        NtQuerSymLinkRoutine = (PVOID) GetProcAddress(NtdllLib,"NtQuerySymbolicLinkObject");
++        NtOpenDirRoutine = (PVOID) GetProcAddress(NtdllLib,"NtOpenDirectoryObject");
++        NtQuerDirRoutine = (PVOID) GetProcAddress(NtdllLib,"NtQueryDirectoryObject");
+ 
+ 
+         if(!NtOpenSymLinkRoutine || !NtQuerSymLinkRoutine || !NtOpenDirRoutine || !NtQuerDirRoutine) {
+diff --git a/shell/cpls/system/virtual.c b/shell/cpls/system/virtual.c
+index 8778ebf09dae396035d56aed97b6b2afe36c3f69..43aec3615c962151a5062b6692529b13f19ceea1 100644
+--- a/shell/cpls/system/virtual.c
++++ b/shell/cpls/system/virtual.c
+@@ -1446,7 +1446,7 @@ INT VirtualMemComputeAllocated( HWND hWnd , BOOL *pfTempPf)
+         // Add up pagefile sizes
+         while (pCurrentPagefile->NextEntryOffset) {
+             ulPagefileSize += pCurrentPagefile->TotalSize;
+-            ((LPBYTE) pCurrentPagefile) += pCurrentPagefile->NextEntryOffset;
++            pCurrentPagefile = (PSYSTEM_PAGEFILE_INFORMATION)((LPBYTE)pCurrentPagefile + pCurrentPagefile->NextEntryOffset);
+         } // while
+         ulPagefileSize += pCurrentPagefile->TotalSize;
+ 
+diff --git a/shell/osshell/control/mmsys/mmse.c b/shell/osshell/control/mmsys/mmse.c
+index 88ecf6701f8f33dc5c6b602940ba2d491a9f136a..d3702b66037f4bd445e41a56866fdc5879f748c6 100644
+--- a/shell/osshell/control/mmsys/mmse.c
++++ b/shell/osshell/control/mmsys/mmse.c
+@@ -1588,7 +1588,7 @@ STDMETHODIMP mmpsh_QueryInterface(
+     }
+     else if (IsEqualIID(riid, &IID_IShellPropSheetExt))
+     {
+-        (LPSHELLPROPSHEETEXT)*ppvOut = &this->pse;
++        *ppvOut = &this->pse;
+         this->cRef++;
+         hres = NOERROR;
+     }
+diff --git a/shell/osshell/cpls/intl/regdlg.c b/shell/osshell/cpls/intl/regdlg.c
+index fd5af2b64f822aed0eb6943068fa67e5eca1a687..1f54d55c16913a01f784be61dfaebd93c30f7152 100644
+--- a/shell/osshell/cpls/intl/regdlg.c
++++ b/shell/osshell/cpls/intl/regdlg.c
+@@ -677,7 +677,7 @@ void Region_SetValues(
+         //  Search for it...
+         //
+         dwIndex = 0;
+-        while(dwIndex >= dwItemCount)
++        while(dwIndex < dwItemCount)
+         {
+             if (ComboBox_GetItemData(hUserRegion,dwIndex) == geoID)
+             {

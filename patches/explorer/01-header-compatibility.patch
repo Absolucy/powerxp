@@ -1,0 +1,199 @@
+diff --git a/public/sdk/inc/wtl10/atlctrlx.h b/public/sdk/inc/wtl10/atlctrlx.h
+index 171e40399b1049f6ef2795c5fd5877100ab2b78b..2d7e8a4b06c8d7c035a807fa48ad8bfbd26f9297 100644
+--- a/public/sdk/inc/wtl10/atlctrlx.h
++++ b/public/sdk/inc/wtl10/atlctrlx.h
+@@ -54,7 +54,7 @@ class CPaneContainer;
+ #define BMPBTN_SHAREIMAGELISTS	0x00000010
+ #define BMPBTN_AUTOFIRE		0x00000020
+ 
+-template <class T, class TBase = CButton, class TWinTraits = CControlWinTraits>
++template <class T, class TBase, class TWinTraits>
+ class ATL_NO_VTABLE CBitmapButtonImpl : public CWindowImpl< T, TBase, TWinTraits>
+ {
+ public:
+@@ -297,7 +297,7 @@ public:
+ 		}
+ 		else
+ 		{
+-			CPaintDC dc(m_hWnd);
++			CPaintDC dc(this->m_hWnd);
+ 			pT->DoPaint(dc.m_hDC);
+ 		}
+ 		return 0;
+@@ -551,7 +551,7 @@ public:
+ 
+ typedef CCheckListViewCtrlImplTraits<WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SHOWSELALWAYS, WS_EX_CLIENTEDGE, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT>	CCheckListViewCtrlTraits;
+ 
+-template <class T, class TBase = CListViewCtrl, class TWinTraits = CCheckListViewCtrlTraits>
++template <class T, class TBase, class TWinTraits>
+ class ATL_NO_VTABLE CCheckListViewCtrlImpl : public CWindowImpl<T, TBase, TWinTraits>
+ {
+ public:
+@@ -690,7 +690,7 @@ __declspec(selectany) struct
+ #endif //(WINVER < 0x0500)
+ 
+ 
+-template <class T, class TBase = CWindow, class TWinTraits = CControlWinTraits>
++template <class T, class TBase, class TWinTraits>
+ class ATL_NO_VTABLE CHyperLinkImpl : public CWindowImpl< T, TBase, TWinTraits >
+ {
+ public:
+@@ -862,7 +862,7 @@ public:
+ 		}
+ 		else
+ 		{
+-			CPaintDC dc(m_hWnd);
++			CPaintDC dc(this->m_hWnd);
+ 			pT->DoPaint(dc.m_hDC);
+ 		}
+ 
+@@ -1178,7 +1178,7 @@ public:
+ /////////////////////////////////////////////////////////////////////////////
+ // CMultiPaneStatusBarCtrl - Status Bar with multiple panes
+ 
+-template <class T, class TBase = CStatusBarCtrl>
++template <class T, class TBase>
+ class ATL_NO_VTABLE CMultiPaneStatusBarCtrlImpl : public CWindowImpl< T, TBase >
+ {
+ public:
+@@ -1491,7 +1491,7 @@ public:
+ #define PANECNT_NOCLOSEBUTTON	0x00000001
+ #define PANECNT_VERTICAL	0x00000002
+ 
+-template <class T, class TBase = CWindow, class TWinTraits = CControlWinTraits>
++template <class T, class TBase, class TWinTraits>
+ class ATL_NO_VTABLE CPaneContainerImpl : public CWindowImpl< T, TBase, TWinTraits >, public CCustomDraw< T >
+ {
+ public:
+@@ -1692,7 +1692,7 @@ public:
+ 
+ 	LRESULT OnPaint(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/)
+ 	{
+-		CPaintDC dc(m_hWnd);
++		CPaintDC dc(this->m_hWnd);
+ 
+ 		T* pT = static_cast<T*>(this);
+ 		pT->DrawPaneTitle(dc.m_hDC);
+diff --git a/public/sdk/inc/wtl10/atldlgs.h b/public/sdk/inc/wtl10/atldlgs.h
+index 1adc05fa37a8a8415c0471fe6db28daa018b4375..016eb6fa65f29612755b89ecf45de8a4f7170036 100644
+--- a/public/sdk/inc/wtl10/atldlgs.h
++++ b/public/sdk/inc/wtl10/atldlgs.h
+@@ -1862,7 +1862,7 @@ typedef HPROPSHEETPAGE	_HPROPSHEETPAGE_TYPE;
+ typedef void*	_HPROPSHEETPAGE_TYPE;
+ #endif
+ 
+-template <class T, class TBase = CPropertySheetWindow>
++template <class T, class TBase>
+ class ATL_NO_VTABLE CPropertySheetImpl : public CWindowImplBaseT< TBase >
+ {
+ public:
+@@ -2244,7 +2244,7 @@ public:
+ /////////////////////////////////////////////////////////////////////////////
+ // CPropertyPageImpl - implements a property page
+ 
+-template <class T, class TBase = CPropertyPageWindow>
++template <class T, class TBase>
+ class ATL_NO_VTABLE CPropertyPageImpl : public CDialogImplBaseT< TBase >
+ {
+ public:
+diff --git a/public/sdk/inc/wtl10/atlframe.h b/public/sdk/inc/wtl10/atlframe.h
+index 6c8e6a09f0f33981e946f10cef3f03883c371f34..555e2d9d5dfceb4799093fd44326eb2b0db20434 100644
+--- a/public/sdk/inc/wtl10/atlframe.h
++++ b/public/sdk/inc/wtl10/atlframe.h
+@@ -875,7 +875,7 @@ public:
+ };
+ 
+ 
+-template <class T, class TBase = CWindow, class TWinTraits = CFrameWinTraits>
++template <class T, class TBase, class TWinTraits>
+ class ATL_NO_VTABLE CFrameWindowImpl : public CFrameWindowImplBase< TBase, TWinTraits >
+ {
+ public:
+@@ -1114,7 +1114,7 @@ public:
+ 	}
+ 
+ 
+-template <class T, class TBase = CMDIWindow, class TWinTraits = CFrameWinTraits>
++template <class T, class TBase, class TWinTraits>
+ class ATL_NO_VTABLE CMDIFrameWindowImpl : public CFrameWindowImplBase<TBase, TWinTraits >
+ {
+ public:
+@@ -1358,7 +1358,7 @@ public:
+ /////////////////////////////////////////////////////////////////////////////
+ // CMDIChildWindowImpl
+ 
+-template <class T, class TBase = CMDIWindow, class TWinTraits = CMDIChildWinTraits>
++template <class T, class TBase, class TWinTraits>
+ class ATL_NO_VTABLE CMDIChildWindowImpl : public CFrameWindowImplBase<TBase, TWinTraits >
+ {
+ public:
+diff --git a/shell/explorer/desktop2/proglist.h b/shell/explorer/desktop2/proglist.h
+index 84d8a4cf19e04967195b71cdfde663a1f2b07d0f..679bd73a08f8def071485ef59ccb5e88e774184d 100644
+--- a/shell/explorer/desktop2/proglist.h
++++ b/shell/explorer/desktop2/proglist.h
+@@ -211,7 +211,7 @@ protected:
+                 SHRestricted(REST_NOCOMMONGROUPS);
+     }
+ 
+-    static FolderEnumCallback(LPITEMIDLIST pidlChild, ENUMFOLDERINFO *pinfo);
++    static BOOL FolderEnumCallback(LPITEMIDLIST pidlChild, ENUMFOLDERINFO *pinfo);
+ 
+     ByUsageDir *            _pdirDesktop; // ByUsageDir for the desktop
+ 
+diff --git a/shell/explorer/desktop2/sfthost.h b/shell/explorer/desktop2/sfthost.h
+index b1919077c59f23e30c7b4ad84c5d2acc06e6c96e..0e1e5fe8deed050d2977b7c0c447e823373e7648 100644
+--- a/shell/explorer/desktop2/sfthost.h
++++ b/shell/explorer/desktop2/sfthost.h
+@@ -402,7 +402,7 @@ public:
+     //  It is pointless to move an object to a place adjacent to itself,
+     //  because the end result is that nothing happens.
+     //
+-    inline IsInsertMarkPointless(int iInsert)
++    inline BOOL IsInsertMarkPointless(int iInsert)
+     {
+         return _fDragToSelf &&
+                IsInRange(iInsert, _iPosDragOut, _iPosDragOut + 1);
+diff --git a/shell/explorer/desktop2/specfldr.h b/shell/explorer/desktop2/specfldr.h
+index 86c5621343ebc189cb01992c987c5faac3c8266b..91f462d764775b0407a7bbdc28a01c128be7c9e0 100644
+--- a/shell/explorer/desktop2/specfldr.h
++++ b/shell/explorer/desktop2/specfldr.h
+@@ -13,7 +13,8 @@ class SpecialFolderList : public SFTBarHost
+ {
+ public:
+ 
+-    friend SFTBarHost *SpecList_CreateInstance()
++public:
++    static SFTBarHost *SpecList_CreateInstance_Cpp()
+         { return new SpecialFolderList(); }
+ 
+     SpecialFolderList() : SFTBarHost(HOSTF_CANRENAME | HOSTF_REVALIDATE |
+diff --git a/shell/explorer/traycmn.h b/shell/explorer/traycmn.h
+index 56c24ea14a29f540187c48adbe77e8cd5e764340..87832d84818ee0dd4ed97baa03c4fe886eefd19f 100644
+--- a/shell/explorer/traycmn.h
++++ b/shell/explorer/traycmn.h
+@@ -30,8 +30,8 @@ public:
+     void CopyPTNPD(const TNPersistStreamData* ptnpd);
+ 
+     inline void CopyBuffer(LPCTSTR lpszSrc, LPTSTR * plpszDest);
+-    inline void SetExeName(LPCTSTR lpszExeName);
+-    inline void SetIconText(LPCTSTR lpszIconText);
++    void SetExeName(LPCTSTR lpszExeName);
++    void SetIconText(LPCTSTR lpszIconText);
+ };
+ 
+ #endif // _TRAYCMN_H
+diff --git a/shell/inc/runonce.h b/shell/inc/runonce.h
+index 2326bd27e19f1502223597c7efa28469b2a8758e..730376d7c6002b564e223b215a12fb577be9e873 100644
+--- a/shell/inc/runonce.h
++++ b/shell/inc/runonce.h
+@@ -24,8 +24,8 @@ typedef struct {
+ } REGAPP_INFO;
+ 
+ // legacy from ripping this code out of explorer\initcab.cpp
+-extern BOOL g_fCleanBoot;   // are we running in SAFE-MODE?
+-extern BOOL g_fEndSession;  // did we process a WM_ENDSESSION?
++EXTERN_C BOOL g_fCleanBoot;   // are we running in SAFE-MODE?
++EXTERN_C BOOL g_fEndSession;  // did we process a WM_ENDSESSION?
+ 
+ typedef BOOL (WINAPI* PFNREGAPPSCALLBACK)(LPCTSTR szSubkey, LPCTSTR szCmdLine, RRA_FLAGS fFlags, LPARAM lParam);
+ 

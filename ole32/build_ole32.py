@@ -12,6 +12,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from midl import generated_stub
+from sources import publish, stage_component
+
 OLE_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = OLE_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -24,8 +28,8 @@ MSVCRT_GEN_INC = BUILD_ROOT / "msvcrt" / "gen" / "inc"
 OBJ_DIR = OLE_DIR / "obj"
 GEN_LOCAL_DIR = OLE_DIR / "gen"
 IDL_GEN_DIR = GEN_LOCAL_DIR / "idl"
-PATCHED_DIR = OLE_DIR / "patched"
-INC_DIR = OLE_DIR / "inc"
+PATCHED_DIR = GEN_LOCAL_DIR / "midl"
+INC_DIR = GEN_LOCAL_DIR / "include"
 STUBS_DIR = OLE_DIR / "stubs"
 
 XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
@@ -278,7 +282,7 @@ def generate_idls() -> None:
 	# Public IDLs
 	run_midl(pub, "objex.idl", ["/prefix", "sstub", "_", "/dlldata", "nul", "/proxy", "nul", "/out", win_path(g), "/header", "objex.h"], [g / "objex.h", g / "objex_c.c", g / "objex_s.c"])
 	run_midl(pub, "remact.idl", ["/prefix", "sstub", "_", "/dlldata", "nul", "/proxy", "nul", "/out", win_path(g), "/header", "remact.h"], [g / "remact.h", g / "remact_c.c", g / "remact_s.c"])
-	run_midl(pub, "remunk.idl", ["/dlldata", "nul", "/proxy", "nul", "/client", "none", "/server", "none", "/header", win_path(g / "remunk.h")], [g / "remunk.h"])
+	run_midl(pub, "remunk.idl", ["/out", win_path(g), "/iid", "nul", "/dlldata", "nul", "/proxy", "nul", "/client", "none", "/server", "none", "/header", win_path(g / "remunk.h")], [g / "remunk.h"])
 
 	# Private IDLs
 	run_midl(prv, "iface.idl", ["/dlldata", "nul", "/proxy", "nul", "/client", "none", "/server", "none", "/header", win_path(g / "iface.h")], [g / "iface.h"])
@@ -392,7 +396,7 @@ def parse_sources_list(sub_rel: str) -> list[Path]:
 	return resolved
 
 
-def stage_overlays() -> Path:
+def stage_overlays() -> tuple[Path, Path]:
 	GEN_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
 	INC_DIR.mkdir(parents=True, exist_ok=True)
 	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
@@ -410,262 +414,24 @@ def stage_overlays() -> Path:
 	lines = [l for l in r.stdout.splitlines() if l.strip() and not l.strip().startswith(";")]
 	write_if_changed(pub_def, "\n".join(lines) + "\n")
 
-	# Patch MIDL stubs in IDL_GEN_DIR into PATCHED_DIR/idl/
-	pat_store = re.compile(r"\*\(\(\s*([^)]+)\s*\)_StubMsg\.Buffer\)\+\+\s*=\s*([^;]+);")
-	pat_load = re.compile(r"([A-Za-z0-9_*\[\].\-> ]+?)\s*=\s*\*\(\(\s*([^)]+)\s*\)_StubMsg\.Buffer\)\+\+;")
-	pat_cast_zero = re.compile(r"^(\s*)\(\s*[^()]+\*\s*\)([A-Za-z_][A-Za-z0-9_]*)\s*=\s*0;", re.M)
-	pat_ext_fmt = re.compile(r"^extern const (MIDL_(?:PROC|TYPE)_FORMAT_STRING __MIDL_(?:Proc|Type)FormatString;|MIDL_STUB_DESC [A-Za-z0-9_]+_StubDesc;|USER_MARSHAL_ROUTINE_QUADRUPLE UserMarshalRoutines|EXPR_EVAL ExprEvalRoutines)", re.M)
 	for p in IDL_GEN_DIR.glob("*.c"):
-		txt = p.read_text(errors="replace").replace("\r\n", "\n")
-		if p.name.endswith("_i.c"):
-			txt = txt.replace(
-				"const type name = {l,w1,w2,{b1,b2,b3,b4,b5,b6,b7,b8}}",
-				"__declspec(selectany) const type name = {l,w1,w2,{b1,b2,b3,b4,b5,b6,b7,b8}}",
-			)
-			write_if_changed(PATCHED_DIR / "idl" / p.name, txt)
-			continue
-		new_txt = pat_store.sub(r"{ *( \1 )_StubMsg.Buffer = \2; _StubMsg.Buffer += sizeof(*( \1 )0); }", txt)
-		new_txt = pat_load.sub(r"{ \1 = *( \2 )_StubMsg.Buffer; _StubMsg.Buffer += sizeof(*( \2 )0); }", new_txt)
-		new_txt = pat_cast_zero.sub(r"\1\2 = 0;", new_txt)
-		if p.name != "dlldata.c":
-			new_txt = pat_ext_fmt.sub(r"static const \1", new_txt)
-			new_txt = re.sub(r"^(const (?:EXPR_EVAL ExprEvalRoutines|USER_MARSHAL_ROUTINE_QUADRUPLE UserMarshalRoutines))", r"static \1", new_txt, flags=re.M)
-			new_txt = new_txt.replace("\nhandle_t any_handle;\n", "\n__declspec(selectany) handle_t any_handle = 0;\n")
-		write_if_changed(PATCHED_DIR / "idl" / p.name, new_txt)
+		write_if_changed(PATCHED_DIR / "idl" / p.name, generated_stub(p, ole=True))
 
-	# Patch ndr64types.h for _M_PPC
-	ndr64t = (SRC_DIR / "public/sdk/inc/ndr64types.h").read_text(errors="replace")
-	ndr64t = ndr64t.replace("#elif defined(_M_IX86)", "#elif defined(_M_IX86) || defined(_M_PPC)")
-	write_if_changed(INC_DIR / "ndr64types.h", ndr64t)
-
-	# Patch comdef.h missing ')' on line 266 (#if defined(_COM_SMARTPTR_LEVEL2)
-	comdef = (SRC_DIR / "public/sdk/inc/comdef.h").read_text(errors="replace")
-	comdef = comdef.replace("#if defined(_COM_SMARTPTR_LEVEL2\n", "#if defined(_COM_SMARTPTR_LEVEL2)\n")
-	comdef = comdef.replace("#if defined(_COM_SMARTPTR_LEVEL2\r\n", "#if defined(_COM_SMARTPTR_LEVEL2)\r\n")
-	write_if_changed(INC_DIR / "comdef.h", comdef)
-
-	# Patch except.hxx THROW(e) so temporaries bind to CException& without changing ThrowException mangling
-	except_h = (SRC_DIR / "public/sdk/inc/except.hxx").read_text(errors="replace")
-	except_h = except_h.replace(
-		"        ThrowException(e, 1);",
-		"        CException _exc_tmp = (e); ThrowException(_exc_tmp, 1);",
-	)
-	write_if_changed(INC_DIR / "except.hxx", except_h)
-
-	# Patch sem32.hxx missing BOOL return type on CMutexSem::Init
-	sem32 = (SRC_DIR / "public/sdk/inc/sem32.hxx").read_text(errors="replace")
-	sem32 = sem32.replace("inline CMutexSem::Init()", "inline BOOL CMutexSem::Init()")
-	write_if_changed(INC_DIR / "sem32.hxx", sem32)
-
-	# Patch ih/getif.hxx missing HRESULT return type
-	getif_h = (OLE_SRC / "ih/getif.hxx").read_text(errors="replace")
-	getif_h = getif_h.replace('extern "C" GetInterfaceFromWindowProp(', 'extern "C" HRESULT GetInterfaceFromWindowProp(')
-	write_if_changed(INC_DIR / "getif.hxx", getif_h)
-
-	# Patch stg/h/dir.hxx, stg/props/utils.hxx, com/dcomrem/stdid.hxx
-	dir_h = (OLE_SRC / "stg/h/dir.hxx").read_text(errors="replace")
-	dir_h = dir_h.replace(
-		"const CBDIRPAD = (const)(DIRENTRYSIZE - sizeof(SPreDirEntry));",
-		"const unsigned int CBDIRPAD = (const unsigned int)(DIRENTRYSIZE - sizeof(SPreDirEntry));",
-	)
-	write_if_changed(INC_DIR / "dir.hxx", dir_h)
-
-	prop_utils = (OLE_SRC / "stg/props/utils.hxx").read_text(errors="replace")
-	prop_utils = prop_utils.replace(
-		"RELEASE_INTERFACE( T_IUnknown *(&punk) )",
-		"ULONG RELEASE_INTERFACE( T_IUnknown *(&punk) )",
-	)
-	write_if_changed(INC_DIR / "utils.hxx", prop_utils)
-
-	stdid_h = (OLE_SRC / "com/dcomrem/stdid.hxx").read_text(errors="replace")
-	stdid_h = stdid_h.replace(
-		"const IUnknown *&GetIdentity(void){ return m_pUnkControl; };",
-		"const IUnknown *&GetIdentity(void){ return (const IUnknown *&)m_pUnkControl; };",
-	)
-	write_if_changed(INC_DIR / "stdid.hxx", stdid_h)
-
-	# Symlink-stage stg/h, stg/props, com/dcomrem so "..." relative includes pick up patched headers
-	def stage_dir(src_dir: Path, dst_dir: Path, overrides: dict[str, str]) -> None:
-		dst_dir.mkdir(parents=True, exist_ok=True)
-		ov_lower = {k.lower() for k in overrides}
-		for e in src_dir.iterdir():
-			if e.is_file() and e.name.lower() not in ov_lower:
-				dst = dst_dir / e.name
-				if not dst.exists() and not dst.is_symlink():
-					dst.symlink_to(e)
-		for k, text in overrides.items():
-			write_if_changed(dst_dir / k, text)
-
-	prop_api = (OLE_SRC / "stg/props/propapi.cxx").read_text(errors="replace")
-	prop_api = prop_api.replace("\nCreateOrOpenDocfileOnHandle(", "\nHRESULT CreateOrOpenDocfileOnHandle(")
-	prop_api = prop_api.replace("\nCreateOrOpenStorageOnHandle(", "\nHRESULT CreateOrOpenStorageOnHandle(")
-
-	prop_stm = (OLE_SRC / "stg/props/propstm.cxx").read_text(errors="replace")
-	prop_stm = prop_stm.replace("psh1", "psh_1")
-
-	stage_dir(OLE_SRC / "stg/h", PATCHED_DIR / "stg_h", {"dir.hxx": dir_h})
-	stage_dir(OLE_SRC / "stg/props", PATCHED_DIR / "stg_props", {
-		"utils.hxx": prop_utils,
-		"propapi.cxx": prop_api,
-		"propstm.cxx": prop_stm,
-	})
-
-	# Patched dcomrem headers & sources
-	crossctx_h = (OLE_SRC / "com/dcomrem/crossctx.hxx").read_text(errors="replace")
-	crossctx_h = crossctx_h.replace(
-		"const IUnknown *&GetIdentity()     { return(_pServer); }",
-		"const IUnknown *&GetIdentity()     { return((const IUnknown *&)_pServer); }",
-	)
-	write_if_changed(INC_DIR / "crossctx.hxx", crossctx_h)
-
-	crossctx_c = (OLE_SRC / "com/dcomrem/crossctx.cxx").read_text(errors="replace")
-	crossctx_c = crossctx_c.replace("CRpcCall rpcClient(pUnk,", "CRpcCall rpcClient((const IUnknown *&)pUnk,")
-	crossctx_c = crossctx_c.replace("CRpcCall rpcCall (pUnk,", "CRpcCall rpcCall ((const IUnknown *&)pUnk,")
-	crossctx_c = crossctx_c.replace("CRpcCall rpcServer(pUnk,", "CRpcCall rpcServer((const IUnknown *&)pUnk,")
-	crossctx_c = crossctx_c.replace("    for (ULONG i=0; i<cIFaces; i++)", "    ULONG i;\n    for (i=0; i<cIFaces; i++)")
-
-	callctrl_c = (OLE_SRC / "com/dcomrem/callctrl.cxx").read_text(errors="replace")
-	callctrl_c = callctrl_c.replace("static dwSlowTimeFactor = 0;", "static DWORD dwSlowTimeFactor = 0;")
-
-	channelb_c = (OLE_SRC / "com/dcomrem/channelb.cxx").read_text(errors="replace")
-	channelb_c = channelb_c.replace(
-		"_destObj.SetComVersion(_pOXIDEntry->GetComVersion());",
-		"{ COMVERSION _cv = _pOXIDEntry->GetComVersion(); _destObj.SetComVersion(_cv); }",
-	)
-
-	events_c = (OLE_SRC / "com/dcomrem/events.cxx").read_text(errors="replace")
-	events_c = events_c.replace("friend static void _CreateLoggerHelper", "friend void _CreateLoggerHelper")
-
-	surract_c = (OLE_SRC / "com/dcomrem/surract.cxx").read_text(errors="replace")
-	for cname in ["PING_INTERVAL", "TIMEOUT_SERVICES", "TIMEOUT_SPINLOCK"]:
-		surract_c = surract_c.replace(f"static const {cname};", f"static const DWORD {cname};")
-		surract_c = surract_c.replace(f"const CSurrogateProcessActivator::{cname}", f"const DWORD CSurrogateProcessActivator::{cname}")
-
-	marshal_c = (OLE_SRC / "com/dcomrem/marshal.cxx").read_text(errors="replace")
-	marshal_c = marshal_c.replace("for (ULONG i=0; i<nElms; i++)", "ULONG i;\n                for (i=0; i<nElms; i++)")
-
-	remoteu_c = (OLE_SRC / "com/dcomrem/remoteu.cxx").read_text(errors="replace")
-	remoteu_c = remoteu_c.replace("for (j=0; i+j<cOid && j<cAlloc; j++)", "ULONG j;\n            for (j=0; i+j<cOid && j<cAlloc; j++)")
-
-	service_c = (OLE_SRC / "com/dcomrem/service.cxx").read_text(errors="replace")
-	service_c = service_c.replace("for (i=0; i<j; i++)", "for (ULONG i=0; i<j; i++)")
-
-	stage_dir(OLE_SRC / "com/dcomrem", PATCHED_DIR / "dcomrem", {
-		"stdid.hxx": stdid_h,
-		"crossctx.hxx": crossctx_h,
-		"crossctx.cxx": crossctx_c,
-		"callctrl.cxx": callctrl_c,
-		"channelb.cxx": channelb_c,
-		"events.cxx": events_c,
-		"surract.cxx": surract_c,
-		"marshal.cxx": marshal_c,
-		"remoteu.cxx": remoteu_c,
-		"service.cxx": service_c,
-	})
-
-	# Individual patched sources outside dcomrem
-	def patch_one(rel: str, repls: list[tuple[str, str]]) -> Path:
-		src = OLE_SRC / rel
-		txt = src.read_text(errors="replace")
-		for old, new in repls:
-			txt = txt.replace(old, new)
-		dst = PATCHED_DIR / "files" / rel
-		write_if_changed(dst, txt)
-		return dst
-
-	patch_one("actprops/propifs.cxx", [
-		("for (DWORD i=0; i < _cOpaqueData ; i++)", "DWORD i;\n        for (i=0; i < _cOpaqueData ; i++)"),
+	# Quoted includes in these directories must see their local patched headers.
+	layer = stage_component(BUILD_ROOT, XP_ROOT, "ole32", subtrees=[
+		"com/ole32/com/class", "com/ole32/com/dcomrem", "com/ole32/stg/h", "com/ole32/stg/props",
 	])
-	patch_one("actprops/actprops.cxx", [
-		("inline void ActivationProperties::AddSerializableIfs(", "void ActivationProperties::AddSerializableIfs("),
-	])
-	patch_one("com/moniker2/ccompmon.cxx", [
-		("m_fReduced = IsReduced(pmkFirst) && IsReduced(pmkRest);",
-		 "extern INTERNAL_(BOOL) IsReduced(LPMONIKER pmk);\n    m_fReduced = IsReduced(pmkFirst) && IsReduced(pmkRest);"),
-	])
-	patch_one("com/class/cspytbl.cxx", [
-		("for (ULONG j = 0; j < m_cEntries; j++)", "ULONG j;\n    for (j = 0; j < m_cEntries; j++)"),
-	])
-	patch_one("com/class/compobj.cxx", [
-		('#include "../dcomrem/crossctx.hxx"', '#include <crossctx.hxx>'),
-	])
-	patch_one("com/rot/crot.cxx", [
-		("for (ULONG i = 0; i < celt; i++)", "ULONG i;\n    for (i = 0; i < celt; i++)"),
-	])
-	patch_one("com/rot/access.cxx", [
-		("extern PSID psidMySid;", "PSID psidMySid = NULL;"),
-	])
-	patch_one("com/rot/getif.cxx", [
-		('extern "C" GetInterfaceFromWindowProp(', 'extern "C" HRESULT GetInterfaceFromWindowProp('),
-		("for (int i = 0; i < MAX_PROPERTIES; i++)", "int i;\n    for (i = 0; i < MAX_PROPERTIES; i++)"),
-	])
-	patch_one("com/objact/dllhost.cxx", [
-		("hr = CacheCreateThread( DLLHostThreadEntry, this );",
-		 "extern DWORD _stdcall DLLHostThreadEntry(void *param);\n                    hr = CacheCreateThread( DLLHostThreadEntry, this );"),
-	])
-	actvator_h = (OLE_SRC / "com/objact/actvator.hxx").read_text(errors="replace")
-	actvator_h = actvator_h.replace("STDMETHOD(GCOCallback)(", "HRESULT __stdcall GCOCallback(")
-	actvator_h = actvator_h.replace("STDMETHOD(CCICallback)(", "HRESULT __stdcall CCICallback(")
-	write_if_changed(INC_DIR / "actvator.hxx", actvator_h)
-
-	patch_one("com/objact/actvator.cxx", [
-		('#include "actvator.hxx"', '#include <actvator.hxx>'),
-		("ppOutActProperties, GCOCallback);", "ppOutActProperties, &CProcessActivator::GCOCallback);"),
-		("ppOutActProperties, CCICallback);", "ppOutActProperties, &CProcessActivator::CCICallback);"),
-		("CHECK_HRESULT(hrx86)", "CHECK_HRESULT(hrtmp)"),
-		("else if (SUCCEEDED(hrtmp)\n", "else if (SUCCEEDED(hrtmp))\n"),
-		("else if (SUCCEEDED(hrtmp)\r\n", "else if (SUCCEEDED(hrtmp))\r\n"),
-	])
-	patch_one("com/objact/dllcache.cxx", [
-		("for (k = 0; k < cCI; k++)", "for (ULONG k = 0; k < cCI; k++)"),
-	])
-	patch_one("com/catalog/catalog.cxx", [
-		("static void * __cdecl operator new(size_t cbAlloc, size_t cbExtra)",
-		 "inline void * __cdecl operator new(size_t cbAlloc, size_t cbExtra)"),
-	])
-	patch_one("com/catalog/services.cxx", [
-		("defined(_AMD64_)", "defined(_AMD64_) || defined(_PPC_)"),
-	])
-	patch_one("oleprx32/proxy/pipes.cxx", [
-		("PullStateFunc[1] = NbNaRgtRA1;", "PullStateFunc[1] = &CPipeProxy::NbNaRgtRA1;"),
-		("PullStateFunc[2] = NbaRltRA2;", "PullStateFunc[2] = &CPipeProxy::NbaRltRA2;"),
-		("PullStateFunc[3] = NbaRgtRA3;", "PullStateFunc[3] = &CPipeProxy::NbaRgtRA3;"),
-		("PullStateFunc[4] = baRltB4;", "PullStateFunc[4] = &CPipeProxy::baRltB4;"),
-		("PullStateFunc[5] = baRgtB5;", "PullStateFunc[5] = &CPipeProxy::baRgtB5;"),
-		("PullStateFunc[6] = PullDone6;", "PullStateFunc[6] = &CPipeProxy::PullDone6;"),
-		("PushStateFunc[1] = NbNf1;", "PushStateFunc[1] = &CPipeProxy::NbNf1;"),
-		("PushStateFunc[2] = bfPgtF2;", "PushStateFunc[2] = &CPipeProxy::bfPgtF2;"),
-		("PushStateFunc[3] = bfPltF3;", "PushStateFunc[3] = &CPipeProxy::bfPltF3;"),
-		("PushStateFunc[4] = bPSz4;", "PushStateFunc[4] = &CPipeProxy::bPSz4;"),
-		("PushStateFunc[5] = PushDone5;", "PushStateFunc[5] = &CPipeProxy::PushDone5;"),
-	])
-	patch_one("com/dde/client/cnct_tbl.cxx", [
-		("for (DWORD i=0; i<m_cinfo; i++)", "DWORD i;\n    for (i=0; i<m_cinfo; i++)"),
-	])
-	patch_one("ole232/base/create.cpp", [
-		("for (ULONG c=0; c<ulNumFetched; c++)", "ULONG c;\n      for (c=0; c<ulNumFetched; c++)"),
-	])
-	patch_one("stg/exp/lock.cxx", [
-		("for (USHORT i = 0; i < CREADLOCKS; i++)", "USHORT i;\n        for (i = 0; i < CREADLOCKS; i++)"),
-	])
-	patch_one("stg/msf/dir.cxx", [
-		("for (DIRINDEX ipds = ipdsStart; ipds < _cdsTable; ipds++)", "DIRINDEX ipds;\n        for (ipds = ipdsStart; ipds < _cdsTable; ipds++)"),
-	])
-	patch_one("stg/msf/dl.cxx", [
-		("for (USHORT i = 0; i < CSECTPERBLOCK; i++)", "USHORT i;\n    for (i = 0; i < CSECTPERBLOCK; i++)"),
-		("for (ULONG i = 0;\n", "ULONG i;\n        for (i = 0;\n"),
-		("for (ULONG i = 0;\r\n", "ULONG i;\n        for (i = 0;\r\n"),
-		("for (i = pdlNew->_ulSize; i < _ulSize; i++)", "for (ULONG i = pdlNew->_ulSize; i < _ulSize; i++)"),
-		("for (i = pdlNew->_ulSize * CSECTPERBLOCK;", "for (ULONG i = pdlNew->_ulSize * CSECTPERBLOCK;"),
-		("for (MAXINDEXTYPE i = 0; i < ulMaxSize; i++)", "MAXINDEXTYPE i;\n            for (i = 0; i < ulMaxSize; i++)"),
-		("for (ULONG i = 0; i < cSect; i++)", "ULONG i;\n    for (i = 0; i < cSect; i++)"),
-	])
-	patch_one("stg/msf/difat.cxx", [
-		("for (FSINDEX i = 0; i < _pmsParent->GetHeader()->GetDifLength(); i++)",
-		 "FSINDEX i;\n    for (i = 0; i < _pmsParent->GetHeader()->GetDifLength(); i++)"),
-		("for (i = 0; i < _pmsParent->GetHeader()->GetFatLength(); i++)",
-		 "for (FSINDEX i = 0; i < _pmsParent->GetHeader()->GetFatLength(); i++)"),
-	])
+	shared = stage_component(BUILD_ROOT, XP_ROOT, "com-headers")
+	for name in ("ndr64types.h", "comdef.h"):
+		publish(shared / "public/sdk/inc" / name, INC_DIR / name)
+	for name in ("except.hxx", "sem32.hxx"):
+		publish(layer / "public/sdk/inc" / name, INC_DIR / name)
+	ole = layer / "com/ole32"
+	for header in (
+		"ih/getif.hxx", "stg/h/dir.hxx", "stg/props/utils.hxx",
+		"com/dcomrem/stdid.hxx", "com/dcomrem/crossctx.hxx", "com/objact/actvator.hxx",
+	):
+		publish(ole / header, INC_DIR / Path(header).name)
 
 	# Forwarding headers for mixed-case includes on Linux
 	fwd = INC_DIR / "fwd"
@@ -864,17 +630,17 @@ def stage_overlays() -> Path:
 		glines.append(f"__declspec(selectany) extern const GUID {nm} = {{ 0x{d1:08x}, 0x{d2:04x}, 0x{d3:04x}, {{ {b} }} }};")
 	write_if_changed(GEN_LOCAL_DIR / "ole_guids.c", "\n".join(glines) + "\n")
 
-	return pub_def
+	return pub_def, ole
 
 
 def build(clean: bool, jobs: int) -> None:
 	if clean:
-		for p in [OBJ_DIR, GEN_LOCAL_DIR, PATCHED_DIR, INC_DIR]:
+		for p in [OBJ_DIR, GEN_LOCAL_DIR]:
 			if p.exists():
 				shutil.rmtree(p)
 
 	generate_idls()
-	def_file = stage_overlays()
+	def_file, ole = stage_overlays()
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
 
 	base_inc = [
@@ -887,7 +653,7 @@ def build(clean: bool, jobs: int) -> None:
 		f"-I{OLE_SRC / 'common/daytona'}",
 		f"-I{OLE_SRC / 'cs/inc'}",
 		f"-I{OLE_SRC / 'com/inc'}",
-		f"-I{PATCHED_DIR / 'dcomrem'}",
+		f"-I{ole / 'com/dcomrem'}",
 		f"-I{OLE_SRC / 'com/dcomrem'}",
 		f"-I{OLE_SRC / 'com/objact'}",
 		f"-I{OLE_SRC / 'com/rot'}",
@@ -907,13 +673,13 @@ def build(clean: bool, jobs: int) -> None:
 		f"-I{OLE_SRC / 'ole232/clipbrd'}",
 		f"-I{OLE_SRC / 'ole232/drag'}",
 		f"-I{OLE_SRC / 'ole232/util'}",
-		f"-I{PATCHED_DIR / 'stg_h'}",
+		f"-I{ole / 'stg/h'}",
 		f"-I{OLE_SRC / 'stg/h'}",
 		f"-I{OLE_SRC / 'stg/common'}",
 		f"-I{OLE_SRC / 'stg/exp'}",
 		f"-I{OLE_SRC / 'stg/docfile'}",
 		f"-I{OLE_SRC / 'stg/msf'}",
-		f"-I{PATCHED_DIR / 'stg_props'}",
+		f"-I{ole / 'stg/props'}",
 		f"-I{OLE_SRC / 'stg/props'}",
 		f"-I{OLE_SRC / 'stg/props/h'}",
 		f"-I{OLE_SRC / 'stg/async/docfile'}",
@@ -962,8 +728,8 @@ def build(clean: bool, jobs: int) -> None:
 	cxx_flags = base_flags + CXX_ONLY_FLAGS
 	prx_c_flags = [f"-I{OLE_SRC / 'oleprx32/proxy'}", f"-I{OLE_SRC / 'oleprx32/proxy/daytona'}"] + c_flags + ["-DENTRY_PREFIX=Prx", "-DPROXY_CLSID=CLSID_PSOlePrx32", "-DREGISTER_PROXY_DLL"]
 	prx_cxx_flags = [f"-I{OLE_SRC / 'oleprx32/proxy'}", f"-I{OLE_SRC / 'oleprx32/proxy/daytona'}"] + cxx_flags + ["-DENTRY_PREFIX=Prx", "-DPROXY_CLSID=CLSID_PSOlePrx32", "-DREGISTER_PROXY_DLL"]
-	stg_c_flags = [f"-I{INC_DIR}", f"-I{INC_DIR / 'fwd'}", f"-I{PATCHED_DIR / 'stg_h'}", f"-I{OLE_SRC / 'stg/h'}", f"-I{OLE_SRC / 'stg/common'}", f"-I{PATCHED_DIR / 'stg_props'}", f"-I{OLE_SRC / 'stg/props/h'}", f"-I{OLE_SRC / 'stg/exp'}"] + c_flags
-	stg_cxx_flags = [f"-I{INC_DIR}", f"-I{INC_DIR / 'fwd'}", f"-I{PATCHED_DIR / 'stg_h'}", f"-I{OLE_SRC / 'stg/h'}", f"-I{OLE_SRC / 'stg/common'}", f"-I{PATCHED_DIR / 'stg_props'}", f"-I{OLE_SRC / 'stg/props/h'}", f"-I{OLE_SRC / 'stg/exp'}"] + cxx_flags
+	stg_c_flags = [f"-I{INC_DIR}", f"-I{INC_DIR / 'fwd'}", f"-I{ole / 'stg/h'}", f"-I{OLE_SRC / 'stg/h'}", f"-I{OLE_SRC / 'stg/common'}", f"-I{ole / 'stg/props'}", f"-I{OLE_SRC / 'stg/props/h'}", f"-I{OLE_SRC / 'stg/exp'}"] + c_flags
+	stg_cxx_flags = [f"-I{INC_DIR}", f"-I{INC_DIR / 'fwd'}", f"-I{ole / 'stg/h'}", f"-I{OLE_SRC / 'stg/h'}", f"-I{OLE_SRC / 'stg/common'}", f"-I{ole / 'stg/props'}", f"-I{OLE_SRC / 'stg/props/h'}", f"-I{OLE_SRC / 'stg/exp'}"] + cxx_flags
 
 	rc_flags = [
 		"/c", "1252",
@@ -979,6 +745,7 @@ def build(clean: bool, jobs: int) -> None:
 		f"/I{XP_ROOT / 'public/ddk/inc'}",
 	]
 
+	layout = esc(str(OUT_DIR / "components/ole32.layers"))
 	ninja = [
 		"ninja_required_version = 1.5",
 		f"cc = {CLANG}",
@@ -1042,18 +809,10 @@ def build(clean: bool, jobs: int) -> None:
 			actual = src
 			if src.parent == IDL_GEN_DIR and (PATCHED_DIR / "idl" / src.name).exists():
 				actual = PATCHED_DIR / "idl" / src.name
-			elif src.parent == OLE_SRC / "com/dcomrem":
-				actual = PATCHED_DIR / "dcomrem" / src.name
-			elif src.parent == OLE_SRC / "stg/props":
-				actual = PATCHED_DIR / "stg_props" / src.name
-			else:
-				try:
-					rel_p = src.relative_to(OLE_SRC)
-					cand_p = PATCHED_DIR / "files" / rel_p
-					if cand_p.exists():
-						actual = cand_p
-				except ValueError:
-					pass
+			elif src.is_relative_to(OLE_SRC):
+				candidate = ole / src.relative_to(OLE_SRC)
+				if candidate.is_file():
+					actual = candidate
 			is_c = actual.suffix.lower() == ".c"
 			if tag == "oleprx32":
 				rule = "prxc" if is_c else "prxcxx"
@@ -1063,7 +822,7 @@ def build(clean: bool, jobs: int) -> None:
 				rule = "cc" if is_c else "cxx"
 			obj = OBJ_DIR / f"{tag}_{actual.stem.lower()}.obj"
 			objs.append(obj)
-			ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(actual))}")
+			ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(actual))} | {layout}")
 			ninja.append(f"  extra = {extra_inc}")
 
 	# Extra common files skipped by conditional blocks in sources.inc
@@ -1077,7 +836,7 @@ def build(clean: bool, jobs: int) -> None:
 	for src_p, name_tag, rule, xtra in extra_units:
 		obj = OBJ_DIR / f"{name_tag}.obj"
 		objs.append(obj)
-		ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(src_p))}")
+		ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(src_p))} | {layout}")
 		ninja.append(f"  extra = {xtra}")
 
 	res_file = OBJ_DIR / "ole32.res"

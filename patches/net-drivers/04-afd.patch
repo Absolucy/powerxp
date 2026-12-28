@@ -1,0 +1,53 @@
+Use addressable pointer expressions in the AFD driver.
+
+diff --git a/net/sockets/winsock2/wsp/afdsys/blkconn.c b/net/sockets/winsock2/wsp/afdsys/blkconn.c
+index b1df11f5082dd7424ed2938659d67f1c7d719bd6..216da93029e3ffb91e3d637c7af851720aea012d 100644
+--- a/net/sockets/winsock2/wsp/afdsys/blkconn.c
++++ b/net/sockets/winsock2/wsp/afdsys/blkconn.c
+@@ -987,7 +987,7 @@ AfdFreeConnectionResources (
+     if ( connection->RemoteAddress != NULL ) {
+         AFD_RETURN_REMOTE_ADDRESS (
+             connection->RemoteAddress,
+-            connection->RemoteAddressLength,
++            connection->RemoteAddressLength
+             );
+         connection->RemoteAddress = NULL;
+     }
+diff --git a/net/sockets/winsock2/wsp/afdsys/init.c b/net/sockets/winsock2/wsp/afdsys/init.c
+index 2a1a2421cf1ec187e871e2c656a9a8e0c03b3b40..37579078341eafc80537713af9982366fb7e0017 100644
+--- a/net/sockets/winsock2/wsp/afdsys/init.c
++++ b/net/sockets/winsock2/wsp/afdsys/init.c
+@@ -184,6 +184,7 @@ Return Value:
+     ULONG   size;
+ 
+     PAGED_CODE( );
++    HalDisplayString((PUCHAR)"[afd] ready\n");
+ 
+     //
+     // Create the device object.  (IoCreateDevice zeroes the memory
+diff --git a/net/sockets/winsock2/wsp/afdsys/recvdg.c b/net/sockets/winsock2/wsp/afdsys/recvdg.c
+index 6e8b66ae6b8292fb59509282a59147efee96b2ee..be6e705f581eb164d06a737c9a02e3e49e1391a8 100644
+--- a/net/sockets/winsock2/wsp/afdsys/recvdg.c
++++ b/net/sockets/winsock2/wsp/afdsys/recvdg.c
+@@ -1805,7 +1805,7 @@ Return Value:
+     // it as part of the AFD buffer.
+     //
+ 
+-    DEREFERENCE_ENDPOINT (endpoint,);
++    DEREFERENCE_ENDPOINT (endpoint);
+ 
+     return STATUS_MORE_PROCESSING_REQUIRED;
+ 
+diff --git a/net/sockets/winsock2/wsp/afdsys/tpackets.c b/net/sockets/winsock2/wsp/afdsys/tpackets.c
+index 0b60df66c06685507c42f40d591fad262607a07e..4381e4eb3c86c98fdbb8feed54f8720748ee740c 100644
+--- a/net/sockets/winsock2/wsp/afdsys/tpackets.c
++++ b/net/sockets/winsock2/wsp/afdsys/tpackets.c
+@@ -2030,7 +2030,7 @@ Return Value:
+             //
+             // Advance app's buffer pointer
+             //
+-            ((PUCHAR)pel->Buffer) += length;
++            pel->Buffer = (PVOID)((PUCHAR)pel->Buffer + length);
+ 
+         }
+         else {

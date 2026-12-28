@@ -1,0 +1,60 @@
+diff --git a/shell/comctl32/v6/commctrl.c b/shell/comctl32/v6/commctrl.c
+index 41341023c14e5e4962d413ca2c8ad5a001160c63..ab966f3034310aff37c560cd48d28103fddf722c 100644
+--- a/shell/comctl32/v6/commctrl.c
++++ b/shell/comctl32/v6/commctrl.c
+@@ -57,10 +57,10 @@ DECLARE_DELAYED_FUNC(HIMC, ImmAssociateContext, (HWND hwnd, HIMC himc), (hwnd, h
+ DECLARE_DELAYED_FUNC(BOOL, ImmReleaseContext, (HWND hwnd, HIMC himc), (hwnd, himc));
+ DECLARE_DELAYED_FUNC(HIMC, ImmGetContext, (HWND hwnd), (hwnd));
+ DECLARE_DELAYED_FUNC(LONG, ImmGetCompositionStringA, (HIMC himc, DWORD dw1, LPVOID p1, DWORD dw2), (himc, dw1, p1, dw2) );
+-DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringA, (HIMC himc, DWORD dw1, LPCVOID p1, DWORD dw2, LPCVOID p2, DWORD dw3), (himc, dw1, p1, dw2, p2, dw3));
++DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringA, (HIMC himc, DWORD dw1, LPVOID p1, DWORD dw2, LPVOID p2, DWORD dw3), (himc, dw1, p1, dw2, p2, dw3));
+ #ifndef UNICODE_WIN9x
+ DECLARE_DELAYED_FUNC(LONG, ImmGetCompositionStringW, (HIMC himc, DWORD dw1, LPVOID p1, DWORD dw2), (himc, dw1, p1, dw2) );
+-DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringW, (HIMC himc, DWORD dw1, LPCVOID p1, DWORD dw2, LPCVOID p2, DWORD dw3), (himc, dw1, p1, dw2, p2, dw3));
++DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringW, (HIMC himc, DWORD dw1, LPVOID p1, DWORD dw2, LPVOID p2, DWORD dw3), (himc, dw1, p1, dw2, p2, dw3));
+ #endif
+ DECLARE_DELAYED_FUNC(BOOL, ImmSetCandidateWindow, (HIMC himc, LPCANDIDATEFORM pcf), (himc, pcf));
+ DECLARE_DELAYED_FUNC(HIMC, ImmCreateContext, (void), ());
+diff --git a/shell/comctl32/v6/edit.c b/shell/comctl32/v6/edit.c
+index 8dce194323a4cf8b8a0a2589c25f0d24483e9301..13d5b11caa1d7a8f111a14a59307a0d339dd7351 100644
+--- a/shell/comctl32/v6/edit.c
++++ b/shell/comctl32/v6/edit.c
+@@ -3732,7 +3732,7 @@ LRESULT Edit_HideBalloonTipHandler(PED ped)
+ 
+ 
+ //---------------------------------------------------------------------------//
+-__inline LRESULT Edit_ShowBalloonTipWrap(HWND hwnd, DWORD dwTitleId, DWORD dwMsgId, DWORD dwIconId)
++LRESULT Edit_ShowBalloonTipWrap(HWND hwnd, DWORD dwTitleId, DWORD dwMsgId, DWORD dwIconId)
+ {
+     WCHAR szTitle[56];
+     WCHAR szMsg[MAX_PATH];
+diff --git a/shell/comctl32/v6/listbox_ctl1.c b/shell/comctl32/v6/listbox_ctl1.c
+index 7642599fdefa7b02a0f3d7463583067c11528b17..a5c9835823f62803746320e6004082c643d9df41 100644
+--- a/shell/comctl32/v6/listbox_ctl1.c
++++ b/shell/comctl32/v6/listbox_ctl1.c
+@@ -352,7 +352,7 @@ INT ListBox_GetTextHandler(PLBIV plb, BOOL fLengthOnly, BOOL fAnsi, INT index, L
+                 //
+                 cchText--;
+ #else
+-                WCSToMB(lpItemText, cchText+1, &((LPSTR)lpbuffer), cchText+1, FALSE);
++                { LPSTR lpBufA = (LPSTR)lpbuffer; WCSToMB(lpItemText, cchText+1, &lpBufA, cchText+1, FALSE); }
+ #endif // FE_SB
+ 
+             } 
+diff --git a/shell/comctl32/v6/prpage.c b/shell/comctl32/v6/prpage.c
+index 58f21e80003c1c3dd61a551369aa1e9f22f667e5..7cc187b627323d84f3a743ba5dfd51149d99b7eb 100644
+--- a/shell/comctl32/v6/prpage.c
++++ b/shell/comctl32/v6/prpage.c
+@@ -292,10 +292,10 @@ UseTemplate:
+                     {
+                         // skip the title string
+                         pszT += (_Rstrlen((LPTSTR)pszT)+1) * sizeof(RESCHAR);
+-                        ppi->pfd.PointSize = *((short *)pszT)++;
++                        ppi->pfd.PointSize = *(short *)pszT; pszT += sizeof(short);
+                         if (ppi->bDialogEx)
+                         {
+-                            ((short *)pszT)++; // skip weight as we always use FW_NORMAL w/ DS_3DLOOK
++                            pszT += sizeof(short); // skip weight as we always use FW_NORMAL w/ DS_3DLOOK
+                             ppi->pfd.bItalic  = *(BYTE *)pszT++;
+                             ppi->pfd.iCharset = *(BYTE *)pszT++;
+                         }

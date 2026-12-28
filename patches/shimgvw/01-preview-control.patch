@@ -1,0 +1,15 @@
+Pass a typed null interface ID to the ATL preview control template.
+
+diff --git a/shell/ext/shimgvw/prevctrl.h b/shell/ext/shimgvw/prevctrl.h
+index 4e32776352bfa8ffa962198d01947719ffc10172..6b878b071434a3042ed6daf4c0ba0b621674abbf 100644
+--- a/shell/ext/shimgvw/prevctrl.h
++++ b/shell/ext/shimgvw/prevctrl.h
+@@ -17,7 +17,7 @@ class ATL_NO_VTABLE CPreview :
+         public CComControl<CPreview>,
+         public CStockPropImpl<CPreview, IPreview2, &IID_IPreview2, &LIBID_PREVIEWLib>,
+         public CStockPropImpl<CPreview, IPreview3, &IID_IPreview3, &LIBID_PREVIEWLib>,
+-        public IProvideClassInfo2Impl<&CLSID_Preview, NULL, &LIBID_PREVIEWLib>,
++        public IProvideClassInfo2Impl<&CLSID_Preview, (const IID*)NULL, &LIBID_PREVIEWLib>,
+         public IPersistPropertyBagImpl<CPreview>,           // So we can read <PARAM>'s from our object tag
+         public IPersistStorageImpl<CPreview>,               // required for Embeddable objects
+         public IOleObjectImpl<CPreview>,                    // required for Embeddable objects

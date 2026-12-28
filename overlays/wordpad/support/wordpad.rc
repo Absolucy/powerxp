@@ -1,0 +1,44 @@
+#include <windows.h>
+#include <ntverp.h>
+#include "wordpad.h"
+
+#define VER_FILETYPE              VFT_APP
+#define VER_FILESUBTYPE           VFT2_UNKNOWN
+#define VER_FILEDESCRIPTION_STR   "Windows WordPad"
+#define VER_INTERNALNAME_STR      "wordpad"
+#define VER_ORIGINALFILENAME_STR  "wordpad.exe"
+#include "common.ver"
+
+1 24 "wordpad.manifest"
+
+MAINACCELTABLE ACCELERATORS
+BEGIN
+    "1",          ID_BACK_1,          VIRTKEY, CONTROL
+    "2",          ID_BACK_2,          VIRTKEY, CONTROL
+    VK_F3,        ID_FIND_NEXT,       VIRTKEY
+    "L",          ID_ALIGN_LEFT,      VIRTKEY, CONTROL
+    "E",          ID_ALIGN_CENTER,    VIRTKEY, CONTROL
+    "R",          ID_ALIGN_RIGHT,     VIRTKEY, CONTROL
+    "F",          ID_FIND,            VIRTKEY, CONTROL
+    "H",          ID_REPLACE,         VIRTKEY, CONTROL
+    "A",          ID_EDIT_SELECTALL,  VIRTKEY, CONTROL
+    "X",          ID_EDIT_CUT,        VIRTKEY, CONTROL
+    "C",          ID_EDIT_COPY,       VIRTKEY, CONTROL
+    "Z",          ID_EDIT_UNDO,       VIRTKEY, CONTROL
+    "Y",          ID_EDIT_REDO,       VIRTKEY, CONTROL
+    "B",          ID_FORMAT_BOLD,     VIRTKEY, CONTROL
+    "I",          ID_FORMAT_ITALIC,   VIRTKEY, CONTROL
+    "U",          ID_FORMAT_UNDERLINE,VIRTKEY, CONTROL
+    "N",          ID_FILE_NEW,        VIRTKEY, CONTROL
+    "O",          ID_FILE_OPEN,       VIRTKEY, CONTROL
+    "S",          ID_FILE_SAVE,       VIRTKEY, CONTROL
+    "P",          ID_PRINT,           VIRTKEY, CONTROL
+END
+
+IDB_TOOLBAR   BITMAP "res/toolbar.bmp"
+IDB_FORMATBAR BITMAP "res/formatbar.bmp"
+IDI_WORDPAD   ICON   "res/wordpad.ico"
+IDI_RTFDOC    ICON   "res/document.ico"
+IDC_ZOOM      CURSOR "res/zoom.cur"
+
+#include "lang/en-US.rc"

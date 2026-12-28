@@ -1,0 +1,73 @@
+Allow CSRSS to start without the window server in headless configurations.
+
+diff --git a/base/subsys/csr/server/apireqst.c b/base/subsys/csr/server/apireqst.c
+index e6c7ae5abba2f58affd477f70be7082bf3570e26..66354eaa6fb756f7f7cea7899faf154b5210727f 100644
+--- a/base/subsys/csr/server/apireqst.c
++++ b/base/subsys/csr/server/apireqst.c
+@@ -196,21 +196,22 @@ CsrApiRequestThread(
+     // Try to connect to USER.
+     //
+ 
+-    while (!CsrConnectToUser()) {
+-        LARGE_INTEGER TimeOut;
+-
+-        //
+-        // The connect failed.  The best thing to do is sleep for
+-        // 30 seconds and retry the connect.  Clear the
+-        // initialized bit in the TEB so the retry can
+-        // succeed.
+-        //
+-
+-        Teb->Win32ClientInfo[0] = 0;
+-        TimeOut.QuadPart = Int32x32To64(30000, -10000);
+-        NtDelayExecution(FALSE, &TimeOut);
++    if (CsrLoadedServerDll[3] != NULL) {
++        while (!CsrConnectToUser()) {
++            LARGE_INTEGER TimeOut;
++            Teb->Win32ClientInfo[0] = 0;
++            TimeOut.QuadPart = Int32x32To64(30000, -10000);
++            NtDelayExecution(FALSE, &TimeOut);
++        }
++        MyThread = Teb->CsrClientThread;
++    } else {
++        AcquireProcessStructureLock();
++        MyThread = CsrLocateThreadInProcess(NULL, &Teb->ClientId);
++        ReleaseProcessStructureLock();
++        if (MyThread) {
++            Teb->CsrClientThread = MyThread;
++        }
+     }
+-    MyThread = Teb->CsrClientThread;
+ 
+     if ( Parameter ) {
+         Status = NtSetEvent((HANDLE)Parameter,NULL);
+diff --git a/base/subsys/csr/server/srvinit.c b/base/subsys/csr/server/srvinit.c
+index 3b61461bc73f7b7a7084aae76f2225623734fe94..2763ce5590330eeb917a32b991242bc4ca47ce99 100644
+--- a/base/subsys/csr/server/srvinit.c
++++ b/base/subsys/csr/server/srvinit.c
+@@ -191,6 +191,11 @@ CsrServerInitialization(
+     //
+ 
+     Status = CsrParseServerCommandLine( argc, argv );
++    if (NT_SUCCESS(Status) && CsrLoadedServerDll[3] == NULL) {
++        UNICODE_STRING k32 = RTL_CONSTANT_STRING(L"kernel32.dll");
++        PVOID hK32 = NULL;
++        LdrLoadDll(NULL, NULL, &k32, &hK32);
++    }
+     ASSERT( NT_SUCCESS( Status ) || bIsRemoteSession );
+     if (!NT_SUCCESS( Status )) {
+                 return Status;
+diff --git a/base/subsys/csr/server/srvloadr.c b/base/subsys/csr/server/srvloadr.c
+index ce7c0789b94d0305d84142f7551c6271b21510f2..5b63184ce122208439f2e2ae7bd96ee28e25f6bb 100644
+--- a/base/subsys/csr/server/srvloadr.c
++++ b/base/subsys/csr/server/srvloadr.c
+@@ -283,6 +283,9 @@ CsrSrvClientConnect(
+         }
+ 
+     if (CsrLoadedServerDll[ a->ServerDllIndex ] == NULL) {
++        if (a->ServerDllIndex == 2) {
++            return( (ULONG)STATUS_SUCCESS );
++        }
+         return( (ULONG)STATUS_INVALID_PARAMETER );
+         }
+ 

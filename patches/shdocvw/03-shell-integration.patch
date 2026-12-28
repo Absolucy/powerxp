@@ -1,0 +1,333 @@
+diff --git a/shell/shdocvw/cdfview/copyhook.cpp b/shell/shdocvw/cdfview/copyhook.cpp
+index ae10c729806e357d768dbf135686ce4ab20b1857..59f0194ae7e62173a67d66cb73ac2330065394e8 100644
+--- a/shell/shdocvw/cdfview/copyhook.cpp
++++ b/shell/shdocvw/cdfview/copyhook.cpp
+@@ -198,7 +198,7 @@ UINT CCDFCopyHook::CopyCallback(
+ }
+ 
+ 
+-CCDFCopyHook::IsSubscriptionFolder(LPCTSTR pszPath)
++BOOL CCDFCopyHook::IsSubscriptionFolder(LPCTSTR pszPath)
+ {
+     TCHAR szSubsPath[MAX_PATH] = {0};
+     DWORD dwSize = SIZEOF(szSubsPath);
+diff --git a/shell/shdocvw/hist/chcommon.cpp b/shell/shdocvw/hist/chcommon.cpp
+index 619ec96c9c4ddce79bc109b68be36b0064ed7501..8fb808ada29487f0e4b6df253f28952145ed5380 100644
+--- a/shell/shdocvw/hist/chcommon.cpp
++++ b/shell/shdocvw/hist/chcommon.cpp
+@@ -385,7 +385,7 @@ HRESULT AlignPidlArray(LPCITEMIDLIST* apidl, int cidl, LPCITEMIDLIST** papidl,
+ 
+         if (apidlTemp)
+         {
+-            for (i = 0; i < cidl && SUCCEEDED(hr); i++)
++            for (UINT i = 0; i < cidl && SUCCEEDED(hr); i++)
+             {
+                 apidlTemp[i] = ILClone(apidl[i]);
+ 
+diff --git a/shell/shdocvw/iedde.cpp b/shell/shdocvw/iedde.cpp
+index e19c290637ff7211f13653f0ab02128de4e94417..296a92f2a79c9a5c16cbabfcfd124bf8129855e4 100644
+--- a/shell/shdocvw/iedde.cpp
++++ b/shell/shdocvw/iedde.cpp
+@@ -19,8 +19,8 @@ extern DWORD g_dwIEDDETrace;
+ #ifndef UNIX
+ 
+ #ifndef CCOVER
+-#define ENTERPROC()
+-#define EXITPROC()
++#define ENTERPROC(...)
++#define EXITPROC(...)
+ #else //CCOVER
+ 
+ // these are needed because of a bug in cl.exe which causes 
+diff --git a/shell/shdocvw/iedisp.cpp b/shell/shdocvw/iedisp.cpp
+index a7a0538132b44c066e724982060c9fa111c4ff2f..ab961c84df52e2604148b7a3ac082674d4c07a83 100644
+--- a/shell/shdocvw/iedisp.cpp
++++ b/shell/shdocvw/iedisp.cpp
+@@ -3037,7 +3037,7 @@ void FireEvent_NavigateComplete(IUnknown* punk, IWebBrowser2* pwb2, LPCITEMIDLIS
+                 //
+                 // This pseudo-BSTR is passed as a straight BSTR so doesn't need to be SysAllocString'ed.
+                 //
+-                DoInvokeParamHelper(punk, pcp1, NULL, NULL, dispid, 1, VT_BSTR, strPath );
++                DoInvokeParamHelper(punk, pcp1, NULL, NULL, dispid, 1, VT_BSTR, (BSTR)strPath );
+             }
+         }
+ 
+@@ -3354,7 +3354,7 @@ void FireEvent_BeforeNavigate(IUnknown* punk, HWND hwnd, IWebBrowser2* pwb2,
+         // call DoInvokeParam to package up these parameters and call
+         // IDispatch::Invoke on the container.
+         DoInvokeParamHelper(punk, pcpTopWBEvt1, pfProcessed,NULL, dispid, 6,
+-                     VT_BSTR, strPath, // URL
++                     VT_BSTR, (BSTR)strPath, // URL
+                      VT_I4, dwFlags,       // flags
+                      VT_BSTR, bstrFrameName,  // target frame name
+                      VT_VARIANT | VT_BYREF, &vaPostData,  // post data
+@@ -3690,7 +3690,7 @@ void FireEvent_NewWindow(IUnknown* punk, HWND hwnd,
+             // call DoInvokeParam to package up these parameters and call
+             // IDispatch::Invoke on the container.
+             DoInvokeParamHelper(punk, pccp, pfProcessed, NULL, dispid, 6,
+-                         VT_BSTR, strPath,      // URL
++                         VT_BSTR, (BSTR)strPath,      // URL
+                          VT_I4, dwFlags,       // flags
+                          VT_BSTR, bstrFrameName,  // target frame name
+                          VT_VARIANT | VT_BYREF, &vaPostData,  // post data
+@@ -3814,12 +3814,12 @@ void FireEvent_DoInvokeString(IExpDispSupport* peds, DISPID dispid, LPSTR psz)
+         {
+             if (pccp2)
+             {
+-                DoInvokeParamHelper( SAFECAST(peds, IUnknown*), pccp2, NULL, NULL, dispid, 1, VT_BSTR, strText );
++                DoInvokeParamHelper( SAFECAST(peds, IUnknown*), pccp2, NULL, NULL, dispid, 1, VT_BSTR, (BSTR)strText );
+             }
+ 
+             if (pccp1)
+             {
+-                DoInvokeParamHelper( SAFECAST(peds, IUnknown*), pccp1, NULL, NULL, dispid, 1, VT_BSTR, strText );
++                DoInvokeParamHelper( SAFECAST(peds, IUnknown*), pccp1, NULL, NULL, dispid, 1, VT_BSTR, (BSTR)strText );
+             }
+         }
+ 
+@@ -3855,12 +3855,12 @@ void FireEvent_DoInvokeStringW(IExpDispSupport* peds, DISPID dispid, LPWSTR psz)
+ 
+         if (pccp2)
+         {
+-            DoInvokeParamHelper( SAFECAST(peds, IUnknown*), pccp2, NULL, NULL, dispid, 1, VT_BSTR, strText );
++            DoInvokeParamHelper( SAFECAST(peds, IUnknown*), pccp2, NULL, NULL, dispid, 1, VT_BSTR, (BSTR)strText );
+         }
+ 
+         if (pccp1)
+         {
+-            DoInvokeParamHelper( SAFECAST(peds, IUnknown*), pccp1, NULL, NULL, dispid, 1, VT_BSTR, strText );
++            DoInvokeParamHelper( SAFECAST(peds, IUnknown*), pccp1, NULL, NULL, dispid, 1, VT_BSTR, (BSTR)strText );
+         }
+ 
+         if (pccp2)
+@@ -6190,7 +6190,7 @@ HRESULT CIEFrameAuto::COmWindow::IsWindowActivated()
+                                          IID_NULL,
+                                          LOCALE_USER_DEFAULT,
+                                          DISPATCH_PROPERTYGET,
+-                                         (DISPPARAMS *)&g_dispparamsNoArgs,
++                                         (DISPPARAMS *)&c_dispparamsNoArgs,
+                                          &va,
+                                          &excp,
+                                          NULL)) )
+@@ -7751,7 +7751,7 @@ BOOL CIEFrameAuto::COmWindow::IsDelegateComplete( )
+                                          IID_NULL,
+                                          LOCALE_USER_DEFAULT,
+                                          DISPATCH_PROPERTYGET,
+-                                         (DISPPARAMS *)&g_dispparamsNoArgs,
++                                         (DISPPARAMS *)&c_dispparamsNoArgs,
+                                          &va,
+                                          &excp,
+                                          NULL)) )
+diff --git a/shell/shdocvw/nsc.cpp b/shell/shdocvw/nsc.cpp
+index 13e72c8596b038ff5a0567424d41695ac2f8d248..9358bd416ec3419641cddd0a1cf1d68661747449 100644
+--- a/shell/shdocvw/nsc.cpp
++++ b/shell/shdocvw/nsc.cpp
+@@ -32,7 +32,7 @@
+ #define LOGOGAP 2   // all kinds of things 
+ #define DYITEM  17
+ #define DXYFRAMESEL 1                             
+-const DEFAULTORDERPOSITION = 32000;
++const int DEFAULTORDERPOSITION = 32000;
+ 
+ // HTML displays hard scripting errors if methods on automation interfaces
+ // return FAILED().  This macro will fix these.
+@@ -7239,7 +7239,8 @@ int _SCIDsFromNames(LPTSTR pszNames, int nSize, const SHCOLUMNID *apscid[])
+             pszTemp++;
+         }
+         
+-        for (int i = 0; i < ARRAYSIZE(s_Columns); i++)
++        int i;
++        for (i = 0; i < ARRAYSIZE(s_Columns); i++)
+         {
+             if (StrCmpI(pszNames, s_Columns[i].szName) == 0)
+             {
+diff --git a/shell/shdocvw/propstg.c b/shell/shdocvw/propstg.c
+index fc127b27628b898134eb5ea4743d2afebd070ed9..1d43c432497e038379c5f6abf5fcb78f06db4b58 100644
+--- a/shell/shdocvw/propstg.c
++++ b/shell/shdocvw/propstg.c
+@@ -3,6 +3,7 @@
+  */
+ 
+ 
++#include "../inc/util_fix_c.h"
+ #include "priv.h"
+ #include "propstg.h"
+ 
+diff --git a/shell/shdocvw/ratings.cpp b/shell/shdocvw/ratings.cpp
+index e50633721f4725a7498944ff3477c8fe2da5a6cd..1b0fb6651fc5406ad5b21d334da4f6584211bebe 100644
+--- a/shell/shdocvw/ratings.cpp
++++ b/shell/shdocvw/ratings.cpp
+@@ -67,7 +67,8 @@ void _RemovePicsQuery(DWORD dwSerial)
+     if (g_haQueries != NULL) {
+         UINT cQueries = DSA_GetItemCount(g_haQueries);
+         PicsQuery *pq = NULL;
+-        for (UINT i=0; i<cQueries; i++) {
++        UINT i;
++        for (i=0; i<cQueries; i++) {
+             pq = (PicsQuery *)DSA_GetItemPtr(g_haQueries, i);
+             if (pq != NULL && pq->dwSerial == dwSerial)
+                 break;
+@@ -95,7 +96,8 @@ BOOL _GetPicsQuery(DWORD dwSerial, PicsQuery *pOut)
+     
+     if (g_haQueries != NULL) {
+         UINT cQueries = DSA_GetItemCount(g_haQueries);
+-        for (UINT i=0; i<cQueries; i++) {
++        UINT i;
++        for (i=0; i<cQueries; i++) {
+             pq = (PicsQuery *)DSA_GetItemPtr(g_haQueries, i);
+             if (pq != NULL && pq->dwSerial == dwSerial)
+                 break;
+@@ -133,7 +135,8 @@ void _ReleasePicsQueries(void)
+     if (!--g_crefQueries) {
+         if (g_haQueries != NULL) {
+             UINT cQueries = DSA_GetItemCount(g_haQueries);
+-            for (UINT i=0; i<cQueries; i++) {
++            UINT i;
++        for (i=0; i<cQueries; i++) {
+                 PicsQuery *pq = (PicsQuery *)DSA_GetItemPtr(g_haQueries, i);
+                 if (pq != NULL && pq->lpvRatingDetails != NULL) {
+                     RatingFreeDetails(pq->lpvRatingDetails);
+@@ -165,7 +168,8 @@ BOOL _PostPicsMessage(DWORD dwSerial, HRESULT hr, LPVOID lpvRatingDetails)
+     if (g_haQueries != NULL) {
+         PicsQuery *pq = NULL;
+         UINT cQueries = DSA_GetItemCount(g_haQueries);
+-        for (UINT i=0; i<cQueries; i++) {
++        UINT i;
++        for (i=0; i<cQueries; i++) {
+             pq = (PicsQuery *)DSA_GetItemPtr(g_haQueries, i);
+             if (pq != NULL && pq->dwSerial == dwSerial)
+                 break;
+diff --git a/shell/shdocvw/shembed.cpp b/shell/shdocvw/shembed.cpp
+index 6dfda301115cbf8e8f9b0217a5d427bf0232a844..8d84bfb246dba17b85846ac4ac2e17ce8c50f036 100644
+--- a/shell/shdocvw/shembed.cpp
++++ b/shell/shdocvw/shembed.cpp
+@@ -809,7 +809,8 @@ void CShellEmbedding::_OnUIActivate(void)
+     }
+ 
+     // Find-out if one of our child window has the input focus.
+-    for (HWND hwndFocus = GetFocus();
++    HWND hwndFocus;
++    for (hwndFocus = GetFocus();
+          hwndFocus && hwndFocus!=_hwnd;
+          hwndFocus = GetParent(hwndFocus))
+     {}
+diff --git a/shell/shdocvw/shuioc.cpp b/shell/shdocvw/shuioc.cpp
+index 326d13046889cb51762326d1b152a9921bd21267..5cd5e7f63641f4758daae456aa49dc834b666a78 100644
+--- a/shell/shdocvw/shuioc.cpp
++++ b/shell/shdocvw/shuioc.cpp
+@@ -1518,7 +1518,7 @@ STDMETHODIMP CShellUIHelper::AutoScan
+         if (SUCCEEDED(hr))
+         {
+             LPWSTR pszTarget = (pvarTargetFrame && pvarTargetFrame->vt == VT_BSTR && pvarTargetFrame->bstrVal) ?
+-                                    pvarTargetFrame->bstrVal : L"_main";
++                                    pvarTargetFrame->bstrVal : (LPWSTR)L"_main";
+ 
+             hr = GetTargetFrame(_punkSite, pszTarget, &pwb2); // GetTargetFrame can return NULL pwb2 on S_OK (when bstrVal is "_blank")
+             if (!pwb2)
+diff --git a/shell/shdocvw/shvocx.cpp b/shell/shdocvw/shvocx.cpp
+index cf71024624ab8d62e0d883bbd44db9f2d750542c..135c607f6edb2c2558753e73a0bf6a56adc66289 100644
+--- a/shell/shdocvw/shvocx.cpp
++++ b/shell/shdocvw/shvocx.cpp
+@@ -5,7 +5,7 @@
+ #include "dvocx.h"
+ #include <hliface.h>
+ #include "shlguid.h"
+-#include "shvocx.h"
++#include <shvocx.h>
+ #include "winlist.h"
+ #include <mshtml.h>
+ #include "stdenum.h"
+@@ -1588,7 +1588,7 @@ HRESULT CWebBrowserOC::Load(IPropertyBag *pBag, IErrorLog *pErrorLog)
+ 
+     hr = S_OK;
+ 
+-    for (i = 0; i < ARRAYSIZE(g_boolprops); i++)
++    for (int i = 0; i < ARRAYSIZE(g_boolprops); i++)
+     {
+         if (SHPropertyBag_ReadBOOLDefRet(pBag, g_boolprops[i].pName, FALSE))
+             _fs.fFlags |= g_boolprops[i].flag;
+@@ -1702,7 +1702,7 @@ HRESULT CWebBrowserOC::Save(IPropertyBag *pBag, BOOL fClearDirty, BOOL fSaveAllP
+ 
+     // save all our _fs.fFlags (VT_BOOL) flags
+     var.vt = VT_BOOL;
+-    for (i = 0; i < ARRAYSIZE(g_boolprops); i++)
++    for (int i = 0; i < ARRAYSIZE(g_boolprops); i++)
+     {
+         var.boolVal = BOOL_TO_VARIANTBOOL(_fs.fFlags & g_boolprops[i].flag);
+         hres = pBag->Write(g_boolprops[i].pName, &var);
+@@ -1716,7 +1716,7 @@ HRESULT CWebBrowserOC::Save(IPropertyBag *pBag, BOOL fClearDirty, BOOL fSaveAllP
+ 
+     if (bGotView)
+     {
+-        SHPropertyBag_WriteGUID(pBag, L"ViewID", &(GUID)vid);
++        SHPropertyBag_WriteGUID(pBag, L"ViewID", &vid);
+     }
+ 
+     var.vt = VT_BSTR;
+diff --git a/shell/shdocvw/swindows.cpp b/shell/shdocvw/swindows.cpp
+index 62f6a2063ee12755f11dd6059593dc60bc621725..471d0ff106335a0d20c8734ed91ddde482dbfbb1 100644
+--- a/shell/shdocvw/swindows.cpp
++++ b/shell/shdocvw/swindows.cpp
+@@ -270,7 +270,8 @@ STDMETHODIMP CSDWindows::get_Count(long *plCount)
+     *plCount = 0;
+ 
+     ENTERCRITICAL;
+-    for (int i = DPA_GetPtrCount(m_hdpa) - 1; i >= 0; i--)
++    int i;
++    for (i = DPA_GetPtrCount(m_hdpa) - 1; i >= 0; i--)
+     {
+         WindowData* pwd = (WindowData*)DPA_FastGetPtr(m_hdpa, i);
+         if (pwd->hwnd)
+@@ -284,7 +285,8 @@ STDMETHODIMP CSDWindows::get_Count(long *plCount)
+ void CSDWindows::_DBDumpList(void)
+ {
+     ENTERCRITICAL;
+-    for (int i = DPA_GetPtrCount(m_hdpa) - 1; i >= 0; i--)
++    int i;
++    for (i = DPA_GetPtrCount(m_hdpa) - 1; i >= 0; i--)
+     {
+         TCHAR szClass[32];
+         WindowData* pwd = (WindowData*)DPA_FastGetPtr(m_hdpa, i);
+@@ -711,7 +713,8 @@ WindowData* CSDWindows::_FindItem(long lCookie)
+ 
+     ENTERCRITICAL;
+     
+-    for (int i = DPA_GetPtrCount(m_hdpa) - 1; i >= 0; i--)
++    int i;
++    for (i = DPA_GetPtrCount(m_hdpa) - 1; i >= 0; i--)
+     {
+         WindowData* pwd = (WindowData*)DPA_FastGetPtr(m_hdpa, i);
+         if (pwd->lCookie == lCookie)
+@@ -760,7 +763,8 @@ STDMETHODIMP CSDWindows::Revoke(long lCookie)
+ 
+     ENTERCRITICAL; // guards m_hdpa
+     
+-    for (int i = DPA_GetPtrCount(m_hdpa) - 1; i >= 0; i--)
++    int i;
++    for (i = DPA_GetPtrCount(m_hdpa) - 1; i >= 0; i--)
+     {
+         pwd = (WindowData*)DPA_FastGetPtr(m_hdpa, i);
+         if (pwd->lCookie == lCookie)
+diff --git a/shell/shdocvw/urlhist.cpp b/shell/shdocvw/urlhist.cpp
+index ee902855ad9d06b909564fab24b3992d384a65bc..4a3d47c7cc28efba7f125829c68b6a3d35ac5d51 100644
+--- a/shell/shdocvw/urlhist.cpp
++++ b/shell/shdocvw/urlhist.cpp
+@@ -450,7 +450,7 @@ CommitUrlCacheEntryBinary(
+                                 NULL, NULL);
+ }
+ 
+-GetUrlCacheEntryInfoBinary(
++BOOL GetUrlCacheEntryInfoBinary(
+     IN LPCWSTR lpszUrlName,
+     OUT LPINTERNET_CACHE_ENTRY_INFOW lpCacheEntryInfo,
+     IN OUT LPDWORD lpdwCacheEntryInfoBufferSize
+@@ -1273,7 +1273,8 @@ void CUrlHistory::s_RetrievePrefixedUrlInfo(
+ //
+ UINT lstrzlen(LPCTSTR pszz)
+ {
+-    for (LPCTSTR psz=pszz; *psz; psz += lstrlen(psz) + 1) ;
++    LPCTSTR psz;
++    for (psz=pszz; *psz; psz += lstrlen(psz) + 1) ;
+     return (unsigned int)(psz+1-pszz);
+ }
+ 

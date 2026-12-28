@@ -1,0 +1,252 @@
+Make declarations and callback signatures explicit in the Trident interfaces. Select the external scriptlet header instead of the generated header with the same name.
+
+diff --git a/inetcore/mshtml/src/core/include/assoc.hxx b/inetcore/mshtml/src/core/include/assoc.hxx
+index 6a1c6d4408856e86f051f39b3134d5cb63f3f418..1125da48469b2eaed75923b7a5f21a35af6e3bdb 100644
+--- a/inetcore/mshtml/src/core/include/assoc.hxx
++++ b/inetcore/mshtml/src/core/include/assoc.hxx
+@@ -633,7 +633,7 @@ public:
+         VTABLEDESC_OWNERENUM _owner;
+     };
+ 
+-    CPtrBagVTable const *_VTables[ ];
++    CPtrBagVTable const *_VTables[8];
+ };
+ 
+ #else
+diff --git a/inetcore/mshtml/src/core/include/buffer.hxx b/inetcore/mshtml/src/core/include/buffer.hxx
+index 4aad75a40400a9b92226f535c3a89a7b12e58e4d..03fdd7d71487a2bff6b50bc2f3d4b3db1c92ee22 100644
+--- a/inetcore/mshtml/src/core/include/buffer.hxx
++++ b/inetcore/mshtml/src/core/include/buffer.hxx
+@@ -45,7 +45,7 @@ public:
+     // It would be very nice to return a const LPTSTR (i.e. LPCTSTR)
+     // but that would require more changes in other files.
+     inline operator LPTSTR ( void ) const { return m_pszStringBuf; }
+-    inline Length( void ) const { return m_lStringLen; }
++    inline LONG Length( void ) const { return m_lStringLen; }
+ 
+ protected:
+     // Grows the buffer by iSize + granularity.
+diff --git a/inetcore/mshtml/src/other/include/frameweboc.hxx b/inetcore/mshtml/src/other/include/frameweboc.hxx
+index 6c35377f6d6e71a063c2f8a537c31220301b7650..ee15a927dd730f727f512d122e31777994b376af 100644
+--- a/inetcore/mshtml/src/other/include/frameweboc.hxx
++++ b/inetcore/mshtml/src/other/include/frameweboc.hxx
+@@ -1,3 +1,4 @@
++interface IHlinkBrowseContext;
+ //+---------------------------------------------------------------------------
+ //
+ //  Microsoft Trident
+diff --git a/inetcore/mshtml/src/site/base/element.hxx b/inetcore/mshtml/src/site/base/element.hxx
+index e8363153c4d98d14c7bff8e9e022f8f3d0be1916..e885ec90ae472bd6c9b0ac46fb23dbcfabc26d4b 100644
+--- a/inetcore/mshtml/src/site/base/element.hxx
++++ b/inetcore/mshtml/src/site/base/element.hxx
+@@ -4733,7 +4733,7 @@ CTreeNode::GetCascadedtextOverflow( FORMAT_CONTEXT FCPARAM )
+ }
+ 
+ // This flag is set if one of ancestors has any of the scroll bar properties set
+-CTreeNode::GetCascadedhasScrollbarColors( FORMAT_CONTEXT FCPARAM )
++inline BOOL CTreeNode::GetCascadedhasScrollbarColors( FORMAT_CONTEXT FCPARAM )
+ {
+     return  CTreeNode::GetParaFormat(FCPARAM)->_fHasScrollbarColors;
+ }
+diff --git a/inetcore/mshtml/src/site/base/formkrnl.hxx b/inetcore/mshtml/src/site/base/formkrnl.hxx
+index c53231ef9ee0dd980cf2f3ea3db30ed195f3d6af..6392ad7c2d971d7e33ca5e1bd18d53b9199f5583 100644
+--- a/inetcore/mshtml/src/site/base/formkrnl.hxx
++++ b/inetcore/mshtml/src/site/base/formkrnl.hxx
+@@ -71,7 +71,7 @@
+ 
+ #ifndef X_SCRPTLET_H_
+ #define X_SCRPTLET_H_
+-#include "scrptlet.h"
++#include <external/inc/scrptlet.h>
+ #endif
+ 
+ #ifndef X_SHEETS_HXX_
+@@ -986,29 +986,6 @@ public:
+ class CDocExtra
+ {
+ public:
+-    DECLARE_TEAROFF_TABLE(IMarqueeInfo)
+-    DECLARE_TEAROFF_TABLE(IServiceProvider)
+-    DECLARE_TEAROFF_TABLE(IPersistFile)
+-    DECLARE_TEAROFF_TABLE(IPersistMoniker)
+-    DECLARE_TEAROFF_TABLE(IMonikerProp)
+-    DECLARE_TEAROFF_TABLE(IPersistHistory)
+-    DECLARE_TEAROFF_TABLE(IHlinkTarget)
+-    DECLARE_TEAROFF_TABLE(DataSource)
+-    DECLARE_TEAROFF_TABLE(ITargetContainer)
+-    DECLARE_TEAROFF_TABLE(IShellPropSheetExt)
+-    DECLARE_TEAROFF_TABLE(IObjectSafety)
+-    DECLARE_TEAROFF_TABLE(ICustomDoc)
+-    DECLARE_TEAROFF_TABLE(IAuthenticate)
+-    DECLARE_TEAROFF_TABLE(IWindowForBindingUI)
+-    DECLARE_TEAROFF_TABLE(IMarkupServices2)
+-    DECLARE_TEAROFF_TABLE(IHighlightRenderingServices)
+-    DECLARE_TEAROFF_TABLE(IXMLGenericParse)
+-#if DBG == 1
+-    DECLARE_TEAROFF_TABLE(IEditDebugServices)
+-#endif
+-    DECLARE_TEAROFF_TABLE(IDisplayServices)
+-    DECLARE_TEAROFF_TABLE(IIMEServices)
+-    DECLARE_TEAROFF_TABLE(IPrivacyServices)
+ 
+     // Lookaside storage for elements
+ 
+@@ -1116,6 +1093,29 @@ public:
+     DECLARE_AGGREGATED_IUNKNOWN(CDoc)
+ 
+     DECLARE_PRIVATE_QI_FUNCS(CServer)
++    DECLARE_TEAROFF_TABLE(IMarqueeInfo)
++    DECLARE_TEAROFF_TABLE(IServiceProvider)
++    DECLARE_TEAROFF_TABLE(IPersistFile)
++    DECLARE_TEAROFF_TABLE(IPersistMoniker)
++    DECLARE_TEAROFF_TABLE(IMonikerProp)
++    DECLARE_TEAROFF_TABLE(IPersistHistory)
++    DECLARE_TEAROFF_TABLE(IHlinkTarget)
++    DECLARE_TEAROFF_TABLE(DataSource)
++    DECLARE_TEAROFF_TABLE(ITargetContainer)
++    DECLARE_TEAROFF_TABLE(IShellPropSheetExt)
++    DECLARE_TEAROFF_TABLE(IObjectSafety)
++    DECLARE_TEAROFF_TABLE(ICustomDoc)
++    DECLARE_TEAROFF_TABLE(IAuthenticate)
++    DECLARE_TEAROFF_TABLE(IWindowForBindingUI)
++    DECLARE_TEAROFF_TABLE(IMarkupServices2)
++    DECLARE_TEAROFF_TABLE(IHighlightRenderingServices)
++    DECLARE_TEAROFF_TABLE(IXMLGenericParse)
++#if DBG == 1
++    DECLARE_TEAROFF_TABLE(IEditDebugServices)
++#endif
++    DECLARE_TEAROFF_TABLE(IDisplayServices)
++    DECLARE_TEAROFF_TABLE(IIMEServices)
++    DECLARE_TEAROFF_TABLE(IPrivacyServices)
+ 
+     //+-----------------------------------------------------------------------
+     //
+diff --git a/inetcore/mshtml/src/site/base/markup.hxx b/inetcore/mshtml/src/site/base/markup.hxx
+index c8e3ceda9bc0b004d213ae2155d490b4d98c8a3a..d19db2a5b6e11df4242370be8bd348544a220290 100644
+--- a/inetcore/mshtml/src/site/base/markup.hxx
++++ b/inetcore/mshtml/src/site/base/markup.hxx
+@@ -1770,12 +1770,12 @@ public:
+ 	SwitchCodePage((CODEPAGE)pvArgs);
+ #pragma warning(default:4311)
+     }
+-    void                BubbleDownCodePage(CODEPAGE codepage) {BubbleDownAction(BubbleCP, ULongToPtr(codepage));};
++    void                BubbleDownCodePage(CODEPAGE codepage) {BubbleDownAction(&CMarkup::BubbleCP, ULongToPtr(codepage));};
+     void                BUGCALL BubbleCDCF(void *pvArgs) {ClearDefaultCharFormat();}
+-    void                BubbleDownClearDefaultCharFormat() {BubbleDownAction(BubbleCDCF, (void*)0);}
++    void                BubbleDownClearDefaultCharFormat() {BubbleDownAction(&CMarkup::BubbleCDCF, (void*)0);}
+ 
+     void                BUGCALL BubbleCTDF(void *pvArgs) {SET_EDIT_BIT(this, _fThemeDetermined, FALSE);}
+-    void                BubbleDownClearThemeDeterminedFlag() {BubbleDownAction(BubbleCTDF, (void*)0);}
++    void                BubbleDownClearThemeDeterminedFlag() {BubbleDownAction(&CMarkup::BubbleCTDF, (void*)0);}
+ 
+     HRESULT             SetDefaultCharFormatIndex(long icfDefault) { return SetAAdefaultCharFormatIndex(icfDefault); }
+     long                GetDefaultCharFormatIndex() { return GetAAdefaultCharFormatIndex(); }
+diff --git a/inetcore/mshtml/src/site/base/rootelem.hxx b/inetcore/mshtml/src/site/base/rootelem.hxx
+index 5a9b521662ac84de9d0c438ac56c68b38378d969..f63e4934c660eb98c63f3d14fd3b8caf4200b806 100644
+--- a/inetcore/mshtml/src/site/base/rootelem.hxx
++++ b/inetcore/mshtml/src/site/base/rootelem.hxx
+@@ -41,12 +41,7 @@ CMarkup::RootNode()
+     return _ptpFirst ? _ptpFirst->Branch() : NULL; 
+ }
+ 
+-inline CRootElement *     
+-CMarkup::Root()
+-{ 
+-    Assert( !_ptpFirst || _ptpFirst->IsBeginElementScope() );
+-    return _ptpFirst ? DYNCAST(CRootElement, _ptpFirst->Branch()->Element()) : NULL; 
+-}
++// CMarkup::Root() defined out-of-line in rootelem.cxx
+ 
+ #pragma INCMSG("--- End 'rootelem.hxx'")
+ #else
+diff --git a/inetcore/mshtml/src/site/download/jpglib6a/jmorecfg.h b/inetcore/mshtml/src/site/download/jpglib6a/jmorecfg.h
+index 5747ee5596d2ab1036fba8a68e41c01371744912..e82ac3f85a96b449d6fb45bb536750137f937109 100644
+--- a/inetcore/mshtml/src/site/download/jpglib6a/jmorecfg.h
++++ b/inetcore/mshtml/src/site/download/jpglib6a/jmorecfg.h
+@@ -159,7 +159,7 @@ typedef short INT16;
+ /* INT32 must hold at least signed 32-bit values. */
+ 
+ #if !defined(XMD_H)     /* X11/xmd.h correctly defines INT32 */
+-typedef long INT32;
++typedef int INT32;
+ #endif
+ #endif
+ 
+diff --git a/inetcore/mshtml/src/site/include/cfpf.hxx b/inetcore/mshtml/src/site/include/cfpf.hxx
+index 5c167c60a13c1890b5ae097dc7da65c6a9d2e91d..fbb1a5476bbfc44133360942801a255408c30365 100644
+--- a/inetcore/mshtml/src/site/include/cfpf.hxx
++++ b/inetcore/mshtml/src/site/include/cfpf.hxx
+@@ -702,7 +702,7 @@ public:
+ #define ISBORDERSIDECLRSETUNIQUE(bd,iSide) (bd->_bBorderColorsSetUnique & (1<<iSide))
+ #define SETBORDERSIDECLRUNIQUE(bd,iSide) (bd->_bBorderColorsSetUnique |= (1<<iSide));
+ 
+-#ifndef _WIN64
++#if !defined(_WIN64) && !defined(_M_PPC)
+ #pragma pack(push, 1)
+ #endif
+ class CBorderDefinition
+@@ -755,7 +755,7 @@ public:
+     // ***  class is used in CFancyFormat.                    ******
+     // *************************************************************
+ };
+-#ifndef _WIN64
++#if !defined(_WIN64) && !defined(_M_PPC)
+ #pragma pack(pop)
+ #endif
+ 
+diff --git a/inetcore/mshtml/src/site/ole/olesite.hxx b/inetcore/mshtml/src/site/ole/olesite.hxx
+index 375a62755da2767abffe454659fe920cb88bda41..c27267039b5be90c3c0d2ca6f0241fd48cb0ffae 100644
+--- a/inetcore/mshtml/src/site/ole/olesite.hxx
++++ b/inetcore/mshtml/src/site/ole/olesite.hxx
+@@ -360,8 +360,8 @@ public:
+     virtual HRESULT PostLoad() { return S_OK; }
+     
+     BOOL GetBoolPropertyOnObject(DISPID dispid);
+-    virtual IsEnabled() { return GetBoolPropertyOnObject(DISPID_ENABLED); }
+-    virtual IsValid() { return GetBoolPropertyOnObject(DISPID_VALID); }
++    virtual BOOL IsEnabled() { return GetBoolPropertyOnObject(DISPID_ENABLED); }
++    virtual BOOL IsValid() { return GetBoolPropertyOnObject(DISPID_VALID); }
+ 
+     HRESULT GetColors(CColorInfo *pCI);
+ 
+diff --git a/inetcore/mshtml/src/site/text/_font.h b/inetcore/mshtml/src/site/text/_font.h
+index 95d3b97aa059fcd85d4dcea8a891c401d704c567..ea4aad77b9920f766b44e47b050bd6806140fa6b 100644
+--- a/inetcore/mshtml/src/site/text/_font.h
++++ b/inetcore/mshtml/src/site/text/_font.h
+@@ -227,8 +227,8 @@ class CBaseCcs
+ {
+     friend class CFontCache;
+     friend class CCcs;
+-    friend CWidthCache::FillWidth( XHDC hdc, class CBaseCcs *, const TCHAR, LONG & );
+-    friend CWidthCache::PopulateFastWidthCache( XHDC hdc, CBaseCcs *, CDocInfo * );
++    friend BOOL CWidthCache::FillWidth( XHDC hdc, class CBaseCcs *, const TCHAR, LONG & );
++    friend BOOL CWidthCache::PopulateFastWidthCache( XHDC hdc, CBaseCcs *, CDocInfo * );
+ 
+ private:
+     SCRIPT_CACHE _sc;           // handle for Uniscribe (USP.DLL) script cache
+diff --git a/inetcore/mshtml/src/site/text/lsrender.hxx b/inetcore/mshtml/src/site/text/lsrender.hxx
+index 85ca23b34e6f1f8dbf42e61b6b430e08c9c13221..627fa7110a378424f8bc04a4c66f36effcf03774 100644
+--- a/inetcore/mshtml/src/site/text/lsrender.hxx
++++ b/inetcore/mshtml/src/site/text/lsrender.hxx
+@@ -295,7 +295,7 @@ VOID CLSRenderer::SkipCurLine(CLineCore *pli)
+     }
+ }
+ 
+-inline CLSRenderer::ShouldSkipThisRun(COneRun *por, LONG dupRun)
++inline BOOL CLSRenderer::ShouldSkipThisRun(COneRun *por, LONG dupRun)
+ {
+     BOOL fRet = FALSE;
+     if (   !_pLS->IsAdornment()
+diff --git a/inetcore/mshtml/src/site/view/view.hxx b/inetcore/mshtml/src/site/view/view.hxx
+index 3fe2ee05340ca2a5121e33ceb206f00f2a2bdac5..a16ad625fd994567cd52c6416c9714dddd2eab69 100644
+--- a/inetcore/mshtml/src/site/view/view.hxx
++++ b/inetcore/mshtml/src/site/view/view.hxx
+@@ -1443,7 +1443,7 @@ CView::HasDeferred() const
+             || _aryTransition.Size() != 0);
+ }
+ 
+-inline 
++inline BOOL
+ CView::HasDeferredTransition() const
+ {
+     return (_aryTransition.Size() != 0);

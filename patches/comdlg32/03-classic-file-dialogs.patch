@@ -1,0 +1,52 @@
+Use the classic file dialog. Explorer hooks and templates expect a
+child-dialog protocol that the classic dialog does not implement.
+
+diff --git a/shell/comdlg32/fileopen.c b/shell/comdlg32/fileopen.c
+index fe8e08955982522f3eb605321cbddd7bfe2df4a2..b5da39972d44df82935196c03a6d6c5d4ca7fb84 100644
+--- a/shell/comdlg32/fileopen.c
++++ b/shell/comdlg32/fileopen.c
+@@ -1053,12 +1053,11 @@ BOOL GetFileName(
+     //  Also don't allow the new look if we are in the context of
+     //  a 16 bit process.
+     //
+-    if ( ((pOFN->Flags & OFN_EXPLORER) ||
+-          (!(pOFN->Flags & (OFN_ENABLEHOOK |
+-                            OFN_ENABLETEMPLATE |
+-                            OFN_ENABLETEMPLATEHANDLE |
+-                            OFN_ALLOWMULTISELECT)))) &&
+-         (!IS16BITWOWAPP(pOFN)) )
++    if (pOFN->Flags & OFN_EXPLORER)
++    {
++        pOFN->Flags &= ~(OFN_EXPLORER | OFN_ENABLETEMPLATE | OFN_ENABLETEMPLATEHANDLE | OFN_ENABLEHOOK);
++    }
++    if (0)
+     {
+         BOOL fRet;
+ #ifdef UNICODE
+@@ -2289,7 +2288,7 @@ DWORD InitFilterBox(
+                                              0,
+                                              (LPARAM)lpszFilter );
+         nLen = (WORD)(lstrlen(lpszFilter) + 1);
+-        (LPTSTR)lpszFilter += nLen;
++        lpszFilter += nLen;
+         nOffset += nLen;
+ 
+         //
+@@ -2305,7 +2304,7 @@ DWORD InitFilterBox(
+         //  Advance to next element.
+         //
+         nLen = (WORD)(lstrlen(lpszFilter) + 1);
+-        (LPTSTR)lpszFilter += nLen;
++        lpszFilter += nLen;
+         nOffset += nLen;
+     }
+ 
+@@ -9885,7 +9884,7 @@ BOOL GenericGetFileNameA(
+         }
+         else
+         {
+-            (DWORD_PTR)pOFNW->lpTemplateName = (DWORD_PTR)pOFNA->lpTemplateName;
++            pOFNW->lpTemplateName = (LPCWSTR)(DWORD_PTR)pOFNA->lpTemplateName;
+         }
+     }
+     else

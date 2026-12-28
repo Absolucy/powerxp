@@ -1,0 +1,167 @@
+Port the image codecs and resampling code to Clang and omit the missing TIFF implementation.
+
+diff --git a/windows/advcore/gdiplus/engine/imaging/api/codecmgr.cpp b/windows/advcore/gdiplus/engine/imaging/api/codecmgr.cpp
+index e445c26bc3873b3e39a833b7c8d86906ce6f139b..e9501e5cc05bb856e828bf57df242346d8767d4f 100644
+--- a/windows/advcore/gdiplus/engine/imaging/api/codecmgr.cpp
++++ b/windows/advcore/gdiplus/engine/imaging/api/codecmgr.cpp
+@@ -488,7 +488,7 @@ HRESULT CreateWMFCodecInstance(REFIID iid, VOID** codec)
+ 
+ // TIFF file header signature information
+ 
+-#include "off_tiff\tiffcodec.hpp"
++// off_tiff stripped from nt5src
+ 
+ #define TIFFVERSION     1
+ #define TIFFSIGCOUNT    2
+@@ -518,21 +518,9 @@ const CLSID TiffCodecClsID =
+ 
+ HRESULT CreateTiffCodecInstance(REFIID iid, VOID** codec)
+ {
+-    HRESULT hr;
+-    GpTiffCodec *tiffCodec = new GpTiffCodec();
+-
+-    if ( tiffCodec != NULL )
+-    {
+-        hr = tiffCodec->QueryInterface(iid, codec);
+-        tiffCodec->Release();
+-    }
+-    else
+-    {
+-        hr = E_OUTOFMEMORY;
+-        *codec = NULL;
+-    }
+-
+-    return hr;
++    (void)iid;
++    if (codec) *codec = NULL;
++    return CLASS_E_CLASSNOTAVAILABLE;
+ }
+ 
+ // PNG file header signature information
+diff --git a/windows/advcore/gdiplus/engine/imaging/api/resample.cpp b/windows/advcore/gdiplus/engine/imaging/api/resample.cpp
+index ce944836104ec3191dce3226063eb14564122b92..672b19f33325ed6ff4040b676a9a86e2425b9b4e 100644
+--- a/windows/advcore/gdiplus/engine/imaging/api/resample.cpp
++++ b/windows/advcore/gdiplus/engine/imaging/api/resample.cpp
+@@ -305,7 +305,7 @@ GpBitmapScaler::InitScalerState()
+     switch (interpX)
+     {
+     case INTERP_BILINEAR:
+-        xscaleProc = ScaleLineBilinear;
++        xscaleProc = &GpBitmapScaler::ScaleLineBilinear;
+         break;
+ 
+     case INTERP_AVERAGING:
+@@ -314,21 +314,21 @@ GpBitmapScaler::InitScalerState()
+         //  substitute with bilinear interpolation
+ 
+         if (dstWidth >= srcWidth)
+-            xscaleProc = ScaleLineBilinear;
++            xscaleProc = &GpBitmapScaler::ScaleLineBilinear;
+         else
+         {
+-            xscaleProc = ScaleLineAveraging;
++            xscaleProc = &GpBitmapScaler::ScaleLineAveraging;
+             srcPadding = 0;
+         }
+         break;
+ 
+     case INTERP_BICUBIC:
+-        xscaleProc = ScaleLineBicubic;
++        xscaleProc = &GpBitmapScaler::ScaleLineBicubic;
+         break;
+ 
+     default:
+         srcPadding = 0;
+-        xscaleProc = ScaleLineNearestNeighbor;
++        xscaleProc = &GpBitmapScaler::ScaleLineNearestNeighbor;
+         break;
+     }
+ 
+@@ -353,7 +353,7 @@ GpBitmapScaler::InitScalerState()
+             // Scaling down in y-direction
+             //  use averaging algorithm
+ 
+-            pushSrcLineProc = PushSrcLineAveraging;
++            pushSrcLineProc = &GpBitmapScaler::PushSrcLineAveraging;
+             ystepFrac = yratio;
+ 
+             // Allocate space for temporary accumulator buffer
+@@ -374,7 +374,7 @@ GpBitmapScaler::InitScalerState()
+ 
+     case INTERP_BICUBIC:
+ 
+-        pushSrcLineProc = PushSrcLineBicubic;
++        pushSrcLineProc = &GpBitmapScaler::PushSrcLineBicubic;
+         hr = AllocTempDstBuffer(4*dstWidth*sizeof(ARGB));
+ 
+         if (SUCCEEDED(hr))
+@@ -397,7 +397,7 @@ GpBitmapScaler::InitScalerState()
+ 
+     default:
+ 
+-        pushSrcLineProc = PushSrcLineNearestNeighbor;
++        pushSrcLineProc = &GpBitmapScaler::PushSrcLineNearestNeighbor;
+         ystep = srcHeight >> 1;
+         hr = AllocTempDstBuffer(dstWidth*sizeof(ARGB));
+         break;
+@@ -1008,7 +1008,7 @@ GpBitmapScaler::PushSrcLineBilinear(
+ HRESULT
+ GpBitmapScaler::InitBilinearY()
+ {
+-    pushSrcLineProc = PushSrcLineBilinear;
++    pushSrcLineProc = &GpBitmapScaler::PushSrcLineBilinear;
+ 
+     HRESULT hr = AllocTempDstBuffer(2*dstWidth*sizeof(ARGB));
+ 
+@@ -1653,7 +1653,8 @@ GpBitmapScaler::UpdateExpectedTempLinesBicubic(
+ 
+         if ((tempLines[i].expected = y) != tempLines[i].current)
+         {
+-            for (INT j=i+1; j < 4; j++)
++            INT j;
++            for (j=i+1; j < 4; j++)
+             {
+                 if (y == tempLines[j].current)
+                     break;
+diff --git a/windows/advcore/gdiplus/engine/imaging/png/libpng/spngwritetrns.cpp b/windows/advcore/gdiplus/engine/imaging/png/libpng/spngwritetrns.cpp
+index 97eee59961e0a4a32306e52748a63ddb95396e67..3a4aa040b13c671576132fe51120efd046f00a5b 100644
+--- a/windows/advcore/gdiplus/engine/imaging/png/libpng/spngwritetrns.cpp
++++ b/windows/advcore/gdiplus/engine/imaging/png/libpng/spngwritetrns.cpp
+@@ -41,7 +41,8 @@ bool SPNGWRITE::FWritetRNS(SPNG_U8 *rgbIndex, int cIndex)
+ 		SPNGlog2("SPNG: tRNS(index): too large (%d, %d entries)", cIndex, m_cpal);
+ 		cIndex = m_cpal;
+ 		// Check for an empty chunk
+-		for (int i=0; i<cIndex; ++i)
++		int i;
++		for (i=0; i<cIndex; ++i)
+ 			if (rgbIndex[i] != 255)
+ 				break;
+ 		if (i == cIndex)
+diff --git a/windows/advcore/gdiplus/engine/imaging/png/pngcodec.hpp b/windows/advcore/gdiplus/engine/imaging/png/pngcodec.hpp
+index 28d1c866e030ff2bbf109e3e95f0d4d97c893bce..a0aa3d1e2ed530919377fc4faee7d9867bcceb8a 100644
+--- a/windows/advcore/gdiplus/engine/imaging/png/pngcodec.hpp
++++ b/windows/advcore/gdiplus/engine/imaging/png/pngcodec.hpp
+@@ -27,7 +27,7 @@
+ #include "pngnoncrit.hpp"
+ #include "propertyutil.hpp"
+ 
+-const   k_ChromaticityTableLength = 8;
++const int k_ChromaticityTableLength = 8;
+ 
+ class GpPngDecoder : public IImageDecoder, public BITMAPSITE
+ {
+diff --git a/windows/advcore/gdiplus/engine/imaging/wmf/wmfdecoder.cpp b/windows/advcore/gdiplus/engine/imaging/wmf/wmfdecoder.cpp
+index 491ca21778ac83d71b592e6e1eb38b61417acd10..fc35b852c208a01c05e4b508411a9c4b20f46249 100644
+--- a/windows/advcore/gdiplus/engine/imaging/wmf/wmfdecoder.cpp
++++ b/windows/advcore/gdiplus/engine/imaging/wmf/wmfdecoder.cpp
+@@ -1,9 +1,4 @@
+-/**************************************************************************\
+-/**************************************************************************\
+-/**************************************************************************\
+-/**************************************************************************\
+-/**************************************************************************\
+-/**************************************************************************\
++/**************************************************************************
+ *
+ * Copyright (c) 1998  Microsoft Corporation
+ *

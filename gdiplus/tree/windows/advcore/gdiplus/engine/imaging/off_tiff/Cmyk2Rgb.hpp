@@ -1,1 +1,0 @@
-cmyk2rgb.hpp

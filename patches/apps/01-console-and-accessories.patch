@@ -1,0 +1,137 @@
+Accept XP resource scripts with llvm-rc. Fix pointer types in cmd and Notepad, and provide explicit types for RatPak constant initializers.
+
+diff --git a/base/cmd/cbatch.c b/base/cmd/cbatch.c
+index 932c03820ec71277d8b7f90c54b2af5be18c07ab..41ed447c65dc3c1d0bfd937bd8a17351e113cb1f 100644
+--- a/base/cmd/cbatch.c
++++ b/base/cmd/cbatch.c
+@@ -4038,7 +4038,7 @@ ReadBufFromFile(
+              ( (*pch == '\n' && *(pch+1) == '\r') ||
+                (*pch == '\r' && *(pch+1) == '\n') )  ) {
+             *(pch+2) = '\000';
+-            cchNew = (int)(pch - AnsiBuf) + 2;
++            cchNew = (int)((char *)pch - AnsiBuf) + 2;
+             SetFilePointer(h, fPos+cchNew, NULL, FILE_BEGIN);
+             break;
+         } else if (is_dbcsleadchar(*pch)) {
+diff --git a/base/cmd/cmd.rc b/base/cmd/cmd.rc
+index e1d5e21a4d029a2875e2269e73cd127d9ee22d91..226e5bc87010bea90954261b269e72dde8a47cde 100644
+--- a/base/cmd/cmd.rc
++++ b/base/cmd/cmd.rc
+@@ -22,4 +22,4 @@ IDI_APPICON             ICON    "console.ico"
+ 
+ #include "common.ver"
+ 
+-RCINCLUDE cmdmsg.rc
++#include "cmdmsg.rc"
+diff --git a/shell/osshell/accesory/calc/calc.rc b/shell/osshell/accesory/calc/calc.rc
+index 28dd112d6ad78c7c95feeef7236196bd9e283f2b..6a4458416be75a12ddc282665d9457cc21761ea8 100644
+--- a/shell/osshell/accesory/calc/calc.rc
++++ b/shell/osshell/accesory/calc/calc.rc
+@@ -27,7 +27,7 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+ // Dialog
+ 
+ 
+-IDD_SCIENTIFIC DIALOGEX 32768, 0, 316, 164
++IDD_SCIENTIFIC DIALOGEX -32768, 0, 316, 164
+ STYLE WS_MINIMIZEBOX | WS_CAPTION | WS_SYSMENU
+ EXSTYLE WS_EX_APPWINDOW
+ CAPTION "Calculator"
+@@ -141,7 +141,7 @@ BEGIN
+ 
+ END
+ 
+-IDD_STANDARD DIALOGEX 32768, 0, 169, 129
++IDD_STANDARD DIALOGEX -32768, 0, 169, 129
+ STYLE WS_MINIMIZEBOX | WS_CAPTION | WS_SYSMENU
+ EXSTYLE WS_EX_APPWINDOW
+ CAPTION "Calculator"
+diff --git a/shell/osshell/accesory/notepad/notepad.c b/shell/osshell/accesory/notepad/notepad.c
+index 110407bf4c8e0f15378084bff57d64f8445a66ff..a4a49bd83ecebe35b601ed71b5eaef3f47da4a6e 100644
+--- a/shell/osshell/accesory/notepad/notepad.c
++++ b/shell/osshell/accesory/notepad/notepad.c
+@@ -1477,7 +1477,7 @@ INT WINAPI WinMain(
+  * Moved here, along with goto statement below for appropriate cleanup.
+  *                 10 July 1991    ClarkC
+  */
+-    if ((FARPROC) lpfnRegisterPenApp = GetProcAddress((HINSTANCE)(INT_PTR)(GetSystemMetrics(SM_PENWINDOWS)),
++    if (lpfnRegisterPenApp = (void *)GetProcAddress((HINSTANCE)(INT_PTR)(GetSystemMetrics(SM_PENWINDOWS)),
+         "RegisterPenApp"))
+         (*lpfnRegisterPenApp)(1, TRUE);
+ 
+diff --git a/shell/osshell/accesory/notepad/notepad.dlg b/shell/osshell/accesory/notepad/notepad.dlg
+index fdb4330dfd1501f6a65eab9484c56ac75b7662ef..ba38811921b722525ae8bbcec867524b6eb2ebf6 100644
+--- a/shell/osshell/accesory/notepad/notepad.dlg
++++ b/shell/osshell/accesory/notepad/notepad.dlg
+@@ -6,9 +6,9 @@
+ IDD_ABORTPRINT DIALOG 20,20,WIDTHPRINTDLG, 64
+     STYLE WS_POPUPWINDOW | DS_MODALFRAME | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+     CAPTION "Notepad"
+-    FONT 8 "MS Shell Dlg"
++    FONT 8, "MS Shell Dlg"
+     BEGIN
+-       defpushbutton "Cancel"   IDCANCEL, 84, 44, 32, 14, GRP
++       defpushbutton "Cancel",   IDCANCEL, 84, 44, 32, 14, GRP
+        ctext    "Now Printing",  -1, 0, 8, WIDTHPRINTDLG, 8
+        ctext    "",             ID_FILENAME, 0, 18, WIDTHPRINTDLG, 8,  SS_PATHELLIPSIS | SS_CENTER
+        ctext    "",             ID_PAGENUMBER, 0, 28, WIDTHPRINTDLG, 8, SS_CENTER
+@@ -18,7 +18,7 @@ NpEncodingDialog DIALOG 30, 17, 300, 22
+ STYLE WS_CHILD | DS_3DLOOK | WS_CLIPSIBLINGS | DS_CONTEXTHELP | DS_CONTROL
+ FONT 8, "MS Shell Dlg"
+ BEGIN
+-    CONTROL "&Encoding:", IDC_ENCODING, "static" SS_LEFT , 68,1, 40,40
++    CONTROL "&Encoding:", IDC_ENCODING, "static", SS_LEFT , 68,1, 40,40
+     COMBOBOX IDC_FILETYPE, 130,0, 164,100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP
+ END
+ 
+diff --git a/shell/osshell/accesory/notepad/notepad.rc b/shell/osshell/accesory/notepad/notepad.rc
+index 80126edb3b0b00ab305fbf0ec083212100e584f8..607cb0738b52f1450f165fce3c0840832e063810 100644
+--- a/shell/osshell/accesory/notepad/notepad.rc
++++ b/shell/osshell/accesory/notepad/notepad.rc
+@@ -55,7 +55,7 @@ BEGIN
+ 
+     POPUP   "F&ormat"
+         BEGIN
+-            MENUITEM    "&Word Wrap"      M_WW
++            MENUITEM    "&Word Wrap",      M_WW
+             MENUITEM    "&Font...",       M_SETFONT
+         END
+ 
+@@ -188,7 +188,7 @@ BEGIN
+ END
+ 
+ /* Include other dialogs. */
+-rcinclude notepad.dlg
++#include "notepad.dlg"
+ 
+ #include <ntverp.h>
+ 
+diff --git a/shell/osshell/accesory/ratpak/support.c b/shell/osshell/accesory/ratpak/support.c
+index 8333b21b20012a0c480ae05a1e93f85cc777f814..85d62b4a1597157ae0a9d1e33d18fe603d14359e 100644
+--- a/shell/osshell/accesory/ratpak/support.c
++++ b/shell/osshell/accesory/ratpak/support.c
+@@ -53,18 +53,21 @@ static cbitsofprecision = 0;
+ 
+ #define DUMPRAWRAT(v)
+ #define DUMPRAWNUM(v)
+-#define READRAWRAT(v) createrat(v); DUPNUM(v->pp,(&(init_p_##v))); \
+-DUPNUM(v->pq,(&(init_q_##v)));
+-#define READRAWNUM(v) DUPNUM(v,(&(init_##v)))
++#define READRAWRAT(v) createrat(v); DUPNUM(v->pp,((PNUMBER)&(init_p_##v))); \
++DUPNUM(v->pq,((PNUMBER)&(init_q_##v)));
++#define READRAWNUM(v) DUPNUM(v,((PNUMBER)&(init_##v)))
+ 
+ #define RATIO_FOR_DECIMAL 9
+ #define DECIMAL 10
+ #define CALC_DECIMAL_DIGITS_DEFAULT 32
+ 
+-static cbitsofprecision = RATIO_FOR_DECIMAL * DECIMAL * 
++static int cbitsofprecision = RATIO_FOR_DECIMAL * DECIMAL * 
+                             CALC_DECIMAL_DIGITS_DEFAULT;
+ 
++typedef struct _number_init { long sign; long cdigit; long exp; MANTTYPE mant[8]; } _NUMBER_INIT;
++#define NUMBER _NUMBER_INIT
+ #include <ratconst.h>
++#undef NUMBER
+ 
+ #endif
+ 

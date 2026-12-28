@@ -1,0 +1,257 @@
+Select the PPC boot path, initialize memory and the processor, and trace boot
+milestones.
+
+diff --git a/base/boot/bldr/advboot.c b/base/boot/bldr/advboot.c
+index 7a47984c7ed00feef98d71f30d762f14698b7890..231eb966c200d63f360b364692790ae0c17024cb 100644
+--- a/base/boot/bldr/advboot.c
++++ b/base/boot/bldr/advboot.c
+@@ -24,6 +24,8 @@ Revision History:
+ 
+ #if defined(_IA64_)
+ #include "bldria64.h"
++#elif defined(_PPC_)
++#include "bldr.h"
+ #endif
+ 
+ #include <netboot.h>
+diff --git a/base/boot/bldr/osloader.c b/base/boot/bldr/osloader.c
+index 4662178436a7bf6d3e0fe6979421baf4e0441940..3fcaa520c9711308ddd5e74cb63d759247f34358 100644
+--- a/base/boot/bldr/osloader.c
++++ b/base/boot/bldr/osloader.c
+@@ -1064,14 +1064,107 @@ Return Value:
+ //    BlShowProgressBar = TRUE;
+     BlShowProgressBar = FALSE;
+     BlStartTime = ArcGetRelativeTime();
++    BlPpcTrace("[osloader] entry argc=%lu argv0=%s\r\n", Argc, (Argc && Argv[0]) ? Argv[0] : "<null>");
+ 
+     //
+     // Initialize the OS loader console input and output.
+     //
++#if defined(_PPC_)
++    BOOLEAN AutoDirectPrompt = FALSE;
++    static CHAR AutoPartBuf[208];
++    static CHAR AutoExtraOpts[256];
++    static CHAR SynthLoadPart[260];
++    static CHAR SynthOptions[320];
++    if (Argc >= 1 && Argv[0] != NULL &&
++        BlGetArgumentValue(Argc, Argv, "osloadpartition") == NULL &&
++        BlGetArgumentValue(Argc, Argv, "osloadfilename") == NULL) {
++        static CHAR SynthOsLoader[280];
++        static CHAR SynthSysPart[260];
++        static CHAR SynthConIn[128];
++        static CHAR SynthConOut[128];
++        static CHAR *SynthArgv[8];
++        PCHAR slash = strchr(Argv[0], '\\');
++        if (slash != NULL) {
++            ULONG partLen = (ULONG)(slash - Argv[0]);
++            if (partLen > 0 && partLen < 200) {
++                CHAR probePath[260];
++                ULONG probeFid = 0;
++                BOOLEAN directBoot = FALSE;
++                PCHAR envConIn, envConOut;
++                ULONG extraIdx;
++                RtlCopyMemory(AutoPartBuf, Argv[0], partLen);
++                AutoPartBuf[partLen] = '\0';
++                AutoExtraOpts[0] = '\0';
++                sprintf(probePath, "%s\\WINDOWS\\system32\\ntoskrnl.exe", AutoPartBuf);
++                if (ArcOpen(probePath, ArcOpenReadOnly, &probeFid) == ESUCCESS) {
++                    ArcClose(probeFid);
++                    directBoot = TRUE;
++                }
++                for (extraIdx = 1; extraIdx < Argc; extraIdx++) {
++                    if (Argv[extraIdx] != NULL &&
++                        strlen(AutoExtraOpts) + strlen(Argv[extraIdx]) + 2 < sizeof(AutoExtraOpts)) {
++                        if (AutoExtraOpts[0] != '\0') {
++                            strcat(AutoExtraOpts, " ");
++                        }
++                        strcat(AutoExtraOpts, Argv[extraIdx]);
++                    }
++                }
++                sprintf(SynthOsLoader, "OSLOADER=%s", Argv[0]);
++                sprintf(SynthSysPart, "SYSTEMPARTITION=%s", AutoPartBuf);
++                if (directBoot) {
++                    sprintf(SynthLoadPart, "OSLOADPARTITION=%s", AutoPartBuf);
++                    sprintf(SynthOptions, "OSLOADOPTIONS=%s", AutoExtraOpts);
++                    AutoDirectPrompt = TRUE;
++                } else {
++                    strcpy(SynthLoadPart, "OSLOADPARTITION=ramdisk(0)");
++                    if (AutoExtraOpts[0] != '\0') {
++                        sprintf(SynthOptions, "OSLOADOPTIONS=/RDPATH=%s\\xp.img %s", AutoPartBuf, AutoExtraOpts);
++                    } else {
++                        sprintf(SynthOptions, "OSLOADOPTIONS=/RDPATH=%s\\xp.img", AutoPartBuf);
++                    }
++                }
++                envConIn = ArcGetEnvironmentVariable("CONSOLEIN");
++                sprintf(SynthConIn, "CONSOLEIN=%s", envConIn ? envConIn : "multi(1)keyboard(0)");
++                envConOut = ArcGetEnvironmentVariable("CONSOLEOUT");
++                sprintf(SynthConOut, "CONSOLEOUT=%s", envConOut ? envConOut : "multi(0)video(0)monitor(0)");
++                SynthArgv[0] = Argv[0];
++                SynthArgv[1] = SynthOsLoader;
++                SynthArgv[2] = SynthSysPart;
++                SynthArgv[3] = SynthLoadPart;
++                SynthArgv[4] = "OSLOADFILENAME=\\WINDOWS";
++                SynthArgv[5] = SynthOptions;
++                SynthArgv[6] = SynthConIn;
++                SynthArgv[7] = SynthConOut;
++                Argc = 8;
++                Argv = SynthArgv;
++                if (!directBoot) {
++                    BlPpcTrace("[osloader] auto-ramdisk: %s\r\n", SynthOptions);
++                }
++            }
++        }
++    }
++#endif
+     Status = BlInitStdio(Argc, Argv);
+     if (Status != ESUCCESS) {
++        BlPpcTrace("[osloader] BlInitStdio failed status=%lu\r\n", Status);
+         return Status;
+     }
++    BlPpcTrace("[osloader] stdio ok\r\n");
++#if defined(_PPC_)
++    if (AutoDirectPrompt) {
++        if (BlPpcChooseBootMode(AutoPartBuf)) {
++            strcpy(SynthLoadPart, "OSLOADPARTITION=ramdisk(0)");
++            if (AutoExtraOpts[0] != '\0') {
++                sprintf(SynthOptions, "OSLOADOPTIONS=/RDPATH=%s\\ %s", AutoPartBuf, AutoExtraOpts);
++            } else {
++                sprintf(SynthOptions, "OSLOADOPTIONS=/RDPATH=%s\\", AutoPartBuf);
++            }
++            BlPpcTrace("[osloader] boot mode: ramdisk (%s)\r\n", SynthOptions);
++        } else {
++            BlPpcTrace("[osloader] boot mode: direct (%s)\r\n", AutoPartBuf);
++        }
++    }
++#endif
+ 
+ 
+     //
+@@ -1135,7 +1228,7 @@ Return Value:
+     }
+ #endif // defined(REMOTE_BOOT)
+ 
+-#if 0 && !defined(_IA64_)
++#if defined(_PPC_)
+ //
+ // AJR bugbug -- do we really need to do this twice? we already call in SuMain()
+ //
+@@ -1149,12 +1242,28 @@ Return Value:
+ 
+     Status = BlMemoryInitialize();
+     if (Status != ESUCCESS) {
++        BlPpcTrace("[osloader] BlMemoryInitialize failed status=%lu\r\n", Status);
+         BlFatalError(LOAD_HW_MEM_CLASS,
+                      DIAG_BL_MEMORY_INIT,
+                      LOAD_HW_MEM_ACT);
+ 
+         goto LoadFailed;
+     }
++    Status = BlPpcInitialize();
++    if (Status != ESUCCESS) {
++        BlPpcTrace("[osloader] BlPpcInitialize failed status=%lu\r\n", Status);
++        BlFatalError(LOAD_HW_MEM_CLASS,
++                     DIAG_BL_MEMORY_INIT,
++                     LOAD_HW_MEM_ACT);
++
++        goto LoadFailed;
++    }
++    BlPpcTrace("[osloader] mem/ppc init ok hpt=%08lx pdr=%lx pcr=%lx/%lx usable=%lx\r\n",
++               BlLoaderBlock->u.Ppc.HashedPageTable,
++               BlLoaderBlock->u.Ppc.PdrPage,
++               BlLoaderBlock->u.Ppc.PcrPage,
++               BlLoaderBlock->u.Ppc.PcrPage2,
++               BlUsableLimit);
+ #endif
+ 
+     
+@@ -1648,6 +1757,10 @@ Return Value:
+     //
+     // Open the load device
+     //
++    BlPpcTrace("[osloader] loaddev=%s path=%s opts=%s\r\n",
++               LoadDevice,
++               LoadFileName ? LoadFileName : "<null>",
++               LoadOptions ? LoadOptions : "<null>");
+     Status = ArcOpen(LoadDevice, ArcOpenReadWrite, &LoadDeviceId);
+     if (Status != ESUCCESS) {
+         BlFatalError(LOAD_HW_DISK_CLASS,
+@@ -2345,6 +2458,8 @@ retryhal:
+     NtHeaders = RtlImageNtHeader(SystemBase);
+     SystemEntry = (PTRANSFER_ROUTINE)((ULONG_PTR)SystemBase +
+                                 NtHeaders->OptionalHeader.AddressOfEntryPoint);
++    BlPpcTrace("[osloader] images bound: krnl=%p entry=%p hal=%p kd=%p\r\n",
++               SystemBase, SystemEntry, HalBase, KdDllLoadFailed ? NULL : KdDllBase);
+ 
+ 
+ #if defined(_IA64_)
+@@ -2649,6 +2764,7 @@ retryhal:
+     //
+     // Load boot drivers
+     //
++    BlPpcTrace("[osloader] SYSTEM hive + NLS loaded; loading boot drivers...\r\n");
+     Status = BlLoadBootDrivers(&LoadDevicePathSet,
+                                &BlLoaderBlock->BootDriverListHead,
+                                BadFileName);
+@@ -2948,9 +3064,13 @@ retryhal:
+ #endif
+ #endif
+ 
+-    //
+-    // Transfer control to loaded image.
+-    //
++    BlPpcTrace("[osloader] jumping to KiSystemStartup=%p lpb=%p kseg0top=%08lx pcr=%lx pdr=%lx hpt=%08lx\r\n",
++               SystemEntry,
++               BlLoaderBlock,
++               BlLoaderBlock->u.Ppc.Kseg0Top,
++               BlLoaderBlock->u.Ppc.PcrPage,
++               BlLoaderBlock->u.Ppc.PdrPage,
++               BlLoaderBlock->u.Ppc.HashedPageTable);
+ 
+     (SystemEntry)(BlLoaderBlock);
+ 
+@@ -2968,6 +3088,7 @@ retryhal:
+     //
+ 
+ LoadFailed:
++    BlPpcTrace("[osloader] LoadFailed status=%lu\r\n", Status);
+ 
+     //
+     // We do not know if the devices we are caching will be
+@@ -3238,7 +3359,7 @@ Return Value:
+     // buffer displays.
+     //
+ 
+-#ifdef i386
++#if defined(i386) || defined(_PPC_)
+ 
+     if (OemHalFont.Buffer == NULL) {
+         goto oktoskipfont;
+@@ -3270,13 +3391,13 @@ Return Value:
+     }
+ 
+     if (Status != ESUCCESS) {
+-#ifndef i386
++#if !defined(i386) && !defined(_PPC_)
+         goto HiveScanFailed;
+ #endif
+ 
+     }
+ 
+-#ifdef i386
++#if defined(i386) || defined(_PPC_)
+ oktoskipfont:
+ #endif
+     if (BlLoaderBlock->Extension && BlLoaderBlock->Extension->Size >= sizeof(LOADER_PARAMETER_EXTENSION)) {
+diff --git a/base/boot/lib/blcache.c b/base/boot/lib/blcache.c
+index 45fabd5803803aecc678851c48acd6c10005d3b0..122ee0bbaaffa0ce5ba614a32a99e265bcc3b610 100644
+--- a/base/boot/lib/blcache.c
++++ b/base/boot/lib/blcache.c
+@@ -33,6 +33,8 @@ Revision History:
+ 
+ #if defined(_IA64_)
+ #include "bldria64.h"
++#elif defined(_PPC_)
++#include "bldr.h"
+ #endif
+ 
+ //

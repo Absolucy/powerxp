@@ -1,0 +1,109 @@
+Implement the ATL window procedure thunk for PowerPC and fix declarations in the editor.
+
+diff --git a/inetcore/mshtml/src/edit/ctltrack.cxx b/inetcore/mshtml/src/edit/ctltrack.cxx
+index d5d19dfd7d164d1d8b0d1ff137503d18be01da4d..4bc98f886ca22cb0a7d3353ab0e2b11aa00d588c 100644
+--- a/inetcore/mshtml/src/edit/ctltrack.cxx
++++ b/inetcore/mshtml/src/edit/ctltrack.cxx
+@@ -4679,7 +4679,8 @@ CControlTracker::SetState( CONTROL_STATE inState )
+ BOOL 
+ CControlTracker::FireOnAllElements(PFNCTRLWALKCALLBACK pfnCtrlWalk)
+ {
+-    for (int iCtrl = 0 ; iCtrl < _aryControlElements.Size() ; iCtrl++)
++    int iCtrl;
++    for (iCtrl = 0 ; iCtrl < _aryControlElements.Size() ; iCtrl++)
+     {
+         if (!pfnCtrlWalk(GetControlElement(iCtrl),_pManager->IsContextEditable()))
+             break;
+diff --git a/inetcore/mshtml/src/edit/dlghelpr.cxx b/inetcore/mshtml/src/edit/dlghelpr.cxx
+index 92b13fa02c3199b6898bcea0a37529b86253090c..782f5792d8d42554f941f50a0cebd061d32e6497 100644
+--- a/inetcore/mshtml/src/edit/dlghelpr.cxx
++++ b/inetcore/mshtml/src/edit/dlghelpr.cxx
+@@ -754,7 +754,7 @@ Cleanup:
+ VOID            
+ CHtmlDlgHelper::EnsureWrappersLoaded()
+ {
+-    static fLoaded = FALSE;
++    static BOOL fLoaded = FALSE;
+ 
+     if (!fLoaded)
+     {
+@@ -961,7 +961,7 @@ Cleanup:
+ VOID            
+ CHtmlDlgSafeHelper::EnsureWrappersLoaded()
+ {
+-    static fLoaded = FALSE;
++    static BOOL fLoaded = FALSE;
+ 
+     // TODO: protect with a critical section
+ 
+diff --git a/inetcore/mshtml/src/edutil/edcom.cxx b/inetcore/mshtml/src/edutil/edcom.cxx
+index 342cbc01a1fba9050844b847156405d181744144..1c0c03f480f43a49383f9dbace676e6214657dac 100644
+--- a/inetcore/mshtml/src/edutil/edcom.cxx
++++ b/inetcore/mshtml/src/edutil/edcom.cxx
+@@ -400,7 +400,8 @@ EdUtil::ConvertTwipsToHtmlSize(int nFontSize)
+ 
+     // Now convert the point size to size units used by HTML
+     // Valid HTML font sizes ares [1..7]
+-    for(int i = 0; i < nNumElem; i++)
++    int i;
++    for(i = 0; i < nNumElem; i++)
+     {
+         if(nFontSize <= aiSizesInTwips[i])
+             break;
+diff --git a/public/sdk/inc/atl21/atlctl.cpp b/public/sdk/inc/atl21/atlctl.cpp
+index 257cfe13b7239914630efe917d2cc665779489e9..64ca08dfeb334bafc9abcb2b079a3f6c28870ede 100644
+--- a/public/sdk/inc/atl21/atlctl.cpp
++++ b/public/sdk/inc/atl21/atlctl.cpp
+@@ -305,8 +305,9 @@ HRESULT CComControlBase::ISpecifyPropertyPages_GetPages(CAUUID* pPages,
+ {
+     _ASSERTE(pMap != NULL);
+     int nCnt = 0;
++    int i;
+     // Get count of unique pages
+-    for(int i = 0; pMap[i].pclsidPropPage != NULL; i++)
++    for(i = 0; pMap[i].pclsidPropPage != NULL; i++)
+     {
+         if (!InlineIsEqualGUID(*pMap[i].pclsidPropPage, CLSID_NULL))
+             nCnt++;
+diff --git a/public/sdk/inc/atl21/atlwin.cpp b/public/sdk/inc/atl21/atlwin.cpp
+index 9c778c81c7816db97b67388ef9b09c3b0b91b34b..f52e411d367a4d24d42b63562cb34d6691cc9765 100644
+--- a/public/sdk/inc/atl21/atlwin.cpp
++++ b/public/sdk/inc/atl21/atlwin.cpp
+@@ -252,7 +252,8 @@ BOOL CDynamicChain::SetChainEntry(DWORD dwChainID, CMessageMap* pObject, DWORD d
+ {
+ // first search for an existing entry
+ 
+-	for(int i = 0; i < m_nEntries; i++)
++	int i;
++	for(i = 0; i < m_nEntries; i++)
+ 	{
+ 		if(m_pChainEntry[i] != NULL && m_pChainEntry[i]->m_dwChainID == dwChainID)
+ 		{
+diff --git a/public/sdk/inc/atl21/atlwin.h b/public/sdk/inc/atl21/atlwin.h
+index a31e04316202b51a50cf100b236efb3f53297320..38016ee69ffe1c481680a367bdad4d4ed0142dc9 100644
+--- a/public/sdk/inc/atl21/atlwin.h
++++ b/public/sdk/inc/atl21/atlwin.h
+@@ -973,6 +973,23 @@ struct _stdcallthunk
+         }
+ };
+ #pragma pack(pop)
++#elif defined(_M_PPC)
++extern "C" void _AtlPpcWndProcThunk(void);
++struct _stdcallthunk
++{
++	DWORD m_code;
++	DWORD m_toc;
++	DWORD m_proc;
++	void *m_this;
++	void Init(DWORD_PTR proc, void *pThis)
++	{
++		extern void *_AtlPpcWndProcThunk_code __asm__(".._AtlPpcWndProcThunk");
++		m_code = (DWORD)(DWORD_PTR)&_AtlPpcWndProcThunk_code;
++		m_toc = (DWORD)(DWORD_PTR)&m_proc;
++		m_proc = (DWORD)proc;
++		m_this = pThis;
++	}
++};
+ #else
+ #error Only AMD64, IA64, and X86 supported
+ #endif

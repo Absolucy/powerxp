@@ -6,9 +6,14 @@ from __future__ import annotations
 import argparse
 import os
 import subprocess
+import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from ie_common import (
+	stage_support,
+	publish,
 	BASE_DEFINES,
 	CLANG,
 	COMMON_WARNINGS,
@@ -28,7 +33,7 @@ from ie_common import (
 MOD_DIR = IE_DIR / "jscript"
 OBJ_DIR = MOD_DIR / "obj"
 GEN_DIR = MOD_DIR / "gen"
-INC_DIR = MOD_DIR / "inc"
+INC_DIR = GEN_DIR / "inc"
 
 REACTOS_ROOT = Path("/home/lucy/Code/sources/misc/reactos")
 JSCRIPT_SRC = REACTOS_ROOT / "dll/win32/jscript"
@@ -67,316 +72,12 @@ JSCRIPT_SOURCES = [
 	"vbarray.c",
 ]
 
-WINE_CONFIG_H = """\
-#pragma once
-#define HAVE_ISNAN 1
-#define HAVE_ISINF 1
-#define HAVE_FINITE 1
-"""
-
-JSCRIPT_COMPAT_H = """\
-#pragma once
-#include <stdarg.h>
-#include <stddef.h>
-#include <stdio.h>
-#include <string.h>
-#include <wchar.h>
-#ifndef NAN
-#define NAN __builtin_nanf("")
-#endif
-#ifndef INFINITY
-#define INFINITY __builtin_inff()
-#endif
-#ifndef ARRAYSIZE
-#define ARRAYSIZE(x) (sizeof(x) / sizeof((x)[0]))
-#endif
-/* XP WideCharToMultiByte(CP_UTF8) rejects non-zero flags with ERROR_INVALID_FLAGS */
-#ifndef WC_ERR_INVALID_CHARS
-#define WC_ERR_INVALID_CHARS 0
-#endif
-#ifndef SCRIPTPROP_INVOKEVERSIONING
-#define SCRIPTPROP_INVOKEVERSIONING 0x00004000
-#endif
-#ifndef SCRIPT_E_REPORTED
-#define SCRIPT_E_REPORTED ((HRESULT)0x80020101L)
-#endif
-
-#ifndef wcsnicmp
-#define wcsnicmp _wcsnicmp
-#endif
-#ifndef wcsicmp
-#define wcsicmp _wcsicmp
-#endif
-#ifndef wcsdup
-#define wcsdup _wcsdup
-#endif
-
-/* XP msvcrt swprintf() takes 2 args (buf, fmt); Wine jscript uses C99 3-arg swprintf(buf, n, fmt, ...). */
-static inline int jscript_swprintf(wchar_t *buf, size_t n, const wchar_t *fmt, ...)
-{
-	va_list ap;
-	int r;
-	va_start(ap, fmt);
-	r = _vsnwprintf(buf, n, fmt, ap);
-	va_end(ap);
-	if (n && (r < 0 || (size_t)r >= n))
-		buf[n - 1] = 0;
-	return r;
-}
-#define swprintf jscript_swprintf
-
-#ifndef RtlGenRandom
-unsigned char SystemFunction036(void *buf, unsigned long len);
-#define RtlGenRandom SystemFunction036
-#endif
-
-static inline const unsigned short *jscript_wmemchr(const unsigned short *s, unsigned short c, size_t n)
-{
-	while (n--) {
-		if (*s == c)
-			return s;
-		s++;
-	}
-	return NULL;
-}
-#ifndef wmemchr
-#define wmemchr(s, c, n) ((wchar_t *)jscript_wmemchr((const unsigned short *)(s), (unsigned short)(c), (n)))
-#endif
-"""
-
-WINE_PORT_H = """\
-#pragma once
-#include <math.h>
-#include <float.h>
-
-#ifndef ARRAY_SIZE
-#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
-#endif
-
-#ifndef __WINE_ALLOC_SIZE
-#define __WINE_ALLOC_SIZE(x)
-#endif
-
-#ifndef isnan
-#define isnan(x) __builtin_isnan(x)
-#endif
-
-#ifndef isinf
-#define isinf(x) __builtin_isinf(x)
-#endif
-
-#ifndef isfinite
-#define isfinite(x) __builtin_isfinite(x)
-#endif
-
-#ifndef finite
-#define finite(x) __builtin_isfinite(x)
-#endif
-
-static inline double jscript_round(double x)
-{
-	if (!__builtin_isfinite(x))
-		return x;
-	return x >= 0.0 ? floor(x + 0.5) : ceil(x - 0.5);
-}
-
-static inline double jscript_rint(double x)
-{
-	if (!__builtin_isfinite(x))
-		return x;
-	double f = floor(x);
-	double d = x - f;
-	if (d > 0.5)
-		return f + 1.0;
-	if (d < 0.5)
-		return f;
-	/* ties to even */
-	return fmod(f, 2.0) == 0.0 ? f : f + 1.0;
-}
-
-#ifndef round
-#define round(x) jscript_round(x)
-#endif
-
-#ifndef rint
-#define rint(x) jscript_rint(x)
-#endif
-"""
-
-WINE_DEBUG_H = """\
-#pragma once
-#include <stdarg.h>
-#include <stdio.h>
-#include <windef.h>
-#ifndef GUID_DEFINED
-#include <guiddef.h>
-#endif
-
-#ifndef ARRAY_SIZE
-#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
-#endif
-
-#ifndef __WINE_ALLOC_SIZE
-#define __WINE_ALLOC_SIZE(x)
-#endif
-
-struct __wine_debug_channel {
-	unsigned char flags;
-	char name[15];
-};
-
-#define WINE_DEFAULT_DEBUG_CHANNEL(ch) \
-	static struct __wine_debug_channel __wine_dbch_##ch = { 0, #ch }; \
-	static struct __wine_debug_channel * const __wine_dbch___default = &__wine_dbch_##ch
-
-#define WINE_DECLARE_DEBUG_CHANNEL(ch) \
-	static struct __wine_debug_channel __wine_dbch_##ch = { 0, #ch }
-
-#define TRACE_ON(ch) 0
-#define WARN_ON(ch) 0
-
-#define WINE_NO_LOG(...) do { } while (0)
-#define TRACE(...) WINE_NO_LOG(__VA_ARGS__)
-#define WARN(...) WINE_NO_LOG(__VA_ARGS__)
-#define FIXME(...) WINE_NO_LOG(__VA_ARGS__)
-#define ERR(...) WINE_NO_LOG(__VA_ARGS__)
-#define TRACE_(ch) WINE_NO_LOG
-#define WARN_(ch) WINE_NO_LOG
-#define FIXME_(ch) WINE_NO_LOG
-#define ERR_(ch) WINE_NO_LOG
-
-static inline const char *wine_dbg_sprintf(const char *fmt, ...)
-{
-	(void)fmt;
-	return "";
-}
-
-static inline const char *debugstr_w(const WCHAR *s) { (void)s; return ""; }
-static inline const char *debugstr_wn(const WCHAR *s, int n) { (void)s; (void)n; return ""; }
-static inline const char *debugstr_a(const char *s) { (void)s; return ""; }
-static inline const char *debugstr_an(const char *s, int n) { (void)s; (void)n; return ""; }
-static inline const char *debugstr_guid(const GUID *id) { (void)id; return ""; }
-static inline const char *wine_dbgstr_longlong(ULONGLONG ll) { (void)ll; return ""; }
-static inline const char *debugstr_vt(unsigned short vt) { (void)vt; return ""; }
-struct tagVARIANT;
-static inline const char *debugstr_variant(const struct tagVARIANT *v) { (void)v; return ""; }
-"""
-
-JSCRIPT_REG_C = """\
-#include <windows.h>
-
-HRESULT WINAPI DllRegisterServer(void)
-{
-	return S_OK;
-}
-
-HRESULT WINAPI DllUnregisterServer(void)
-{
-	return S_OK;
-}
-"""
-
-JSCRIPT_GUIDS_C = """\
-#include <windows.h>
-#include <initguid.h>
-#include <oaidl.h>
-#include <ocidl.h>
-#include <servprov.h>
-#include <urlmon.h>
-
-DEFINE_GUID(IID_IUnknown, 0x00000000, 0x0000, 0x0000, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
-DEFINE_GUID(IID_IClassFactory, 0x00000001, 0x0000, 0x0000, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
-DEFINE_GUID(IID_IClassFactoryEx, 0x342d1ea0, 0xae25, 0x11d1, 0x89, 0xc5, 0x00, 0x60, 0x08, 0xc3, 0xfb, 0xfc);
-DEFINE_GUID(IID_IDispatch, 0x00020400, 0x0000, 0x0000, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
-DEFINE_GUID(IID_ITypeInfo, 0x00020401, 0x0000, 0x0000, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
-DEFINE_GUID(IID_ITypeComp, 0x00020403, 0x0000, 0x0000, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
-DEFINE_GUID(IID_IEnumVARIANT, 0x00020404, 0x0000, 0x0000, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
-DEFINE_GUID(IID_StdOle, 0x00020430, 0x0000, 0x0000, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
-DEFINE_GUID(IID_IServiceProvider, 0x6d5140c1, 0x7436, 0x11ce, 0x80, 0x34, 0x00, 0xaa, 0x00, 0x60, 0x09, 0xfa);
-DEFINE_GUID(IID_IObjectWithSite, 0xfc4801a3, 0x2ba9, 0x11cf, 0xa2, 0x29, 0x00, 0xaa, 0x00, 0x3d, 0x73, 0x52);
-DEFINE_GUID(IID_IInternetHostSecurityManager, 0x3af280b6, 0xcb3f, 0x11d0, 0x89, 0x1e, 0x00, 0xc0, 0x4f, 0xb6, 0xbf, 0xc4);
-"""
-
-JSCRIPT_DEF = """\
-LIBRARY jscript.dll
-EXPORTS
-	DllCanUnloadNow PRIVATE
-	DllGetClassObject PRIVATE
-	DllRegisterServer PRIVATE
-	DllUnregisterServer PRIVATE
-"""
-
-JSCRIPT_RC = """\
-#include <windows.h>
-#include "resource.h"
-
-VS_VERSION_INFO VERSIONINFO
-FILEVERSION 5,8,7601,16982
-PRODUCTVERSION 5,8,7601,16982
-FILEFLAGSMASK 0x3fL
-FILEFLAGS 0x0L
-FILEOS VOS__WINDOWS32
-FILETYPE VFT_DLL
-FILESUBTYPE 0x0L
-BEGIN
-	BLOCK "StringFileInfo"
-	BEGIN
-		BLOCK "040904b0"
-		BEGIN
-			VALUE "CompanyName", "Wine Project"
-			VALUE "FileDescription", "Wine JScript"
-			VALUE "FileVersion", "5.8.7601.16982"
-			VALUE "InternalName", "jscript.dll"
-			VALUE "OriginalFilename", "jscript.dll"
-			VALUE "ProductName", "Wine JScript"
-			VALUE "ProductVersion", "5.8.7601.16982"
-		END
-	END
-	BLOCK "VarFileInfo"
-	BEGIN
-		VALUE "Translation", 0x0409, 0x04b0
-	END
-END
-
-#include "lang/jscript_En.rc"
-"""
-
-
 def stage_shims() -> None:
+	sources = stage_support("jscript", GEN_DIR)
 	wine_dir = INC_DIR / "wine"
-	wine_dir.mkdir(parents=True, exist_ok=True)
-	write_if_changed(wine_dir / "config.h", WINE_CONFIG_H)
-	write_if_changed(wine_dir / "port.h", WINE_PORT_H)
-	write_if_changed(wine_dir / "debug.h", WINE_DEBUG_H)
 	write_if_changed(wine_dir / "list.h", f'#include "{REACTOS_WINE_INC / "list.h"}"\n')
 	write_if_changed(wine_dir / "rbtree.h", f'#include "{REACTOS_WINE_INC / "rbtree.h"}"\n')
-	write_if_changed(INC_DIR / "jscript_compat.h", JSCRIPT_COMPAT_H)
-	write_if_changed(GEN_DIR / "jscript_reg.c", JSCRIPT_REG_C)
-	write_if_changed(GEN_DIR / "jscript_guids.c", JSCRIPT_GUIDS_C)
-	write_if_changed(GEN_DIR / "jscript.def", JSCRIPT_DEF)
-	write_if_changed(GEN_DIR / "jscript_rsrc.rc", JSCRIPT_RC)
-
-	# PowerPC LE requires 8-byte alignment for 32-bit/64-bit struct fields allocated from heap_pool_t.
-	jsu = (JSCRIPT_SRC / "jsutils.c").read_text(errors="replace")
-	old_pool = (
-		"    if(heap->offset + size <= block_size(heap->last_block)) {\n"
-		"        tmp = ((BYTE*)heap->blocks[heap->last_block])+heap->offset;\n"
-		"        heap->offset += size;\n"
-		"        return tmp;\n"
-		"    }"
-	)
-	new_pool = (
-		"    {\n"
-		"        DWORD aligned_off = (heap->offset + 7) & ~7u;\n"
-		"        if(aligned_off + size <= block_size(heap->last_block)) {\n"
-		"            tmp = ((BYTE*)heap->blocks[heap->last_block]) + aligned_off;\n"
-		"            heap->offset = aligned_off + size;\n"
-		"            return tmp;\n"
-		"        }\n"
-		"    }"
-	)
-	assert old_pool in jsu, "heap_pool_alloc pattern not found in jsutils.c"
-	write_if_changed(GEN_DIR / "jsutils_patched.c", jsu.replace(old_pool, new_pool, 1))
+	publish(sources / "@reactos/dll/win32/jscript/jsutils.c", GEN_DIR / "jsutils_patched.c")
 
 
 def run_bison(y_file: Path, out_c: Path) -> None:

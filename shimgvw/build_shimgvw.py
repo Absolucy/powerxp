@@ -9,6 +9,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import publish, stage_component
+
 SHIMG_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = SHIMG_DIR.parent
 sys.path.insert(0, str(BUILD_ROOT / "ie"))
@@ -33,15 +36,13 @@ from ie_common import (
 	stage_ci_headers,
 	standard_sdk_includes,
 	verify_imports,
-	win_path,
 	write_if_changed,
 )
 
 OBJ_DIR = SHIMG_DIR / "obj"
 GEN_DIR = SHIMG_DIR / "gen"
-INC_DIR = SHIMG_DIR / "inc"
-ATL_DIR = SHIMG_DIR / "atl"
-TREE_DIR = SHIMG_DIR / "tree"
+INC_DIR = GEN_DIR / "include"
+ATL_DIR = GEN_DIR / "atl"
 
 SHIMG_SRC = XP_ROOT / "shell/ext/shimgvw"
 ANNOT_SRC = XP_ROOT / "printscan/ui/annotlib"
@@ -53,86 +54,6 @@ SHIMG_SOURCES = [
 	"shimgvw.cpp", "shutil.cpp", "tasks.cpp", "thumbutil.cpp",
 	"zoomwnd.cpp", "seltrack.cpp", "imgprop.cpp",
 ]
-
-SHIMG_MANIFEST = """\
-<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-<assemblyIdentity
-    name="Microsoft.Windows.Shell.shimgvw"
-    processorArchitecture="ppc"
-    version="5.1.0.0"
-    type="win32"/>
-<description>Windows Picture and Fax Viewer</description>
-<dependency>
-    <dependentAssembly>
-        <assemblyIdentity
-            type="win32"
-            name="Microsoft.Windows.Common-Controls"
-            version="6.0.0.0"
-            processorArchitecture="ppc"
-            publicKeyToken="6595b64144ccf1df"
-            language="*"
-        />
-    </dependentAssembly>
-</dependency>
-<dependency>
-    <dependentAssembly>
-        <assemblyIdentity
-            type="win32"
-            name="Microsoft.Windows.GdiPlus"
-            version="1.0.10.0"
-            processorArchitecture="ppc"
-            publicKeyToken="6595b64144ccf1df"
-            language="*"
-        />
-    </dependentAssembly>
-</dependency>
-</assembly>
-"""
-
-SHIMG_STUBS_C = """\
-/* Optional delay-loaded / printing / htmlhelp stubs for shimgvw.dll */
-typedef unsigned long DWORD;
-typedef int BOOL;
-typedef void *HANDLE;
-typedef void *HWND;
-typedef const unsigned short *LPCWSTR;
-typedef unsigned short *LPWSTR;
-
-HWND HtmlHelpW(HWND hwndCaller, LPCWSTR pszFile, unsigned int uCommand, unsigned long dwData)
-{
-	(void)hwndCaller; (void)pszFile; (void)uCommand; (void)dwData;
-	return (HWND)0;
-}
-
-BOOL OpenPrinterW(LPWSTR pPrinterName, HANDLE *phPrinter, void *pDefault)
-{
-	(void)pPrinterName; (void)pDefault;
-	if (phPrinter) *phPrinter = (HANDLE)0;
-	return 0;
-}
-
-BOOL ClosePrinter(HANDLE hPrinter)
-{
-	(void)hPrinter;
-	return 1;
-}
-
-long DocumentPropertiesW(HWND hWnd, HANDLE hPrinter, LPWSTR pDeviceName, void *pDevModeOutput, void *pDevModeInput, DWORD fMode)
-{
-	(void)hWnd; (void)hPrinter; (void)pDeviceName; (void)pDevModeOutput; (void)pDevModeInput; (void)fMode;
-	return -1;
-}
-
-BOOL EnumPrintersW(DWORD Flags, LPWSTR Name, DWORD Level, void *pPrinterEnum, DWORD cbBuf, DWORD *pcbNeeded, DWORD *pcReturned)
-{
-	(void)Flags; (void)Name; (void)Level; (void)pPrinterEnum; (void)cbBuf;
-	if (pcbNeeded) *pcbNeeded = 0;
-	if (pcReturned) *pcReturned = 0;
-	return 0;
-}
-"""
-
 
 def compile_tlb(idl_path: Path, tlb_out: Path, header_out: Path) -> None:
 	tlb_out.parent.mkdir(parents=True, exist_ok=True)
@@ -166,7 +87,7 @@ def compile_tlb(idl_path: Path, tlb_out: Path, header_out: Path) -> None:
 			raise SystemExit(f"widl failed for {idl_path}")
 
 
-def stage_atl_and_headers() -> None:
+def stage_atl_and_headers() -> Path:
 	ATL_DIR.mkdir(parents=True, exist_ok=True)
 	INC_DIR.mkdir(parents=True, exist_ok=True)
 	# Reuse shell32's PPC-patched ATL 3.0 headers + atltmp.h from atl21
@@ -187,9 +108,6 @@ def stage_atl_and_headers() -> None:
 		dst_annot.symlink_to(ANNOT_SRC / "annot.h")
 
 	# Case-insensitive Gdiplus*.h forwarders (reuse same mapping as shell32)
-	for f in (XP_ROOT / "public/sdk/inc/gdiplus").iterdir():
-		if f.is_file() and f.suffix.lower() == ".h":
-			pass
 	for alias, target in {
 		"Stdio.h": "stdio.h",
 		"gdiplusImaging.h": "gdiplusimaging.h",
@@ -225,44 +143,16 @@ def stage_atl_and_headers() -> None:
 	}.items():
 		write_if_changed(INC_DIR / alias, f"#include <{target}>\n")
 
-	# Patch cfdefs.h for explicit &CClassFactory::Method member function pointers
-	cf_txt = (XP_ROOT / "shell/inc/cfdefs.h").read_text(errors="replace").replace(
-		"const IClassFactoryVtbl c_CFVtbl = {\n"
-		"    CClassFactory::QueryInterface,  \n"
-		"    CClassFactory::AddRef, \n"
-		"    CClassFactory::Release,\n"
-		"    CClassFactory::CreateInstance,\n"
-		"    CClassFactory::LockServer\n"
-		"};",
-		"const IClassFactoryVtbl c_CFVtbl = {\n"
-		"    &CClassFactory::QueryInterface,\n"
-		"    &CClassFactory::AddRef,\n"
-		"    &CClassFactory::Release,\n"
-		"    &CClassFactory::CreateInstance,\n"
-		"    &CClassFactory::LockServer\n"
-		"};",
-	)
-	write_if_changed(INC_DIR / "cfdefs.h", cf_txt)
-
-	# Symlink shimgvw sources into TREE_DIR with patched prevctrl.h so quoted includes resolve cleanly
-	TREE_DIR.mkdir(parents=True, exist_ok=True)
-	for f in SHIMG_SRC.iterdir():
-		if not f.is_file() or f.name.lower() == "prevctrl.h":
-			continue
-		dst = TREE_DIR / f.name
-		if dst.is_symlink():
-			if dst.resolve() != f.resolve():
-				dst.unlink()
-				dst.symlink_to(f)
-		elif not dst.exists():
-			dst.symlink_to(f)
-	pc_txt = (SHIMG_SRC / "prevctrl.h").read_text(errors="replace").replace(
-		"public IProvideClassInfo2Impl<&CLSID_Preview, NULL, &LIBID_PREVIEWLib>,",
-		"public IProvideClassInfo2Impl<&CLSID_Preview, (const IID*)NULL, &LIBID_PREVIEWLib>,",
-	)
-	for nm in ("prevctrl.h", "prevCtrl.h", "PrevCtrl.h"):
-		write_if_changed(TREE_DIR / nm, pc_txt)
-		write_if_changed(INC_DIR / nm, pc_txt)
+	shared = stage_component(BUILD_ROOT, XP_ROOT, "shell-headers")
+	publish(shared / "shell/inc/cfdefs.h", INC_DIR / "cfdefs.h")
+	layer = stage_component(BUILD_ROOT, XP_ROOT, "shimgvw", subtrees=["shell/ext/shimgvw"])
+	tree = layer / "shell/ext/shimgvw"
+	for name in ("prevctrl.h", "prevCtrl.h", "PrevCtrl.h"):
+		if name != "prevctrl.h":
+			publish(tree / "prevctrl.h", tree / name)
+		publish(tree / "prevctrl.h", INC_DIR / name)
+	for src in (layer / "support").iterdir():
+		publish(src, GEN_DIR / src.name)
 
 	stage_ci_headers(
 		[SHIMG_SRC, ANNOT_SRC],
@@ -278,12 +168,13 @@ def stage_atl_and_headers() -> None:
 		],
 		INC_DIR,
 	)
+	return tree
 
 
 def build(jobs: int, regen_rc: bool = False) -> None:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
 	GEN_DIR.mkdir(parents=True, exist_ok=True)
-	stage_atl_and_headers()
+	tree = stage_atl_and_headers()
 
 	# Generate extmsg.h / extmsg.rc from extmsg.mc
 	if regen_rc or not (GEN_DIR / "extmsg.h").exists():
@@ -297,16 +188,9 @@ def build(jobs: int, regen_rc: bool = False) -> None:
 
 	# Stage selfreg.inx as shimgvw_selfreg.inf
 	selfreg_inf = GEN_DIR / "shimgvw_selfreg.inf"
-	write_if_changed(selfreg_inf, (SHIMG_SRC / "selfreg.inx").read_text(errors="replace"))
-
-	# Write manifest and wrapper RC (embeds manifest as resource 123)
-	write_if_changed(GEN_DIR / "shimgvw.manifest", SHIMG_MANIFEST)
-	write_if_changed(
-		GEN_DIR / "shimgvw_wrap.rc",
-		'#include "shimgvw.rc"\n123 24 "shimgvw.manifest"\n',
-	)
+	publish(SHIMG_SRC / "selfreg.inx", selfreg_inf)
 	stubs_c = GEN_DIR / "shimgvw_stubs.c"
-	write_if_changed(stubs_c, SHIMG_STUBS_C)
+
 
 	dcr_defs = [
 		"-DDCR_USE_NEW_105760", "-DDCR_USE_NEW_127084", "-DDCR_USE_NEW_135429",
@@ -333,7 +217,6 @@ def build(jobs: int, regen_rc: bool = False) -> None:
 		f"-I{GEN_DIR}",
 		f"-I{INC_DIR}",
 		f"-I{ATL_DIR}",
-		f"-I{SH32_DIR / 'patched/inc_shell'}",
 		f"-I{SHIMG_SRC}",
 		f"-I{ANNOT_SRC}",
 		f"-I{SH32_DIR / 'gen'}",
@@ -347,6 +230,7 @@ def build(jobs: int, regen_rc: bool = False) -> None:
 	c_flags = [*common_flags, *C_ONLY_FLAGS, *inc_flags]
 	cxx_flags = [*common_flags, *CXX_ONLY_FLAGS, "-fdelayed-template-parsing", *inc_flags]
 
+	layout = esc(str(OUT_DIR / "components/shimgvw.layers"))
 	ninja = [
 		"ninja_required_version = 1.5",
 		f"cc = {CLANG}",
@@ -369,25 +253,26 @@ def build(jobs: int, regen_rc: bool = False) -> None:
 
 	objs: list[Path] = []
 	for fn in SHIMG_SOURCES:
-		src = TREE_DIR / fn
+		src = tree / fn
 		obj = OBJ_DIR / f"{src.stem}.obj"
 		objs.append(obj)
-		ninja.append(f"build {esc(str(obj))}: cxx {esc(str(src))}")
+		ninja.append(f"build {esc(str(obj))}: cxx {esc(str(src))} | {layout}")
 
 	annot_obj = OBJ_DIR / "annot.obj"
 	objs.append(annot_obj)
-	ninja.append(f"build {esc(str(annot_obj))}: cxx {esc(str(ANNOT_SRC / 'annot.cpp'))}")
+	ninja.append(f"build {esc(str(annot_obj))}: cxx {esc(str(ANNOT_SRC / 'annot.cpp'))} | {layout}")
 
 	stubs_obj = OBJ_DIR / "shimgvw_stubs.obj"
 	objs.append(stubs_obj)
-	ninja.append(f"build {esc(str(stubs_obj))}: cc {esc(str(stubs_c))}")
+	ninja.append(f"build {esc(str(stubs_obj))}: cc {esc(str(stubs_c))} | {layout}")
 
 	ninja_path = SHIMG_DIR / "build.ninja"
 	write_if_changed(ninja_path, "\n".join(ninja) + "\n")
 	subprocess.run(["ninja", "-f", str(ninja_path), "-k", "0", "-j", str(jobs)], check=True)
 
 	res_out = OBJ_DIR / "shimgvw.res"
-	if regen_rc or not res_out.exists():
+	resources = [selfreg_inf, GEN_DIR / "shimgvw.manifest", GEN_DIR / "shimgvw_wrap.rc", SHIMG_SRC / "shimgvw.rc"]
+	if regen_rc or not res_out.exists() or any(p.stat().st_mtime_ns > res_out.stat().st_mtime_ns for p in resources):
 		compile_rc(
 			GEN_DIR / "shimgvw_wrap.rc",
 			res_out,

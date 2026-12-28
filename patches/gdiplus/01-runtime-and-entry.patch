@@ -1,0 +1,373 @@
+Port GDI+ operators, API entry points, class declarations and loop scopes to Clang.
+
+diff --git a/windows/advcore/gdiplus/engine/ddi/dpregion.cpp b/windows/advcore/gdiplus/engine/ddi/dpregion.cpp
+index 2daa37474a066355326877ed9a53ea492f1ccf38..3c82705477f505edd597bda719f04d8ec28d859b 100644
+--- a/windows/advcore/gdiplus/engine/ddi/dpregion.cpp
++++ b/windows/advcore/gdiplus/engine/ddi/dpregion.cpp
+@@ -4776,7 +4776,7 @@ const UINT MarkWallBit = PathPointTypeDashMode; // 0x10, currently in dash mode.
+                            types.AdjustCount(1); \
+                            *Types++ |= pointtype;
+ 
+-DpRegion::GetOutlinePoints(DynPointArray& points,
++BOOL DpRegion::GetOutlinePoints(DynPointArray& points,
+                            DynByteArray& types) const
+ {
+     if (IsSimple())
+diff --git a/windows/advcore/gdiplus/engine/entry/brush.cpp b/windows/advcore/gdiplus/engine/entry/brush.cpp
+index f6d7968191f305f65cf6cd9215f582df53519c83..4c0b8708aab44be411272edbcb428bb9be14b24f 100644
+--- a/windows/advcore/gdiplus/engine/entry/brush.cpp
++++ b/windows/advcore/gdiplus/engine/entry/brush.cpp
+@@ -1552,7 +1552,7 @@ GpPathGradient::Flatten(GpMatrix* matrix) const
+                 // size and copy up the last color.  It is the apps responsibility
+                 // to estimate and specify the correct number of flattened points.
+                 
+-                const_cast<GpColor*>(DeviceBrush.ColorsPtr) = (GpColor*) GpRealloc((VOID*)DeviceBrush.ColorsPtr, 
++                *const_cast<GpColor**>(&DeviceBrush.ColorsPtr) = (GpColor*) GpRealloc((VOID*)DeviceBrush.ColorsPtr, 
+                                                              sizeof(GpColor)*DeviceBrush.Count);
+ 
+                 if (DeviceBrush.ColorsPtr != NULL)
+@@ -5277,9 +5277,11 @@ GpPathGradient::SetData(
+ 
+     if (DeviceBrush.ColorsPtr != NULL)
+     {
+-        for (UINT32 i = 0; i < brushData->SurroundingColorCount; i++)
++        UINT32 i;
++        for (i = 0; i < brushData->SurroundingColorCount; i++)
+         {
+-            SetSurroundColor(GpColor(surroundingColors[i]), i);
++            GpColor tmpColor(surroundingColors[i]);
++            SetSurroundColor(tmpColor, i);
+         }
+         
+         // OneSurroundColor requires n colors and they are all set to the 
+diff --git a/windows/advcore/gdiplus/engine/entry/cachedbitmap.cpp b/windows/advcore/gdiplus/engine/entry/cachedbitmap.cpp
+index 9c546afa543eeafe91a301830e3db6ae7770f27e..e9d7c04b4d801cefc9a618244286df1d61d5aa85 100644
+--- a/windows/advcore/gdiplus/engine/entry/cachedbitmap.cpp
++++ b/windows/advcore/gdiplus/engine/entry/cachedbitmap.cpp
+@@ -325,7 +325,8 @@ GpCachedBitmap::GpCachedBitmap(GpBitmap *bitmap, GpGraphics *graphics)
+ 
+         // Run through all the pixels in this scanline.
+ 
+-        for(INT x = 0; x < DeviceCachedBitmap.Width; x++)
++        INT x;
++        for(x = 0; x < DeviceCachedBitmap.Width; x++)
+         {
+ 
+             // Compute the transparency state for the current pixel.
+diff --git a/windows/advcore/gdiplus/engine/entry/facerealization.cpp b/windows/advcore/gdiplus/engine/entry/facerealization.cpp
+index ba9a90b38f5953d5cba6b9de32ec3c92c1a189ed..301e420941d954459bd1bd1357b94090a725442b 100644
+--- a/windows/advcore/gdiplus/engine/entry/facerealization.cpp
++++ b/windows/advcore/gdiplus/engine/entry/facerealization.cpp
+@@ -287,7 +287,7 @@ GpFaceRealization::~GpFaceRealization ()
+ }
+ 
+ 
+-GpFaceRealization::ReuseRealizedFace()
++BOOL GpFaceRealization::ReuseRealizedFace()
+ {
+ 
+     if (prface != (CacheFaceRealization *) NULL )
+@@ -322,7 +322,7 @@ GpFaceRealization::ReuseRealizedFace()
+ 
+ 
+ 
+-GpFaceRealization::DeleteRealizedFace()
++BOOL GpFaceRealization::DeleteRealizedFace()
+ {
+ 
+     if (prface != (CacheFaceRealization *) NULL )
+@@ -2008,7 +2008,8 @@ GpFaceRealization::GetAAGlyphDataCached(
+     ASSERT(glyphData);
+ 
+     // check if we already have a bitmap for this subposition
+-    for (GpGlyphAABits * cur = glyphData->GlyphAABits; cur != 0; cur = cur->Next)
++    GpGlyphAABits * cur;
++    for (cur = glyphData->GlyphAABits; cur != 0; cur = cur->Next)
+     {
+         if (cur->X == subPosX && cur->Y == subPosY)
+             break;
+diff --git a/windows/advcore/gdiplus/engine/entry/graphicsfill.cpp b/windows/advcore/gdiplus/engine/entry/graphicsfill.cpp
+index e349d754e73d9212509d19539e28facdcb69a643..ece99ecb3134eb9e65dbebe5fdd0c80c1763cfbb 100644
+--- a/windows/advcore/gdiplus/engine/entry/graphicsfill.cpp
++++ b/windows/advcore/gdiplus/engine/entry/graphicsfill.cpp
+@@ -309,7 +309,7 @@ GpGraphics::FillPolygon(
+ 
+     ASSERT(this->IsValid() && brush->IsValid());
+ 
+-    const stackCount = 30;
++    const INT stackCount = 30;
+     GpPointF stackPoints[stackCount];
+     BYTE stackTypes[stackCount];
+ 
+@@ -782,7 +782,7 @@ GpGraphics::DrawLines(
+ 
+     ASSERT(this->IsValid() && pen->IsValid());
+ 
+-    const stackCount = 30;
++    const INT stackCount = 30;
+     GpPointF stackPoints[stackCount];
+     BYTE stackTypes[stackCount];
+ 
+diff --git a/windows/advcore/gdiplus/engine/entry/graphicstext.cpp b/windows/advcore/gdiplus/engine/entry/graphicstext.cpp
+index be2279548b72ef15c6ae0c77d11ac5ca5ff64080..4ca34184d2b6f348a948a6ef09e56bcdbd33f7e2 100644
+--- a/windows/advcore/gdiplus/engine/entry/graphicstext.cpp
++++ b/windows/advcore/gdiplus/engine/entry/graphicstext.cpp
+@@ -318,7 +318,8 @@ GpGraphics::DrawString(
+ 
+     EmfPlusDisabler disableEmfPlus(&Metafile);
+ 
+-    status = imager->Draw(this, &PointF(layoutRect->X, layoutRect->Y));
++    PointF tmpOrigin(layoutRect->X, layoutRect->Y);
++    status = imager->Draw(this, &tmpOrigin);
+ 
+     delete imager;
+ 
+@@ -1207,15 +1208,8 @@ GpStatus GpGraphics::DrawFontStyleLine(
+             matrix->Transform(points, 2);
+         }
+ 
+-        status = DrawLine(
+-            &GpPen(
+-                brush,
+-                drawingParams[i].Y,
+-                UnitPixel
+-            ),
+-            points[0],
+-            points[1]
+-        );
++        GpPen tmpPen(brush, drawingParams[i].Y, UnitPixel);
++        status = DrawLine(&tmpPen, points[0], points[1]);
+ 
+         IF_NOT_OK_WARN_AND_RETURN(status);
+     }
+diff --git a/windows/advcore/gdiplus/engine/entry/initialize.cpp b/windows/advcore/gdiplus/engine/entry/initialize.cpp
+index 2bbc9a6257e4add2360e8f0a98ff3e2a9553e97a..7f010ea8e016992bc87c424805dc2801865bd947 100644
+--- a/windows/advcore/gdiplus/engine/entry/initialize.cpp
++++ b/windows/advcore/gdiplus/engine/entry/initialize.cpp
+@@ -846,7 +846,8 @@ BOOL InitSystemFontsDirs(void)
+                 AnsiStrFromUnicode fontsStrA(Globals::FontsDirW);
+ 
+                 //  String cat ascii onto wide char
+-                for (UINT c = 0; c < systemSubstrLength && c < MAX_PATH; c++)
++                UINT c;
++                for (c = 0; c < systemSubstrLength && c < MAX_PATH; c++)
+                     systemStrA[windowsStrLength + c] = SystemSubdirA[c];
+ 
+                 //  String cat ascii onto wide char
+diff --git a/windows/advcore/gdiplus/engine/entry/metaplay.cpp b/windows/advcore/gdiplus/engine/entry/metaplay.cpp
+index 500c65d3e69c12feb42fcb83dcc8ed766f7e0409..d62d21b1daa82e7218ded87a8a7b89481a88f469 100644
+--- a/windows/advcore/gdiplus/engine/entry/metaplay.cpp
++++ b/windows/advcore/gdiplus/engine/entry/metaplay.cpp
+@@ -31,7 +31,7 @@
+ 
+ 
+ typedef VOID (EmfPlusRecordPlay::*PLAYRECORDFUNC)(MetafilePlayer * player, EmfPlusRecordType recordType, UINT flags, UINT dataSize) const;
+-PLAYRECORDFUNC RecordPlayFuncs[];
++extern PLAYRECORDFUNC RecordPlayFuncs[];
+ 
+ /**************************************************************************\
+ *
+diff --git a/windows/advcore/gdiplus/engine/entry/path.cpp b/windows/advcore/gdiplus/engine/entry/path.cpp
+index 8be3f221382a560506d164c30503ec755f6eaec7..aab3d1f9534f46be0d65128b37263d073d24acfa 100644
+--- a/windows/advcore/gdiplus/engine/entry/path.cpp
++++ b/windows/advcore/gdiplus/engine/entry/path.cpp
+@@ -5436,7 +5436,8 @@ GpPath::AddString(
+         return status;
+     }
+ 
+-    status = imager->AddToPath(this, &PointF(layoutRect->X, layoutRect->Y));
++    PointF tmpOrigin(layoutRect->X, layoutRect->Y);
++    status = imager->AddToPath(this, &tmpOrigin);
+     delete imager;
+     UpdateUid();
+     InvalidateCache();
+diff --git a/windows/advcore/gdiplus/engine/entry/pathselfintersectremover.cpp b/windows/advcore/gdiplus/engine/entry/pathselfintersectremover.cpp
+index b79e87ccc98f4b19f91820d5513594efd9d2e114..c11f85675699903b8ac90d92175f0e404d88482e 100644
+--- a/windows/advcore/gdiplus/engine/entry/pathselfintersectremover.cpp
++++ b/windows/advcore/gdiplus/engine/entry/pathselfintersectremover.cpp
+@@ -2980,7 +2980,8 @@ GpStatus PathSelfIntersectRemover::RemoveSelfIntersects()
+     
+     // Initialize the linked list Next pointers:
+     
+-    for(int i = 0; i < count-1; i++)
++    int i;
++    for(i = 0; i < count-1; i++)
+     {
+         EdgeList[i].Next = i+1;
+     }
+@@ -3016,7 +3017,7 @@ GpStatus PathSelfIntersectRemover::RemoveSelfIntersects()
+     
+     // Initialize the linked list Next pointers:
+     
+-    for(int i = 0; i < count-1; i++)
++    for(i = 0; i < count-1; i++)
+     {
+         EdgeList[i].Next = i+1;
+     }
+diff --git a/windows/advcore/gdiplus/engine/entry/pathwidener.cpp b/windows/advcore/gdiplus/engine/entry/pathwidener.cpp
+index 5014147380235bea099b246890549694608b8fd7..d19ce8c801bb75d5bcb5d30e3b76459916632994 100644
+--- a/windows/advcore/gdiplus/engine/entry/pathwidener.cpp
++++ b/windows/advcore/gdiplus/engine/entry/pathwidener.cpp
+@@ -2259,7 +2259,8 @@ GpPathWidener::SetPolygonJoin(
+     {
+         GpPointF dP;
+ 
+-        for(INT i = 0; i < count - 1; i++)
++        INT i;
++        for(i = 0; i < count - 1; i++)
+         {
+             dP = points[i + 1] - points[i];
+             GetFastAngle(&grads[i], dP);
+diff --git a/windows/advcore/gdiplus/engine/entry/precomp.hpp b/windows/advcore/gdiplus/engine/entry/precomp.hpp
+index 9aaaa241b2da98444431786260763736ef65abdd..e6e09cda8f904e3378e103ad4a2411e79b0d1ffb 100644
+--- a/windows/advcore/gdiplus/engine/entry/precomp.hpp
++++ b/windows/advcore/gdiplus/engine/entry/precomp.hpp
+@@ -75,10 +75,10 @@ extern "C" {
+ #include "fontcollection.hpp"
+ #include "aatext.hpp"
+ 
++#include "DrawGlyphData.hpp"
+ #include "graphics.hpp"
+ 
+ #include "TextImager.hpp"
+-#include "DrawGlyphData.hpp"
+ 
+ #include "fastText.hpp"
+ 
+diff --git a/windows/advcore/gdiplus/engine/flat/flatapi.cpp b/windows/advcore/gdiplus/engine/flat/flatapi.cpp
+index ed270d867a44d8cdaf91f4ca3dea37bd38c81b1e..ebe5b4b22f7f3c1173c2a7d926a8faa87b279abc 100644
+--- a/windows/advcore/gdiplus/engine/flat/flatapi.cpp
++++ b/windows/advcore/gdiplus/engine/flat/flatapi.cpp
+@@ -1387,7 +1387,7 @@ GdipAddPathPath(
+    return path->AddPath(addingPath, connect);
+ }
+ 
+-static inline
++static inline BOOL
+ EmptyString(const WCHAR * string, INT length)
+ {
+     return (length == 0 || length == -1 && string[0] == 0);
+@@ -2402,7 +2402,8 @@ GdipVectorTransformMatrixPointsI(
+ 
+    if(!pointsF) return OutOfMemory;
+ 
+-   for (INT i=0; i<count; i++)
++   INT i;
++   for (i=0; i<count; i++)
+    {
+        pointsF[i].X = TOREAL(points[i].X);
+        pointsF[i].Y = TOREAL(points[i].Y);
+diff --git a/windows/advcore/gdiplus/engine/flat/gdiplus.rc b/windows/advcore/gdiplus/engine/flat/gdiplus.rc
+index 30ce10ab548cf061ddff0bc2e512af4dd9c0c5fe..1ec48acaa02ec9ee55040ca56a666ec2cf3a9c48 100644
+--- a/windows/advcore/gdiplus/engine/flat/gdiplus.rc
++++ b/windows/advcore/gdiplus/engine/flat/gdiplus.rc
+@@ -13,8 +13,8 @@
+ 
+ //  Database of Thai words - centerpiece of Thai word/line break algorithm
+ //
+-SIAMMAIN    SIAMDB      "..\\Text\\Uniscribe\\siammain.bin"
+-SIAMSPL     SIAMDB      "..\\Text\\Uniscribe\\siamspl.bin"
++// SIAMMAIN omitted
++// SIAMSPL omitted
+ 
+ #define VER_FILETYPE                    VFT_DLL
+ #define VER_FILESUBTYPE                 VFT2_UNKNOWN
+diff --git a/windows/advcore/gdiplus/engine/runtime/mem.cpp b/windows/advcore/gdiplus/engine/runtime/mem.cpp
+index d84af1fe3cb2b494109f54c45d1aa5a54aaae600..0ca1da765aa8ddc4aa3791fb64a981e40c53e4a5 100644
+--- a/windows/advcore/gdiplus/engine/runtime/mem.cpp
++++ b/windows/advcore/gdiplus/engine/runtime/mem.cpp
+@@ -1006,3 +1006,8 @@ extern "C" void GpFree(void *memblock)
+ }
+ 
+     
++
++void* __cdecl operator new(size_t size) { return GpMalloc(size); }
++void __cdecl operator delete(void* p) { GpFree(p); }
++void* __cdecl operator new[](size_t size) { return GpMalloc(size); }
++void __cdecl operator delete[](void* p) { GpFree(p); }
+diff --git a/windows/advcore/gdiplus/engine/runtime/mem.h b/windows/advcore/gdiplus/engine/runtime/mem.h
+index ee69d91884e1c5ec6c4dce1a31f5deee78c19e82..5df99987126ad704c9c98d63d86a9adab6ddfe2d 100644
+--- a/windows/advcore/gdiplus/engine/runtime/mem.h
++++ b/windows/advcore/gdiplus/engine/runtime/mem.h
+@@ -86,27 +86,12 @@ void __stdcall GpFree( void *memblock );
+ // Don't ask me why we need 'static' here. But we do - otherwise
+ // it generates out-of-line versions which cause a link clash with Office.
+ 
+-static inline void* __cdecl operator new(size_t size)
+-{
+-    return GpMalloc(size);
+-}
++void* __cdecl operator new(size_t size);
++void __cdecl operator delete(void* p);
++void* __cdecl operator new[](size_t size);
++void __cdecl operator delete[](void* p);
+ 
+-static inline void __cdecl operator delete(void* p)
+-{
+-    GpFree(p);
+-}
+-
+-static inline void* __cdecl operator new[](size_t size)
+-{
+-    return GpMalloc(size);
+-}
+-
+-static inline void __cdecl operator delete[](void* p)
+-{
+-    GpFree(p);
+-}
+-
+-static inline void* __cdecl operator new(size_t size, GpTag tag, int bApi)
++inline void* __cdecl operator new(size_t size, GpTag tag, int bApi)
+ {
+ #if GPMEM_ALLOC_CHK_LIST
+     void * mem = GpMalloc(size);
+@@ -117,7 +102,7 @@ static inline void* __cdecl operator new(size_t size, GpTag tag, int bApi)
+ #endif
+ }
+ 
+-static inline void* __cdecl operator new[](size_t size, GpTag tag, int bApi)
++inline void* __cdecl operator new[](size_t size, GpTag tag, int bApi)
+ {
+ #if GPMEM_ALLOC_CHK_LIST
+     void * mem = GpMalloc(size);
+diff --git a/windows/advcore/gdiplus/engine/runtime/unicode.cpp b/windows/advcore/gdiplus/engine/runtime/unicode.cpp
+index 4f7fad52e4dc356a1dc20a9d0200ac32f480ecbf..68c736f78e142c19ece17ee2b4478fe798a4c457 100644
+--- a/windows/advcore/gdiplus/engine/runtime/unicode.cpp
++++ b/windows/advcore/gdiplus/engine/runtime/unicode.cpp
+@@ -233,7 +233,8 @@ GpRuntime::UnicodeStringCopyCount(
+     const WCHAR *src,
+     size_t count)
+ {
+-    for (UINT i = 0; (i < count) && (*src != NULL); i++)
++    UINT i;
++    for (i = 0; (i < count) && (*src != NULL); i++)
+     {
+         *dest++ = *src++;
+     }
+diff --git a/windows/core/ntgdi/client/cliumpd.h b/windows/core/ntgdi/client/cliumpd.h
+index 510f58513fb296992b03e3539e0960d4eb717946..5c84ae5c601edee47cbcef4398f2070447388954 100644
+--- a/windows/core/ntgdi/client/cliumpd.h
++++ b/windows/core/ntgdi/client/cliumpd.h
+@@ -67,7 +67,7 @@ LoadUserModePrinterDriverEx(
+     HANDLE              hPrinter
+     );
+ 
+-UnloadUserModePrinterDriver(
++BOOL UnloadUserModePrinterDriver(
+     PUMPD   pUMPD,
+     BOOL    bNotifySpooler,
+     HANDLE  hPrinter
+diff --git a/windows/core/ntgdi/client/local.h b/windows/core/ntgdi/client/local.h
+index fd51f14086fc5c357db7b4c69bb730b9c01426e7..781e156b23eb8bc67dd4fc9da27bb2b99d9d98be 100644
+--- a/windows/core/ntgdi/client/local.h
++++ b/windows/core/ntgdi/client/local.h
+@@ -1447,7 +1447,7 @@ extern BYTE GetCurrentDefaultChar(HDC hdc);
+ extern BOOL bSetUpUnicodeStringDBCS(UINT iFirst,UINT iLast,PUCHAR puchTmp,
+                                     PWCHAR pwc, UINT uiCodePage,CHAR chDefaultChar);
+ 
+-extern WINAPI NamedEscape(HDC,LPWSTR,int,int,LPCSTR,int,LPSTR);
++extern int WINAPI NamedEscape(HDC,LPWSTR,int,int,LPCSTR,int,LPSTR);
+ extern BOOL RemoteRasterizerCompatible(HANDLE hSpooler);
+ 
+ void ConvertDxArray(UINT CP,char *pszDBCS,INT *pDxDBCS,UINT c,INT *pDxU, BOOL bPdy);

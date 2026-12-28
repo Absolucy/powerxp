@@ -1,0 +1,28 @@
+Use explicit types in the Solitaire header and standard string-literal concatenation in Media Player.
+
+diff --git a/multimedia/media/mplayer2/mplayer.h b/multimedia/media/mplayer2/mplayer.h
+index 0cb3f9b7f415bfb17b0dc9fb98044b40994acdf7..2a603be93337a107e8d911dd58d1f0e593065710 100644
+--- a/multimedia/media/mplayer2/mplayer.h
++++ b/multimedia/media/mplayer2/mplayer.h
+@@ -123,7 +123,7 @@ extern BOOL    gfShowPreview;
+  * (Anyone know of a better way to do this?)
+  */
+ #ifdef UNICODE
+-#define TS  L"ws"L
++#define TS  "ws"
+ #ifdef DEBUG
+ #define DTS "ws"    /* For unicode args to ASCII API */
+ #endif
+diff --git a/shell/osshell/games/sol/game.h b/shell/osshell/games/sol/game.h
+index 7a53b3423be18e03fec4c9cf2a668f42ca9b7b76..128234e312c368531da4ebfb124d24e6944bffe6 100644
+--- a/shell/osshell/games/sol/game.h
++++ b/shell/osshell/games/sol/game.h
+@@ -7,7 +7,7 @@
+ /* GaMe struct  */
+ typedef struct _gm
+ {
+-	LRESULT (FAR *lpfnGmProc)(GM, INT, WPARAM, LPARAM); /* our illustrious gameproc  */
++	LRESULT (FAR *lpfnGmProc)(struct _gm *, INT, WPARAM, LPARAM); /* our illustrious gameproc  */
+ 	UDR  udr;          /* undo record  */
+ 	BOOL fDealt;       /* TRUE if cards have been dealt  */
+ 	BOOL fInput;       /* TRUE if input has been recieved after dealing */

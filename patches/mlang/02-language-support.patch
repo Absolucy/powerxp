@@ -1,0 +1,233 @@
+Give MLang routines and local variables explicit types and scopes.
+
+diff --git a/shell/ext/mlang/convbase.cpp b/shell/ext/mlang/convbase.cpp
+index 4888377326b5380090a6070e0d52fa1a7f63a7a2..0f836f36e4f0cb8f04d7a011ffe108a1f519d39c 100644
+--- a/shell/ext/mlang/convbase.cpp
++++ b/shell/ext/mlang/convbase.cpp
+@@ -111,7 +111,8 @@ BOOL CINetCodeConverter::OutputOverflowBuffer()
+ 			m_cchOutput++;
+ 		} else {
+ 			// Overflow again
+-			for (int n2 = 0; n < m_cchOverflow; n++, n2++)
++			int n2 = 0;
++			for (; n < m_cchOverflow; n++, n2++)
+ 				m_OverflowBuffer[n2] = m_OverflowBuffer[n];
+ 			m_cchOverflow = n2;
+ 			return FALSE;
+diff --git a/shell/ext/mlang/detect.h b/shell/ext/mlang/detect.h
+index f1f43c2cf75df9ec1b210664b7598af62379cf2f..edc0b6a374b38ed6e70e90fa93b7cfcce0a484df 100644
+--- a/shell/ext/mlang/detect.h
++++ b/shell/ext/mlang/detect.h
+@@ -329,7 +329,8 @@ public:
+ 	void SelectCodePages (void);
+ 
+ 	void RemoveZeroScores (void) {
+-		for (unsigned int i = 0, j = 0; i < m_nUsed; i++)
++		unsigned int j = 0;
++		for (unsigned int i = 0; i < m_nUsed; i++)
+ 		{
+ 			if (m_p[i].GetScore() > MINRAWSCORE)
+ 				m_p[j++] = m_p[i];
+@@ -348,7 +349,8 @@ public:
+ 
+ 	CScore & FindHighScore (void) {
+ 		int highscore = 0;
+-		for (unsigned int i = 0, highidx = 0; i < m_nUsed; i++) {
++		unsigned int highidx = 0;
++		for (unsigned int i = 0; i < m_nUsed; i++) {
+ 			if (m_p[i].GetScore() > highscore)
+ 			{
+ 				highscore = m_p[i].GetScore();
+diff --git a/shell/ext/mlang/init.cpp b/shell/ext/mlang/init.cpp
+index f84a5f94c8d66ed0bf207d60a442614d10e5cccb..3f8b1318e71a3cdb1a4c99960949f52932ab7f53 100644
+--- a/shell/ext/mlang/init.cpp
++++ b/shell/ext/mlang/init.cpp
+@@ -101,7 +101,7 @@ void FreeGlobalObjects(void)
+ //
+ //  DLL part of the Object
+ //
+-extern "C" BOOL WINAPI DllMain(HMODULE hInstance, DWORD dwReason, LPVOID)
++extern "C" BOOL WINAPI DllMain(HINSTANCE hInstance, DWORD dwReason, LPVOID)
+ {
+     BOOL fRet = TRUE;
+ 
+diff --git a/shell/ext/mlang/lcdetect.cpp b/shell/ext/mlang/lcdetect.cpp
+index 0a4257588ee442ba200d9eb6a8603f4997ae9ada..086fde004ba260c171bc5b8f4a6ca8bb146cd9d4 100644
+--- a/shell/ext/mlang/lcdetect.cpp
++++ b/shell/ext/mlang/lcdetect.cpp
+@@ -774,7 +774,8 @@ LCDetect::ScoreLanguageW (LPCWSTR wcs, int nch, CScores &S, PCLCDConfigure pC) c
+ 	
+ 	int nMaxScore = 0;
+ 
+-	for (unsigned int i = 0; i < GetNUnicodeLanguages(); i++)
++	unsigned int i;
++	for (i = 0; i < GetNUnicodeLanguages(); i++)
+ 	{
+ 		if (anScore[i] > nMaxScore)
+ 			nMaxScore = anScore[i];
+diff --git a/shell/ext/mlang/lcinit.cpp b/shell/ext/mlang/lcinit.cpp
+index 101a689a528de22f22c58969f2dd8ac9a6ae790f..aa9d51a16b6eb4e639d96e2dc11d26b03716c39a 100644
+--- a/shell/ext/mlang/lcinit.cpp
++++ b/shell/ext/mlang/lcinit.cpp
+@@ -245,7 +245,8 @@ LCDetect::~LCDetect ()
+ {
+     delete m_pHU27Bit;
+ 
+-    for (unsigned int i = 0; i < m_n7BitLanguages; i++)
++    unsigned int i;
++    for (i = 0; i < m_n7BitLanguages; i++)
+         delete m_pp7BitLanguages[i];
+     delete m_pp7BitLanguages;
+ 
+@@ -566,7 +567,8 @@ LCDetect::BuildState (DWORD nFileSize)
+ 
+ 	// Set up quick-reference arrays used by the scoring inner loops
+ 
+-	for (unsigned int i = 0; i < GetN7BitLanguages(); i++)
++	unsigned int i;
++	for (i = 0; i < GetN7BitLanguages(); i++)
+ 		m_paHElt7Bit[i] = Get7BitLanguage(i)->GetLangHistogram()->Array();
+ 
+ 	m_nHElt8Bit = 0;
+diff --git a/shell/ext/mlang/mlflink.cpp b/shell/ext/mlang/mlflink.cpp
+index f9c833234b815e171502f691424eb2e0b254284b..9f403507bd5a84ad976d54be4c6adf5ed8df6253 100644
+--- a/shell/ext/mlang/mlflink.cpp
++++ b/shell/ext/mlang/mlflink.cpp
+@@ -699,7 +699,8 @@ HRESULT GetCharCodePagesEx(WCHAR chSrc, DWORD* pdwCodePages, DWORD dwFlags)
+         pbBlock = pBuffer + READWINTELWORD(pwTable[nBlock]);
+     }
+ 
+-    for (int nDoneLen = 0; SUCCEEDED(hr) && nDoneLen < (int)READWINTELDWORD(pHeader->m_dwBlockSize); nDoneLen += nLen)
++    int nDoneLen;
++    for (nDoneLen = 0; SUCCEEDED(hr) && nDoneLen < (int)READWINTELDWORD(pHeader->m_dwBlockSize); nDoneLen += nLen)
+     {
+         BYTE bCmd = pbBlock[--iCmd];
+         if (bCmd < pHeader->m_abCmdCode[1])
+@@ -968,7 +969,8 @@ STDMETHODIMP CMLFLink::CodePageToCodePages(UINT uCodePage, DWORD* pdwCodePages)
+     ASSERT_THIS;
+     ASSERT_WRITE_PTR_OR_NULL(pdwCodePages);
+ 
+-    for (int iCharSet = 0; g_CharSetTransTable[iCharSet].uCodePage; iCharSet++)
++    int iCharSet;
++    for (iCharSet = 0; g_CharSetTransTable[iCharSet].uCodePage; iCharSet++)
+     {
+         if (uCodePage == g_CharSetTransTable[iCharSet].uCodePage)
+         {
+@@ -1437,7 +1439,8 @@ STDMETHODIMP CMLFLink::MapFont(HDC hDC, DWORD dwCodePages, HFONT hSrcFont, HFONT
+         }
+ 
+         hr = S_FALSE; // hr == S_FALSE means that we didn't find the font in the cache
+-        for (int n = 0; n < 32 && dwCodePages; n++)
++        int n;
++        for (n = 0; n < 32 && dwCodePages; n++)
+         {
+             hr = CodePagesToCodePage(dwCodePages, 0, &fm.auCodePage[n]); // Pick one of CodePages
+ 
+@@ -1464,14 +1467,14 @@ STDMETHODIMP CMLFLink::MapFont(HDC hDC, DWORD dwCodePages, HFONT hSrcFont, HFONT
+     if (hr == S_FALSE) // Not exist in cache
+     {
+ 
+-        hr = MapFontCodePages(fm, GetFaceNameRegistry);
++        hr = MapFontCodePages(fm, &CMLFLink::GetFaceNameRegistry);
+ 
+         if (hr == MLSTR_E_FACEMAPPINGFAILURE)
+-            hr = MapFontCodePages(fm, GetFaceNameGDI);
++            hr = MapFontCodePages(fm, &CMLFLink::GetFaceNameGDI);
+ 
+         // Handle font link failure case for NT5
+         if (hr == MLSTR_E_FACEMAPPINGFAILURE && g_bIsNT5)
+-            hr = MapFontCodePages(fm, GetFaceNameMIME);
++            hr = MapFontCodePages(fm, &CMLFLink::GetFaceNameMIME);
+ 
+         if (SUCCEEDED(hr) && fDisplay && m_pFontMappingCache)
+             hr = m_pFontMappingCache->AddEntry(fm.auCodePage[fm.iCP], fm.lfSrcFont, fm.hDestFont);
+@@ -1552,7 +1555,8 @@ HRESULT CMLFLink::MapFontCodePages(CFontMappingInfo& fm, PFNGETFACENAME pfnGetFa
+             // If face name is from registry or MIMEDB, we set charset to codepage charset.
+             if (fm.lfDestFont.lfCharSet == DEFAULT_CHARSET)
+             {
+-                for (int iCharSet = 0; g_CharSetTransTable[iCharSet].uCodePage; iCharSet++)
++                int iCharSet;
++    for (iCharSet = 0; g_CharSetTransTable[iCharSet].uCodePage; iCharSet++)
+                 {
+                     if (fm.auCodePage[fm.iCP] == g_CharSetTransTable[iCharSet].uCodePage)
+                     {
+@@ -1675,7 +1679,8 @@ HRESULT CMLFLink::GetFaceNameGDI(CFontMappingInfo& fm)
+ {
+     HRESULT hr = S_OK;
+ 
+-    for (int iCharSet = 0; g_CharSetTransTable[iCharSet].uCodePage; iCharSet++)
++    int iCharSet;
++    for (iCharSet = 0; g_CharSetTransTable[iCharSet].uCodePage; iCharSet++)
+     {
+         if (fm.auCodePage[fm.iCP] == g_CharSetTransTable[iCharSet].uCodePage)
+             break;
+@@ -1992,7 +1997,7 @@ HRESULT CMLFLink::CFontMappingCache::AddEntry(UINT uCodePage, const LOGFONT& lfS
+             // Init free entries
+             for (int n = 0; n < NUMFONTMAPENTRIES; n++)
+             {
+-                const nEnt = n + 1; // + 1 for sentinel
++                const int nEnt = n + 1; // + 1 for sentinel
+ 
+                 if (n < NUMFONTMAPENTRIES - 1)
+                     pEntries[nEnt].m_pNext = &pEntries[nEnt + 1];
+@@ -3822,7 +3827,8 @@ int CALLBACK CMLFLink2::CFontMappingCache2::SetFontScriptsEnumFontProc(const LOG
+     {
+         if (g_pfont_table)
+         {
+-            for (int i=1; i<= (int)g_pfont_table[0].dwCodePages[0]; i++)
++            int i;
++            for (i=1; i<= (int)g_pfont_table[0].dwCodePages[0]; i++)
+                 if (!MLStrCmpNI(plfFont->lfFaceName, g_pfont_table[i].szFaceName, LF_FACESIZE))
+                 {
+                     SCRIPT_IDS scripts = 1;
+diff --git a/shell/ext/mlang/mlstr.cpp b/shell/ext/mlang/mlstr.cpp
+index 6f4b06839e5eba1d44f2523426a75de1f85d5a57..c38a49b1c8e5a9da6b4e7432fb05d9c193d2ef3b 100644
+--- a/shell/ext/mlang/mlstr.cpp
++++ b/shell/ext/mlang/mlstr.cpp
+@@ -779,7 +779,8 @@ HRESULT CMLStr::GetCCh(long cchOffset, long lLen, long* pcchLen)
+ 
+             if (SUCCEEDED(hr = m_pMLStrBufA->LockBuf(cchOffset, cchRest, &pszBuf, &cchBuf)))
+             {
+-                for (LPCSTR pszTemp = pszBuf; lLen > 0 && *pszTemp; lLen--)
++                LPCSTR pszTemp;
++                for (pszTemp = pszBuf; lLen > 0 && *pszTemp; lLen--)
+                     pszTemp = ::CharNextExA((WORD)m_uCodePage, pszTemp, 0);
+ 
+                 if (!*pszBuf)
+diff --git a/shell/ext/mlang/private.h b/shell/ext/mlang/private.h
+index 918b30251219d104ea3c4c8ddb1c2550ded26dd0..ce2c753a6264d0f2e2cfbe1ea5de0a56871e7139 100644
+--- a/shell/ext/mlang/private.h
++++ b/shell/ext/mlang/private.h
+@@ -25,7 +25,7 @@
+ #include "resource.h"
+ #include "shfusion.h"
+ 
+-#include "detect.h"     // LCDETECT
++#include <detect.h>     // LCDETECT
+ #include "font.h"
+ 
+ //
+diff --git a/shell/ext/mlang/util.cpp b/shell/ext/mlang/util.cpp
+index d2508066919a11d74c5a4347476a045bc7ff51f5..8e70590367f865d4f881eb7a43a724cb7eaf6b5f 100644
+--- a/shell/ext/mlang/util.cpp
++++ b/shell/ext/mlang/util.cpp
+@@ -720,7 +720,8 @@ HRESULT IsNTLangpackAvailable(UINT uiCP)
+     HRESULT hr = S_FALSE;
+ 
+     // check if there is a valid W2K language group
+-    for (int i=0; i < ARRAYSIZE(CpLgId); i++)
++    int i;
++    for (i=0; i < ARRAYSIZE(CpLgId); i++)
+     {
+         if (uiCP == CpLgId[i].uiCodepage)
+         {
+@@ -774,7 +775,8 @@ HRESULT _InstallNT5Langpack(HWND hwnd, UINT uiCP)
+     PFNSETUPINITDEFAULTQUEUECALLBACK    lpfnSetupInitDefaultQueueCallback = NULL;
+     PFNSETUPOPENAPPENDINFFILE           lpfnSetupOpenAppendInfFile = NULL;
+ 
+-    for (int i=0; i < ARRAYSIZE(CpLgId); i++)
++    int i;
++    for (i=0; i < ARRAYSIZE(CpLgId); i++)
+     {
+         if (uiCP == CpLgId[i].uiCodepage)
+         {

@@ -1,0 +1,54 @@
+Declare the window handle type for unloading a hive and match the case of resource filenames.
+
+diff --git a/base/fs/utils/regedit/regedit.rc b/base/fs/utils/regedit/regedit.rc
+index f61b911ab665d9f7776d13d90fc697ed180c6b23..64c4e6fa305aa3a1b5b89fd8e09e713d85bad52e 100644
+--- a/base/fs/utils/regedit/regedit.rc
++++ b/base/fs/utils/regedit/regedit.rc
+@@ -443,23 +443,23 @@ END
+ // Icon
+ //
+ 
+-IDI_REGEDIT             ICON    DISCARDABLE     "REGEDIT.ICO"
+-IDI_REGEDDOC		ICON    DISCARDABLE     "REGEDDOC.ICO"
+-IDI_REGFIND             ICON    DISCARDABLE     "REGFIND.ICO"
+-//  IDI_DIAMOND             ICON    DISCARDABLE     "DIAMOND.ICO"
+-IDI_COMPUTER            ICON    DISCARDABLE     "COMPUTER.ICO"
+-IDI_REMOTE              ICON    DISCARDABLE     "REMOTE.ICO"
+-IDI_FOLDER              ICON    DISCARDABLE     "FOLDER.ICO"
+-IDI_FOLDEROPEN          ICON    DISCARDABLE     "FOLDEROP.ICO"
+-IDI_STRING              ICON    DISCARDABLE     "STRING.ICO"
+-IDI_BINARY              ICON    DISCARDABLE     "BINARY.ICO"
++IDI_REGEDIT             ICON    DISCARDABLE     "regedit.ico"
++IDI_REGEDDOC		ICON    DISCARDABLE     "regeddoc.ico"
++IDI_REGFIND             ICON    DISCARDABLE     "regfind.ico"
++//  IDI_DIAMOND             ICON    DISCARDABLE     "diamond.ico"
++IDI_COMPUTER            ICON    DISCARDABLE     "computer.ico"
++IDI_REMOTE              ICON    DISCARDABLE     "remote.ico"
++IDI_FOLDER              ICON    DISCARDABLE     "folder.ico"
++IDI_FOLDEROPEN          ICON    DISCARDABLE     "folderop.ico"
++IDI_STRING              ICON    DISCARDABLE     "string.ico"
++IDI_BINARY              ICON    DISCARDABLE     "binary.ico"
+ 
+ //////////////////////////////////////////////////////////////////////////////
+ //
+ // Cursor
+ //
+ 
+-IDC_SPLIT               CURSOR  DISCARDABLE     "SPLIT.CUR"
++IDC_SPLIT               CURSOR  DISCARDABLE     "split.cur"
+ 
+ //////////////////////////////////////////////////////////////////////////////
+ //
+diff --git a/base/fs/utils/regedit/regfile.h b/base/fs/utils/regedit/regfile.h
+index 63f0f0655f632c743cbb34e907c0694391ddd85c..466356de5f0ff23fdb32406722c285c239b20282 100644
+--- a/base/fs/utils/regedit/regfile.h
++++ b/base/fs/utils/regedit/regfile.h
+@@ -22,7 +22,7 @@ HWND g_hRegProgressWnd;
+ VOID RegEdit_ImportRegFile(HWND hWnd, BOOL fSilentMode, LPTSTR lpFileName, HTREEITEM hComputerItem);
+ BOOL RegEdit_SetPrivilege(LPCTSTR lpszPrivilege, BOOL bEnablePrivilege);
+ VOID RegEdit_OnCommandLoadHive(HWND hWnd);
+-VOID RegEdit_OnCommandUnloadHive(hWnd);
++VOID RegEdit_OnCommandUnloadHive(HWND hWnd);
+ 
+ VOID
+ PASCAL

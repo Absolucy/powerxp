@@ -1,0 +1,509 @@
+Use portable floating point, match driver prototypes and make the graphics
+engine valid C++ under Clang.
+
+diff --git a/windows/core/ntgdi/gre/alphablt.cxx b/windows/core/ntgdi/gre/alphablt.cxx
+index 39b1820915aa2412242bd3203a9d479d517d31e7..68a7e7f9dee2a0d0317187af855719adbaf68577 100644
+--- a/windows/core/ntgdi/gre/alphablt.cxx
++++ b/windows/core/ntgdi/gre/alphablt.cxx
+@@ -351,7 +351,8 @@ psSetupTransparentSrcSurface(
+                         ERECTL rclSurface(0,0,surfTmpSrc.ps->sizl().cx,surfTmpSrc.ps->sizl().cy);
+                         rmo.vSet((RECTL *) &rclSurface);
+                         pco = (ECLIPOBJ *)&eco;
+-                        ((XCLIPOBJ *)pco)->vSetup(rmo.prgnGet(),(ERECTL)rclDstCopy);
++                        ERECTL rclDstTmp = rclDstCopy;
++                        ((XCLIPOBJ *)pco)->vSetup(rmo.prgnGet(), rclDstTmp);
+                     }
+ 
+                     surfTmpSrc.ps->hdev(pSurfSrc->hdev());
+diff --git a/windows/core/ntgdi/gre/cache.cxx b/windows/core/ntgdi/gre/cache.cxx
+index e59106fe237deee8707bb2997aa426d290e25a27..c10a49497560f6d197a5e13f4eab5fe102dbf08f 100644
+--- a/windows/core/ntgdi/gre/cache.cxx
++++ b/windows/core/ntgdi/gre/cache.cxx
+@@ -1160,7 +1160,8 @@ COUNT RFONTOBJ::cGetGlyphDataCache(
+ 
+     GLYPHPOS *pgpEnd = pgpStart + c;
+ 
+-    for ( GLYPHPOS *pgp = pgpStart; pgp < pgpEnd; pgp += 1 )
++    GLYPHPOS *pgp;
++    for ( pgp = pgpStart; pgp < pgpEnd; pgp += 1 )
+     {
+         GLYPHDEF *pgdf = pgp->pgdf;
+         ASSERTGDI(pgdf != NULL, "cGetGlyphDataCache - pgdf == NULL");
+diff --git a/windows/core/ntgdi/gre/ddsup.cxx b/windows/core/ntgdi/gre/ddsup.cxx
+index 59790f839a1789e81a811cde76532aabb0c029c2..513550656e1fc97d0cb51a5705b126717ab0bf72 100644
+--- a/windows/core/ntgdi/gre/ddsup.cxx
++++ b/windows/core/ntgdi/gre/ddsup.cxx
+@@ -59,6 +59,21 @@ DRVFN gaEngFuncs[] =
+ ULONG gcEngFuncs = sizeof(gaEngFuncs) / sizeof(DRVFN);
+ 
+ DRVFN *gpDxFuncs = NULL;
++static ULONG_PTR APIENTRY DxNoopFallback(VOID) { return 0; }
++static ULONG_PTR APIENTRY DxTrueFallback(VOID) { return 1; }
++static DRVFN gaNoopDxFuncs[96];
++static BOOLEAN gbNoopDxInit = FALSE;
++static VOID InitNoopDxFuncs(VOID)
++{
++    if (!gbNoopDxInit) {
++        for (ULONG i = 0; i < 96; i++) {
++            gaNoopDxFuncs[i].iFunc = i;
++            gaNoopDxFuncs[i].pfn = (PFN)DxNoopFallback;
++        }
++        gaNoopDxFuncs[INDEX_DxDdEnableDirectDraw].pfn = (PFN)DxTrueFallback;
++        gbNoopDxInit = TRUE;
++    }
++}
+ 
+ HANDLE                ghDxGraphics = NULL;
+ PFN_StartupDxGraphics gpfnStartupDxGraphics = NULL;
+@@ -168,12 +183,10 @@ NTSTATUS DxDdStartupDxGraphics(
+     }
+     else
+     {
+-        WARNING("Failed on loading dxg.sys");
+-
+-        //
+-        // fall through to error handling code.
+-        //
+-        NtStatus = STATUS_DLL_NOT_FOUND;
++        WARNING("dxg.sys not present; using no-op DirectDraw fallback table");
++        InitNoopDxFuncs();
++        gpDxFuncs = gaNoopDxFuncs;
++        return STATUS_SUCCESS;
+     }
+ 
+ DxDd_InitError:
+diff --git a/windows/core/ntgdi/gre/drawstream.cxx b/windows/core/ntgdi/gre/drawstream.cxx
+index 4f52bff4ad1de1878e176eed88f27cdc285bce6d..d698ba4c44381d4f7e9268d10428e12be1c586b8 100644
+--- a/windows/core/ntgdi/gre/drawstream.cxx
++++ b/windows/core/ntgdi/gre/drawstream.cxx
+@@ -1788,6 +1788,10 @@ NtGdiDrawStreamInternal(
+     ERECTL erclDstClip(*prclDstClip);
+     ERECTL erclDstBounds(*prclDstBounds);
+     EPOINTL eptlDstOffset(0,0);
++    SURFACE *pSurfDst = NULL;
++    EBRUSHOBJ *pbo = NULL;
++    ECLIPOBJ *pco = NULL;
++    BOOL bForce = FALSE;
+    
+     if(dcoDst.bDisplay() && !dcoDst.bRedirection() && !UserScreenAccessCheck())
+     {
+@@ -1842,13 +1846,13 @@ NtGdiDrawStreamInternal(
+     // Check pSurfDst, this may be an info DC or a memory DC with default bitmap.
+     //
+     
+-    SURFACE *pSurfDst = dcoDst.pSurface();
++    pSurfDst = dcoDst.pSurface();
+     
+     //
+     // Set up the brush if necessary.
+     //
+     
+-    EBRUSHOBJ *pbo = NULL;
++    pbo = NULL;
+     
+     //
+     // With a fixed DC origin we can change the destination to SCREEN coordinates.
+@@ -1863,8 +1867,8 @@ NtGdiDrawStreamInternal(
+     // cached rect in the DC or if we set up a clip object that isn't empty.
+     //
+     
+-    ECLIPOBJ *pco = NULL;
+-    BOOL      bForce = !erclDstClip.bContain(erclDstBounds);
++    pco = NULL;
++    bForce = !erclDstClip.bContain(erclDstBounds);
+     
+     if (((erclDstBounds.left   >= dcoDst.prclClip()->left) &&
+        (erclDstBounds.right  <= dcoDst.prclClip()->right) &&
+@@ -1975,6 +1979,8 @@ BOOL GreDrawStream(
+     dloSrc.vInit();
+     dloDst.vInit();
+ 
++    ULONG * pul = NULL;
++
+     if(!gGreDrawStream)
+     {
+         WARNING("GreDrawStream: gGreDrawStream == 0\n");
+@@ -1987,7 +1993,7 @@ BOOL GreDrawStream(
+         goto exit;
+     }
+ 
+-    ULONG * pul = (ULONG *) pvIn;
++    pul = (ULONG *) pvIn;
+ 
+     if(*pul++ != 'DrwS')
+     {
+diff --git a/windows/core/ntgdi/gre/drvsup.cxx b/windows/core/ntgdi/gre/drvsup.cxx
+index a1d590e1f2ca972db6fc25c75f2dc75f260ed911..ec4906ec631ba77baf2838f3c0396fd97b54c820 100644
+--- a/windows/core/ntgdi/gre/drvsup.cxx
++++ b/windows/core/ntgdi/gre/drvsup.cxx
+@@ -4723,7 +4723,8 @@ ULONG InsertModecapList(LPMODECAP pmc, LPMODECAP ModeCaps, ULONG numModeCaps)
+ 
+ ULONG xwtol(LPWSTR wptr)
+ {
+-    for (ULONG v = 0;
++    ULONG v;
++    for (v = 0;
+          (*wptr >= L'0' && *wptr <= L'9') || *wptr == L' ';
+          *wptr++)
+     {
+@@ -14347,7 +14348,8 @@ DrvDisableDirectDrawForModeChange(
+         phdev++; chdevList++;
+     }
+ 
+-    for (ULONG i = 0; i < pmdev1->chdev; i++)
++    ULONG i;
++    for (i = 0; i < pmdev1->chdev; i++)
+     {
+         *phdev = pmdev1->Dev[i].hdev;
+         phdev++; chdevList++;
+diff --git a/windows/core/ntgdi/gre/engine.hxx b/windows/core/ntgdi/gre/engine.hxx
+index 59bef6662f38aaf727d54e202f63cf325d09a42c..fec263d1374d97d49a09dec7c03c03c034f544ba 100644
+--- a/windows/core/ntgdi/gre/engine.hxx
++++ b/windows/core/ntgdi/gre/engine.hxx
+@@ -4,7 +4,7 @@
+ * Copyright (c) 1989-1999 Microsoft Corporation
+ \**************************************************************************/
+ 
+-#if defined(_AMD64_)
++#if defined(_AMD64_) || defined(_PPC_)
+ #include "..\math\daytona\amd64\efloat.hxx"
+ #elif defined(_IA64_)
+ #include "..\math\daytona\ia64\efloat.hxx"
+diff --git a/windows/core/ntgdi/gre/fntcache.cxx b/windows/core/ntgdi/gre/fntcache.cxx
+index d810e4f9ec45fbbae781d62ba66010b68a9cd016..47bdecaf5dedd08282ac57ed39bcbcdba976f6cf 100644
+--- a/windows/core/ntgdi/gre/fntcache.cxx
++++ b/windows/core/ntgdi/gre/fntcache.cxx
+@@ -23,7 +23,7 @@ FLONG       gflFntCacheState;
+ FNTCACHE    *gFntCache;
+ HSEMAPHORE  ghsemFntCache = NULL;
+ 
+-extern "C"          gbJpn98FixPitch;
++extern "C" BOOL     gbJpn98FixPitch;
+ 
+ extern BOOL         G_fConsole;
+ 
+diff --git a/windows/core/ntgdi/gre/ntgdi.c b/windows/core/ntgdi/gre/ntgdi.c
+index 34fd759341c82300fe761155a5d99b0d630c4ac3..7d07ed289152774247332f83277d9a192f4de4c3 100644
+--- a/windows/core/ntgdi/gre/ntgdi.c
++++ b/windows/core/ntgdi/gre/ntgdi.c
+@@ -4232,10 +4232,11 @@ NtGdiResetDC(
+     HDC             hdc,
+     LPDEVMODEW      pdm,
+     BOOL           *pbBanding,
+-    DRIVER_INFO_2W *pDriverInfo2,
++    VOID           *pDriverInfo2Arg,
+     PVOID           ppUMdhpdev
+     )
+ {
++    DRIVER_INFO_2W *pDriverInfo2 = (DRIVER_INFO_2W *)pDriverInfo2Arg;
+     LPDEVMODEW      pdmTmp = NULL;
+     DWORD           dwTmp;
+     INT             iRet = 1;
+@@ -4835,10 +4836,11 @@ NtGdiOpenDCW(
+     PUNICODE_STRING     pustrLogAddr,
+     ULONG               iType,
+     HANDLE              hspool,
+-    DRIVER_INFO_2W     *pDriverInfo2,
++    VOID               *pDriverInfo2Arg,
+     PVOID               ppUMdhpdev
+     )
+ {
++    DRIVER_INFO_2W     *pDriverInfo2 = (DRIVER_INFO_2W *)pDriverInfo2Arg;
+     HDC             hdc = NULL;
+     ULONG           iRet = 0;
+     PWSZ            pwszDevice = NULL;
+diff --git a/windows/core/ntgdi/gre/pathobj.hxx b/windows/core/ntgdi/gre/pathobj.hxx
+index 457e9567a49b66249abd860f386d4a2991fb1aa9..d17b052578b60c6d54358e30ad5a33925c2aa31e 100644
+--- a/windows/core/ntgdi/gre/pathobj.hxx
++++ b/windows/core/ntgdi/gre/pathobj.hxx
+@@ -141,6 +141,9 @@ public:
+ };
+ 
+ typedef PATHALLOC *PPATHALLOC;
++BOOL bInitPathAlloc();
++PATHALLOC *newpathalloc();
++VOID freepathalloc(PATHALLOC *);
+ #endif // GDIFLAGS_ONLY for gdikdx
+ 
+ #define PATHALLOCSIZE       (4096-64)
+diff --git a/windows/core/ntgdi/gre/pathwide.cxx b/windows/core/ntgdi/gre/pathwide.cxx
+index 9799d15c130c41aeabeddcbd5ac48bd1e32a2986..5d0a013077cf08267a73196e22de51c0cb1dad31 100644
+--- a/windows/core/ntgdi/gre/pathwide.cxx
++++ b/windows/core/ntgdi/gre/pathwide.cxx
+@@ -2830,38 +2830,38 @@ VOID WIDENER::vAddEndCap()
+     switch(iEndCap)
+     {
+     case ENDCAP_SQUARE:
+-        EVECTORFX vecRight;
+-        EVECTORFX vecLeft;
+-
+-        vecRight = vecInSquare();
+-        vecLeft  = vecRight;
+-
+-        vecRight += vecInPerp();
+-        vecLeft  -= vecInPerp();
+-
+-        vAddRight(vecRight);
+-        vAddRight(vecLeft);
++        {
++            EVECTORFX vecRight;
++            EVECTORFX vecLeft;
++            vecRight = vecInSquare();
++            vecLeft  = vecRight;
++            vecRight += vecInPerp();
++            vecLeft  -= vecInPerp();
++            vAddRight(vecRight);
++            vAddRight(vecLeft);
++        }
+         break;
+ 
+     case ENDCAP_BUTT:
+-	EVECTORFX vecInP;
+-
+-        vecInP = vecInPerp();
+-        vAddRight(vecInP, FALSE);
+-        vAddRight(vecInP, TRUE);
++        {
++            EVECTORFX vecInP;
++            vecInP = vecInPerp();
++            vAddRight(vecInP, FALSE);
++            vAddRight(vecInP, TRUE);
++        }
+         break;
+ 
+     case ENDCAP_ROUND:
+-        EVECTORFX vec;
+-
+-        if (bAllRound())
+-            vec = vecInDraw();
+-        else
+-            vec = vecInPerp();
+-
+-        vAddRight(vec, FALSE);
+-        wpen.vAddRoundEndCap(*this, *pldIn, FALSE, bAllRound());
+-        vAddRight(vec, TRUE);
++        {
++            EVECTORFX vec;
++            if (bAllRound())
++                vec = vecInDraw();
++            else
++                vec = vecInPerp();
++            vAddRight(vec, FALSE);
++            wpen.vAddRoundEndCap(*this, *pldIn, FALSE, bAllRound());
++            vAddRight(vec, TRUE);
++        }
+         break;
+ 
+     default:
+@@ -2902,11 +2902,12 @@ VOID WIDENER::vAddStartCap()
+         break;
+ 
+     case ENDCAP_BUTT:
+-        EVECTORFX vecOutP;
+-
+-        vecOutP = vecOutPerp();
+-        vAddRight(vecOutP, TRUE);
+-        vAddRight(vecOutP, FALSE);
++        {
++            EVECTORFX vecOutP;
++            vecOutP = vecOutPerp();
++            vAddRight(vecOutP, TRUE);
++            vAddRight(vecOutP, FALSE);
++        }
+         break;
+ 
+     case ENDCAP_ROUND:
+diff --git a/windows/core/ntgdi/gre/pftobj.cxx b/windows/core/ntgdi/gre/pftobj.cxx
+index bf8ee20256299c182b0581d4ed068a8826170ad9..20d89d975fc298a273f85ad05064baede5fb5877 100644
+--- a/windows/core/ntgdi/gre/pftobj.cxx
++++ b/windows/core/ntgdi/gre/pftobj.cxx
+@@ -3200,9 +3200,10 @@ VOID FHOBJ::vDeletePFELink(HASHBUCKET *phbkt, UINT iBucket,  PFEOBJ& pfeoV)
+ 
+         // We also have to remove the HASHBUCKET from the collision list.
+ 
++        HASHBUCKET **ppbkt;
+         for
+         (
+-          HASHBUCKET **ppbkt = &pfh->apbkt[iBucket];
++          ppbkt = &pfh->apbkt[iBucket];
+           *ppbkt != phbkt;
+           ppbkt = &((*ppbkt)->pbktCollision)
+         )
+@@ -3252,7 +3253,8 @@ VOID FHOBJ::vDeletePFELink(HASHBUCKET *phbkt, UINT iBucket,  PFEOBJ& pfeoV)
+         // We will stop the scan when we are pointing at the bucket that
+         // precedes the new position.
+ 
+-        for ( HASHBUCKET *pbktProbe = phbkt;
++        HASHBUCKET *pbktProbe;
++        for ( pbktProbe = phbkt;
+               (pbktProbe->pbktNext != (HASHBUCKET *) NULL)
+               && (pbktProbe->pbktNext->ulTime < phbkt->ulTime);
+               pbktProbe = pbktProbe->pbktNext
+diff --git a/windows/core/ntgdi/gre/pftobj.hxx b/windows/core/ntgdi/gre/pftobj.hxx
+index 7e2974037f6362ab872871c54216cb88180c3782..10168db197415dbc31686e55b1e6e47cd197f029 100644
+--- a/windows/core/ntgdi/gre/pftobj.hxx
++++ b/windows/core/ntgdi/gre/pftobj.hxx
+@@ -46,6 +46,10 @@
+ * Wrote it.
+ \**************************************************************************/
+ 
++BOOL bInitPublicPFT();
++BOOL bInitPrivatePFT();
++class PFE *ppfeGetAMatch(class XDCOBJ&, ENUMLOGFONTEXDVW*, PWSZ, ULONG, FLONG, FLONG*, POINTL*, FLONG*, BOOL = FALSE);
++
+ class PFT
+ {
+ public:
+diff --git a/windows/core/ntgdi/gre/rgngdi.cxx b/windows/core/ntgdi/gre/rgngdi.cxx
+index e6b3123d5e0e1bbf383e877b30d04e8586b30cdf..809e73d80b7c1fe541d2616d28fa40d88994db66 100644
+--- a/windows/core/ntgdi/gre/rgngdi.cxx
++++ b/windows/core/ntgdi/gre/rgngdi.cxx
+@@ -2319,7 +2319,7 @@ GreExtSelectClipRgn(
+ *
+ \**************************************************************************/
+ 
+-GreExtSelectClipRgnLocked(
++int GreExtSelectClipRgnLocked(
+     XDCOBJ    &dco,
+     PRECTL    prcl,
+     int       iMode)
+diff --git a/windows/core/ntgdi/gre/sprite.cxx b/windows/core/ntgdi/gre/sprite.cxx
+index c5abff905bf88209cdbaa013a46f473beca59923..c533ea29351f29f18c506ae0740f8fbae6520d8a 100644
+--- a/windows/core/ntgdi/gre/sprite.cxx
++++ b/windows/core/ntgdi/gre/sprite.cxx
+@@ -5247,8 +5247,8 @@ RECTL*          prclDirty)
+         // Clip prclDirty to the source surface
+         if (prclDirty)
+         {
+-            (*((ERECTL *) prclDirty)) *=
+-                ERECTL(0, 0, psurfSrc->sizl().cx, psurfSrc->sizl().cy);
++            ERECTL rclBounds(0, 0, psurfSrc->sizl().cx, psurfSrc->sizl().cy);
++            (*((ERECTL *) prclDirty)) *= rclBounds;
+         }
+ 
+         EXLATEOBJ   xlo;
+@@ -6947,7 +6947,8 @@ SPRITE* pSpriteOld)
+             pMetaSpriteNew = (METASPRITE*) PALLOCNOZ(cjAlloc, 'mpsG');
+             if (pMetaSpriteNew)
+             {
+-                for (ULONG i = 0; i < pState->cMultiMon; i++)
++                ULONG i;
++                for (i = 0; i < pState->cMultiMon; i++)
+                 {
+                     PDEVOBJ    poDevice(pState->ahdevMultiMon[i]);
+                     SPRITELOCK slock(poDevice);
+@@ -7144,7 +7145,8 @@ METASPRITE* pMetaSpriteOld)
+     }
+     else
+     {
+-        for (METASPRITE *pTmp = pStateMeta->pListMeta;
++        METASPRITE *pTmp;
++        for (pTmp = pStateMeta->pListMeta;
+                          pTmp->pNext != pMetaSpriteOld;
+                          pTmp = pTmp->pNext)
+             ;
+@@ -7230,7 +7232,8 @@ ULONG       ulIndex)
+     }
+     else
+     {
+-        for (METASPRITE *pTmp = pStateMeta->pListMeta;
++        METASPRITE *pTmp;
++        for (pTmp = pStateMeta->pListMeta;
+                          pTmp->pNext != pMetaSpriteOld;
+                          pTmp = pTmp->pNext)
+             ;
+@@ -7444,7 +7447,8 @@ METASPRITE* pMetaSpriteOld)
+     }
+     else
+     {
+-        for (METASPRITE *pTmp = pStateOld->pListMeta;
++        METASPRITE *pTmp;
++        for (pTmp = pStateOld->pListMeta;
+                          pTmp->pNext != pMetaSpriteOld;
+                          pTmp = pTmp->pNext)
+             ;
+@@ -7682,7 +7686,8 @@ HDEV    hdevB)
+ 
+         BOOL bModeChgBtwnChildAndParent = FALSE;
+ 
+-        for (ULONG iIndex = 0; iIndex < pStateMeta->cMultiMon; iIndex++)
++        ULONG iIndex;
++        for (iIndex = 0; iIndex < pStateMeta->cMultiMon; iIndex++)
+         {
+             // Find poMeta.hdev() (= originally this hdev *WAS* child device)
+ 
+diff --git a/windows/core/ntgdi/gre/trig.cxx b/windows/core/ntgdi/gre/trig.cxx
+index 0611ee04c74ce776b5274458eb5150bec5f99c1d..7bca5f0797217f4178ad375886155674c16d1f86 100644
+--- a/windows/core/ntgdi/gre/trig.cxx
++++ b/windows/core/ntgdi/gre/trig.cxx
+@@ -47,7 +47,7 @@
+ * Wrote it.
+ \**************************************************************************/
+ 
+-#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_) || defined(BUILD_WOW6432)
+ 
+     //
+     // IEEE floats:
+diff --git a/windows/core/ntgdi/gre/ttgdi.cxx b/windows/core/ntgdi/gre/ttgdi.cxx
+index c0d333deacbe7693e30e051081ae68497d4468e5..35e009d0d815fef681cbca7550652053c5240579 100644
+--- a/windows/core/ntgdi/gre/ttgdi.cxx
++++ b/windows/core/ntgdi/gre/ttgdi.cxx
+@@ -966,7 +966,8 @@ ULONG GreGetGlyphOutlineInternal (
+ 
+         // if we have face name eudc, lock the cache for all the linked fonts
+ 
+-            for( UINT ii = 0; ii < prfnt->uiNumLinks; ii++ )
++            UINT ii;
++            for( ii = 0; ii < prfnt->uiNumLinks; ii++ )
+             {
+                 RFONTTMPOBJ rfoTemp( prfnt->paprfntFaceName[ii] );
+                 rfoTemp.vGetCache();
+diff --git a/windows/core/ntgdi/gre/umpd.cxx b/windows/core/ntgdi/gre/umpd.cxx
+index db3a38f73e3f58a4b7d22dfd7a9f40bb08102dee..42c60ea0222e26e8c5af9405da801e1fea4c28d5 100644
+--- a/windows/core/ntgdi/gre/umpd.cxx
++++ b/windows/core/ntgdi/gre/umpd.cxx
+@@ -58,7 +58,7 @@ static const ULONG aiFuncRequired[] =
+ //                  _-+ |   | +-_
+ //                 (,,,/     \,,,)
+ 
+-UMPD_ldevFillTable(
++BOOL UMPD_ldevFillTable(
+     PLDEV   pldev,
+     BOOL *  pbDrvFn)
+ {
+diff --git a/windows/core/ntgdi/gre/xformgdi.cxx b/windows/core/ntgdi/gre/xformgdi.cxx
+index 5b0e95a8ba3f6ff7f38d79098da75394eab16039..0559c4ed79005c1fa892ef4b54efa0df3e40f4d8 100644
+--- a/windows/core/ntgdi/gre/xformgdi.cxx
++++ b/windows/core/ntgdi/gre/xformgdi.cxx
+@@ -542,7 +542,7 @@ BOOL bWorldMatrixInRange(PMATRIX pmx)
+ 
+     BOOL bRet;
+ 
+-#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_) || defined(BUILD_WOW6432)
+ /*
+     EFLOAT ef = pmx->efM11;
+     ef.vAbs();
+@@ -1400,7 +1400,7 @@ int DC::iSetMapMode(
+ 
+             // If it's cached earlier, use it.
+ 
+-            #if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432)
++            #if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_) || defined(BUILD_WOW6432)
+                 if (efM11_TWIPS().e == (FLOAT)0)
+             #else
+                 if (efM11_TWIPS().i.lMant == 0)
+diff --git a/windows/core/ntgdi/gre/xformobj.cxx b/windows/core/ntgdi/gre/xformobj.cxx
+index 8e9acded5c3e8afe643f51294a6987a1d9ebc97b..067af1a16e5c3b220486f4994a44777d478f552e 100644
+--- a/windows/core/ntgdi/gre/xformobj.cxx
++++ b/windows/core/ntgdi/gre/xformobj.cxx
+@@ -15,7 +15,7 @@ extern "C" {
+ void __cdecl _fltused(void) {}              // just so that we link clean...
+ };
+ 
+-#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_) || defined(BUILD_WOW6432)
+ #define vSetTo1Over16(ef)   (ef.e = EFLOAT_1Over16)
+ #else
+ #define vSetTo1Over16(ef)   (ef.i.lMant = 0x040000000, ef.i.lExp = -2)

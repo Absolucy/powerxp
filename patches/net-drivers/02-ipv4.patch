@@ -1,0 +1,149 @@
+Use addressable packet fields and compatible prototypes in the IPv4 stack.
+
+diff --git a/net/tcpip/driver/ipv4/arp.c b/net/tcpip/driver/ipv4/arp.c
+index 4e8fada418be53c7a79063fb872fb352cd20f2fa..73134f18f256fc5a1e04cf4e999b1df37028a88e 100644
+--- a/net/tcpip/driver/ipv4/arp.c
++++ b/net/tcpip/driver/ipv4/arp.c
+@@ -39,7 +39,7 @@ Revision History:
+ //  split ARP out into a seperate driver.
+ 
+ 
+-#include "arp.h"
++#include <arp.h>
+ #include "arpdef.h"
+ #include "iproute.h"
+ #include "iprtdef.h"
+@@ -1461,7 +1461,7 @@ ARPSendData(ARPInterface * Interface, PNDIS_PACKET Packet, ARPTableEntry * entry
+ 
+                 if (TmpMdl->MdlFlags & MDL_NETWORK_HEADER) {
+ 
+-                    (ULONG_PTR) TmpMdl->MappedSystemVa -= entry->ate_addrlength;
++                    TmpMdl->MappedSystemVa = (PVOID)((ULONG_PTR)TmpMdl->MappedSystemVa - entry->ate_addrlength);
+                     TmpMdl->ByteOffset -= entry->ate_addrlength;
+                     TmpMdl->ByteCount += entry->ate_addrlength;
+                     ARPBuffer = (PNDIS_BUFFER) TmpMdl;
+@@ -1557,7 +1557,7 @@ ARPSendData(ARPInterface * Interface, PNDIS_PACKET Packet, ARPTableEntry * entry
+                             PACKET_FLAG_SNAP)
+                             HdrSize += Interface->ai_snapsize;
+ 
+-                        (ULONG_PTR) TmpMdl->MappedSystemVa += HdrSize;
++                        TmpMdl->MappedSystemVa = (PVOID)((ULONG_PTR)TmpMdl->MappedSystemVa + HdrSize);
+                         TmpMdl->ByteOffset += HdrSize;
+                         TmpMdl->ByteCount -= HdrSize;
+                     }
+@@ -4496,7 +4496,7 @@ ARPSendComplete(NDIS_HANDLE Handle, PNDIS_PACKET Packet, NDIS_STATUS Status)
+                  Packet->ProtocolReserved)->pc_common.pc_flags &
+                 PACKET_FLAG_SNAP)
+                 HdrSize += Interface->ai_snapsize;
+-            (ULONG_PTR) TmpMdl->MappedSystemVa += HdrSize;
++            TmpMdl->MappedSystemVa = (PVOID)((ULONG_PTR)TmpMdl->MappedSystemVa + HdrSize);
+             TmpMdl->ByteOffset += HdrSize;
+             TmpMdl->ByteCount -= HdrSize;
+         } else {
+@@ -6770,7 +6770,7 @@ QueryAndSetOffload(ARPInterface *ai)
+ //      IPContext   - Value to be passed to IP on upcalls.
+ //
+ int
+-ARPRegister(PNDIS_STRING Adapter, uint *Flags, struct ARPInterface **Interface)
++ARPRegister(PNDIS_STRING Adapter, uint *Flags, ARPInterface **Interface)
+ {
+     ARPInterface *ai;                   // Pointer to interface struct. for this interface.
+     NDIS_STATUS Status, OpenStatus;     // Status values.
+diff --git a/net/tcpip/driver/ipv4/arp.h b/net/tcpip/driver/ipv4/arp.h
+index 166801eea47459ab45550b40d6dd53dbfaf66ec1..e65447fbcab21be1a82dfb92e538c4af465afe25 100644
+--- a/net/tcpip/driver/ipv4/arp.h
++++ b/net/tcpip/driver/ipv4/arp.h
+@@ -9,5 +9,6 @@
+ // This file contains the public definitons from ARP.
+ int ARPInit(void);
+ 
++struct ARPInterface;
+ int ARPRegister(PNDIS_STRING Adapter, uint *Flags,
+                 struct ARPInterface **Interface);
+diff --git a/net/tcpip/driver/ipv4/iprcv.c b/net/tcpip/driver/ipv4/iprcv.c
+index c8756c12bf1c62baa1e166ad4b457d42f75c3815..9af40ef39e64a0422d73b1e26c15b5c14b800550 100644
+--- a/net/tcpip/driver/ipv4/iprcv.c
++++ b/net/tcpip/driver/ipv4/iprcv.c
+@@ -2648,8 +2648,9 @@ __stdcall
+ IPRcvPacket(void *MyContext, void *Data, uint DataSize, uint TotalSize,
+             NDIS_HANDLE LContext1, uint LContext2, uint BCast,
+             uint MacHeaderSize, PNDIS_BUFFER pNdisBuffer, uint *pClientCnt,
+-            LinkEntry *LinkCtxt)
++            void *LinkCtxtArg)
+ {
++    LinkEntry *LinkCtxt = (LinkEntry *)LinkCtxtArg;
+     IPHeader UNALIGNED *IPH = (IPHeader UNALIGNED *) Data;
+     NetTableEntry *NTE = (NetTableEntry *) MyContext;    // Local NTE received on
+     NetTableEntry *DestNTE;       // NTE to receive on.
+@@ -3143,7 +3144,7 @@ IPRcvPacket(void *MyContext, void *Data, uint DataSize, uint TotalSize,
+ void
+ __stdcall
+ IPRcv(void *MyContext, void *Data, uint DataSize, uint TotalSize,
+-      NDIS_HANDLE LContext1, uint LContext2, uint BCast, LinkEntry * LinkCtxt)
++      NDIS_HANDLE LContext1, uint LContext2, uint BCast, void *LinkCtxt)
+ {
+     IPRcvPacket(MyContext,
+                 Data,
+diff --git a/net/tcpip/driver/ipv4/iproute.c b/net/tcpip/driver/ipv4/iproute.c
+index 000dba42edaf12a7ace4921e3e70cd3a8cb967a1..f7b06fa384e1a8a49fe12ea63e1c6a1241fe403f 100644
+--- a/net/tcpip/driver/ipv4/iproute.c
++++ b/net/tcpip/driver/ipv4/iproute.c
+@@ -6571,8 +6571,9 @@ IPForwardPkt(NetTableEntry *SrcNTE, IPHeader UNALIGNED *Header,
+              uint HeaderLength, void *Data, uint BufferLength,
+              NDIS_HANDLE LContext1, uint LContext2, uchar DestType,
+              uint MacHeaderSize, PNDIS_BUFFER pNdisBuffer, uint *pClientCnt,
+-             LinkEntry *LinkCtxt)
++             void *LinkCtxtArg)
+ {
++    LinkEntry *LinkCtxt = (LinkEntry *)LinkCtxtArg;
+     uchar *Options;
+     uchar OptLength;
+     OptIndex Index;
+diff --git a/net/tcpip/driver/ipv4/ipstatus.c b/net/tcpip/driver/ipv4/ipstatus.c
+index dff44c36aa7801db4886de2fb00937c3f16aa550..bd30d2e4110d61ca552052637b39d58ee101a267 100644
+--- a/net/tcpip/driver/ipv4/ipstatus.c
++++ b/net/tcpip/driver/ipv4/ipstatus.c
+@@ -2058,7 +2058,7 @@ DoPnPEvent(Interface * interface, PVOID Context)
+                     pIPAddr = (PTDI_ADDRESS_IP) pAddr->Address;
+                     pIPAddr->in_addr = nextNTE->nte_addr;
+ 
+-                    (char *)pAddr += (sizeof(TA_ADDRESS) + sizeof(TDI_ADDRESS_IP));
++                    pAddr = (PTA_ADDRESS)((char *)pAddr + (sizeof(TA_ADDRESS) + sizeof(TDI_ADDRESS_IP)));
+                     pAddrList->TAAddressCount++;
+ 
+                     i--;
+diff --git a/net/tcpip/driver/ipv4/ipxmit.c b/net/tcpip/driver/ipv4/ipxmit.c
+index bce143dae1d94f0d7234123d9f872d6a8a47c5eb..e7b0baf552ed4b3f481179305105cc7db59f890b 100644
+--- a/net/tcpip/driver/ipv4/ipxmit.c
++++ b/net/tcpip/driver/ipv4/ipxmit.c
+@@ -3159,7 +3159,7 @@ IPTransmit(void *Context, void *SendContext, PNDIS_BUFFER Buffer, uint DataSize,
+             //
+ 
+             if ((OptInfo->ioi_options == (uchar *) NULL) &&
+-                (!(*IPSecQueryStatusPtr)(OptInfo->ioi_GPCHandle)) &&
++                (!IPSecQueryStatusPtr || !(*IPSecQueryStatusPtr)(OptInfo->ioi_GPCHandle)) &&
+                 (!FirewallMode)) {
+                 if (!IS_BCAST_DEST(RCE->rce_dtype)) {
+                     if (DataSize <= MTU) {
+diff --git a/net/tcpip/driver/ipv4/ntirp.c b/net/tcpip/driver/ipv4/ntirp.c
+index af21719093aec3451982a41d2e7060eb818ad8c7..434238eaa6911b6848c8b067040ea0ebef73fe45 100644
+--- a/net/tcpip/driver/ipv4/ntirp.c
++++ b/net/tcpip/driver/ipv4/ntirp.c
+@@ -159,7 +159,7 @@ extern NTSTATUS DispatchIPSetRouteWithRef(IN PIRP Irp,
+ extern NTSTATUS DispatchIPSetMultihopRoute(IN PIRP Irp,
+                                            IN PIO_STACK_LOCATION IrpSp);
+ 
+-void CompleteEchoRequest(void *Context, IP_STATUS Status, void *Data,
++void CompleteEchoRequest(EchoControl *controlBlock, IP_STATUS Status, void *Data,
+                          uint DataSize, IPOptInfo *OptionInfo);
+ 
+ NTSTATUS DispatchIPSetNTEAddrRequest(IN PIRP Irp, IN PIO_STACK_LOCATION IrpSp);
+@@ -1826,7 +1826,7 @@ CompleteEchoRequest(
+                     IP_STATUS Status,
+                     void *Data, OPTIONAL
+                     uint DataSize,
+-                    struct IPOptInfo *OptionInfo OPTIONAL
++                    IPOptInfo *OptionInfo OPTIONAL
+                     )
+ /*++
+ 

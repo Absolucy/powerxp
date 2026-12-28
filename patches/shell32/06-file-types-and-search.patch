@@ -1,0 +1,287 @@
+diff --git a/shell/shell32/enumidlist.cpp b/shell/shell32/enumidlist.cpp
+index d5dc9694ef0e6eb03e18281834e5fea8518a8e13..f7e00ce9e8728625d9d54856a5d86b373af5644f 100644
+--- a/shell/shell32/enumidlist.cpp
++++ b/shell/shell32/enumidlist.cpp
+@@ -108,7 +108,8 @@ HRESULT CEnumArray::InitFromCSIDLArray(const LPCTSTR rgcsidl[], UINT ccsidls, LP
+     }
+ 
+     // Initialize CSIDLs.
+-    for (UINT i = 0; (i < ccsidls) && (cItems < ARRAYSIZE(rgItems)); i++)
++    UINT i;
++    for (i = 0; (i < ccsidls) && (cItems < ARRAYSIZE(rgItems)); i++)
+     {
+         LPITEMIDLIST pidl;
+         if (IS_INTRESOURCE(rgcsidl[i]))
+diff --git a/shell/shell32/enumidlist.h b/shell/shell32/enumidlist.h
+index 44433fef4f7df0e0af7f26de326f9f8022d5e28f..4ecc66e5cb1f187b8d852ef2eb6dc4af3279667f 100644
+--- a/shell/shell32/enumidlist.h
++++ b/shell/shell32/enumidlist.h
+@@ -4,7 +4,7 @@
+ 
+ // A minimal base IEnumIDList implementation good enough for all our IShellFolder's EnumObject implementations.
+ // Just provide a Next..
+-class CEnumIDListBase : public CObjectWithSite, IEnumIDList
++class CEnumIDListBase : public CObjectWithSite, public IEnumIDList
+ {
+ public:
+     // IUnknown
+diff --git a/shell/shell32/enumuicommand.cpp b/shell/shell32/enumuicommand.cpp
+index 64387dcaf13dc46feb14b1c8372d758129dfd3e4..cee8f2ac345320d2ee488311830ab922e9492590 100644
+--- a/shell/shell32/enumuicommand.cpp
++++ b/shell/shell32/enumuicommand.cpp
+@@ -572,7 +572,8 @@ CEnumUICommand::CEnumUICommand(IUnknown *pv, const WVTASKITEM* rgwvti, ULONG cwv
+         _prguiCommand = (IUICommand**)LocalAlloc(LPTR, cuiCommand*sizeof(IUICommand*));
+         if (_prguiCommand)
+         {
+-            for (UINT i = 0 ; i < cuiCommand && rguiCommand[i]; i++)
++            UINT i;
++    for (i = 0 ; i < cuiCommand && rguiCommand[i]; i++)
+             {
+                 _prguiCommand[i] = rguiCommand[i];
+                 _prguiCommand[i]->AddRef();
+diff --git a/shell/shell32/filtgrep.cpp b/shell/shell32/filtgrep.cpp
+index 5df4dcc040b51136739b186f6297c8558e2c2d2b..bbeca1c9d05cf1d8f42c267a0aa4b807c87006fd 100644
+--- a/shell/shell32/filtgrep.cpp
++++ b/shell/shell32/filtgrep.cpp
+@@ -385,7 +385,8 @@ STDMETHODIMP_(BOOL) CGrepTokens::GrepW(LPCWSTR pszText)
+     {
+         BOOL bExclude = FALSE;
+      
+-        for (int i = 0; i < _cMatch; i++)
++        int i;
++    for (i = 0; i < _cMatch; i++)
+         {
+             if (_pfnStrStrW(pszText, _rgpszMatchW[i]))
+             {
+@@ -417,7 +418,8 @@ STDMETHODIMP_(BOOL) CGrepTokens::GrepA(LPCSTR pszText)
+     if (pszText)
+     {
+         BOOL bExclude = FALSE;
+-        for (int i = 0; i < _cMatch; i++)
++        int i;
++    for (i = 0; i < _cMatch; i++)
+         {
+             if (_pfnStrStrA(pszText, _rgpszMatchA[i]))
+             {
+diff --git a/shell/shell32/findband.h b/shell/shell32/findband.h
+index 21604060b35fe86de92c71c0a6df6c66a1b4c31d..66d4fd5b3a35f1442930e1b401f0e33562b35653 100644
+--- a/shell/shell32/findband.h
++++ b/shell/shell32/findband.h
+@@ -72,7 +72,7 @@ class ATL_NO_VTABLE CFileSearchBand :
+     public CComCoClass<CFileSearchBand, &CLSID_FileSearchBand>,
+     public CComControl<CFileSearchBand>,
+     public CStockPropImpl<CFileSearchBand, IFileSearchBand, &IID_IFileSearchBand, &LIBID_Shell32>,
+-    public IProvideClassInfo2Impl<&CLSID_FileSearchBand, NULL, &LIBID_Shell32>,
++    public IProvideClassInfo2Impl<&CLSID_FileSearchBand, (const IID *)NULL, &LIBID_Shell32>,
+     public IPersistStreamInitImpl<CFileSearchBand>,
+     public IPersistStorageImpl<CFileSearchBand>,
+     public IQuickActivateImpl<CFileSearchBand>,
+diff --git a/shell/shell32/findcmd.cpp b/shell/shell32/findcmd.cpp
+index f15d3d78df641b224999358858ec7bc7a5741634..5546a54981aaf5db51f1899765c3f6d47daee0c5 100644
+--- a/shell/shell32/findcmd.cpp
++++ b/shell/shell32/findcmd.cpp
+@@ -545,7 +545,8 @@ void CFindCmd::_PTN_SearchProgress(void)
+                         LPITEMIDLIST pidl = (LPITEMIDLIST)DPA_FastGetPtr(hdpa, i);
+                         FIND_ITEM *pfi;
+ 
+-                        for (int j = cItems - 1; j >= 0; j--) 
++                        int j;
++    for (j = cItems - 1; j >= 0; j--) 
+                         {
+                             _execData.pff->GetItem(j, &pfi);
+                             if (pfi && (_execData.pff->GetFolderIndex(pidl) == _execData.pff->GetFolderIndex(&pfi->idl))) 
+diff --git a/shell/shell32/findfilter.cpp b/shell/shell32/findfilter.cpp
+index 58bced854ae1da73354a0976e84499d712f3cba7..e3132a0c905b1198c0c955339e56980cb334dbab 100644
+--- a/shell/shell32/findfilter.cpp
++++ b/shell/shell32/findfilter.cpp
+@@ -2168,9 +2168,9 @@ DWORD CFindFilter::_CIQueryTextPatterns(BOOL *pbFirst, DWORD *pcchBuf, LPWSTR *p
+     DWORD cchNeeded = PrepareQueryParam(pbFirst, pcchBuf, ppszCurrent);
+ 
+     cchNeeded += _AddToQuery(ppszCurrent, pcchBuf, L"{prop name=all}");
+-    cchNeeded += _AddToQuery(ppszCurrent, pcchBuf, bTextReg? L"{regex}" : L"{phrase}");
++    cchNeeded += _AddToQuery(ppszCurrent, pcchBuf, const_cast<LPWSTR>(bTextReg? L"{regex}" : L"{phrase}"));
+     cchNeeded += _AddToQuery(ppszCurrent, pcchBuf, pszText);
+-    cchNeeded += _AddToQuery(ppszCurrent, pcchBuf, bTextReg? L"{/regex}{/prop}" : L"{/phrase}{/prop}");
++    cchNeeded += _AddToQuery(ppszCurrent, pcchBuf, const_cast<LPWSTR>(bTextReg? L"{/regex}{/prop}" : L"{/phrase}{/prop}"));
+ 
+     return cchNeeded;
+ }
+@@ -2183,7 +2183,7 @@ DWORD CFindFilter::_CIQuerySize(BOOL *pbFirst, DWORD *pcchBuf, LPWSTR *ppszCurre
+     DWORD cchNeeded = PrepareQueryParam(pbFirst, pcchBuf, ppszCurrent);
+ 
+     cchNeeded += _AddToQuery(ppszCurrent, pcchBuf, L"{prop name=size} ");
+-    cchNeeded += _AddToQuery(ppszCurrent, pcchBuf, iSizeType == 1? L">" : L"<");
++    cchNeeded += _AddToQuery(ppszCurrent, pcchBuf, const_cast<LPWSTR>(iSizeType == 1? L">" : L"<"));
+             
+     wnsprintfW(szSize, *pcchBuf, L" %d{/prop}", dwSize);
+     cchNeeded += _AddToQuery(ppszCurrent, pcchBuf, szSize);
+diff --git a/shell/shell32/findfldr.cpp b/shell/shell32/findfldr.cpp
+index f108abd6f37847ad83b720c9b57feda529bf16a1..02f9b86797fb12e4e24e13095f6563c0d3570814 100644
+--- a/shell/shell32/findfldr.cpp
++++ b/shell/shell32/findfldr.cpp
+@@ -1941,6 +1941,7 @@ STDMETHODIMP CFindMenuWrap::InvokeCommand(LPCMINVOKECOMMANDINFO lpici)
+     return CContextMenuForwarder::InvokeCommand(lpici);
+ }
+ 
++HRESULT DFWrapIContextMenus(IDataObject* pdo, IContextMenu* pcm1, IContextMenu* pcm2, REFIID riid, void** ppv);
+ HRESULT DFWrapIContextMenu(HWND hwnd, IShellFolder *psf, LPCITEMIDLIST pidl,
+                            IContextMenu* pcmExtra, void **ppvInOut)
+ {
+@@ -3125,7 +3126,8 @@ void CFindFolder::HandleRMDir(IShellFolderView *psfv, LPCITEMIDLIST pidl)
+ 
+     // First see which directories are effected...
+     GetFolderListItemCount(&cItems);
+-    for (int iItem = 0; iItem < cItems; iItem++)
++    int iItem;
++    for (iItem = 0; iItem < cItems; iItem++)
+     {         
+         if (SUCCEEDED(GetFolderListItem(iItem, &pffli)))
+         {
+@@ -3237,7 +3239,8 @@ HRESULT CFindFolderViewCB::OnSortListData(DWORD pv, PFNLVCOMPARE pfnCompare, LPA
+ 
+     if (hdpaForSorting)
+     {
+-        for (int i = 0; i< cItems; i++)
++        int i;
++    for (i = 0; i< cItems; i++)
+         {
+             DPA_SetPtr(hdpaForSorting, i, IntToPtr(i));
+         }
+diff --git a/shell/shell32/fsassoc.cpp b/shell/shell32/fsassoc.cpp
+index 79c6261a9b4e60bed06991b261a91726a7961807..bb32fd9811bbd67bfdbdca5c0109111fc99a5e03 100644
+--- a/shell/shell32/fsassoc.cpp
++++ b/shell/shell32/fsassoc.cpp
+@@ -113,6 +113,8 @@ private:
+ 
+ typedef CAppInfo APPINFO;
+ 
++BOOL_PTR CALLBACK OpenAsDlgProc(HWND hDlg, UINT wMsg, WPARAM wParam, LPARAM lParam);
++BOOL_PTR CALLBACK NoOpenDlgProc(HWND hDlg, UINT wMsg, WPARAM wParam, LPARAM lParam);
+ class COpenAs
+ {
+ public:
+diff --git a/shell/shell32/fsdata.cpp b/shell/shell32/fsdata.cpp
+index f90b0b6abfbb04e43449da717cc3c5d7db505cf0..0bf8c2dd30640fe4709abcf191977a81aa75231e 100644
+--- a/shell/shell32/fsdata.cpp
++++ b/shell/shell32/fsdata.cpp
+@@ -393,7 +393,8 @@ HRESULT CBriefcaseData_GetBriefObj(IDataObject *pdtobj, STGMEDIUM *pmedium)
+                 pbo->cbListSize = MAX_PATH * sizeof(TCHAR) * cFiles + 1;
+                 pbo->ibFileList = _IOffset(BriefObj, data);
+                 
+-                for (UINT i = 0; i < cFiles; i++)
++                UINT i;
++    for (i = 0; i < cFiles; i++)
+                 {
+                     pidlT = HIDA_FillIDList(medium.hGlobal, i, pidl);
+                     if (NULL == pidlT)
+diff --git a/shell/shell32/fsdrptgt.cpp b/shell/shell32/fsdrptgt.cpp
+index ed009dc0e81199e33a3da8e24d104c942b4428a5..dd16cad716af6eae69deced2ba3aa715adb1cd36 100644
+--- a/shell/shell32/fsdrptgt.cpp
++++ b/shell/shell32/fsdrptgt.cpp
+@@ -1885,8 +1885,8 @@ DWORD CFSDropTarget::_LimitDefaultEffect(DWORD dwDefEffect, DWORD dwEffectsAllow
+ // Use  FSDH for registered clipboard formats (anything of the form g_cf*)
+ // Use _FSDH for predefined clipboard formats (like CF_HDROP or 0)
+ // Generate the _DATA_HANDLER array
+-#define  FSDH(pfn, cf, dva, tymed) { {              0, NULL, dva, -1, tymed }, pfn, &cf  }
+-#define _FSDH(pfn, cf, dva, tymed) { { (CLIPFORMAT)cf, NULL, dva, -1, tymed }, pfn, NULL }
++#define  FSDH(pfn, cf, dva, tymed) { {              0, NULL, dva, -1, tymed }, &CFSDropTarget::pfn, &cf  }
++#define _FSDH(pfn, cf, dva, tymed) { { (CLIPFORMAT)cf, NULL, dva, -1, tymed }, &CFSDropTarget::pfn, NULL }
+ 
+ // NOTE: the order is important (particularly for multiple entries with the same FORMATETC)
+ 
+diff --git a/shell/shell32/ftadv.cpp b/shell/shell32/ftadv.cpp
+index 9e5531edbf4d0a7c6ce1c69521cb526c17117074..f8e450392635965e5678f8eb89c5ede32b7a6e95 100644
+--- a/shell/shell32/ftadv.cpp
++++ b/shell/shell32/ftadv.cpp
+@@ -1345,7 +1345,8 @@ BOOL CFTAdvDlg::_GetListViewSelectedItem(UINT uMask, UINT uStateMask, LVITEM* pl
+     {
+         int iCount = ListView_GetItemCount(hwndLV);
+ 
+-        for (int i=0; (i < iCount) && !fSel; ++i)
++        int i;
++    for (i=0; (i < iCount) && !fSel; ++i)
+         {
+             plvItem->iItem = i;
+             ListView_GetItem(hwndLV, plvItem);
+diff --git a/shell/shell32/ftprop.cpp b/shell/shell32/ftprop.cpp
+index 25a35903935dde190e452ab30c1fdffada63c18f..fb73580f208ed3002242a9d23d3c859f871a6b3e 100644
+--- a/shell/shell32/ftprop.cpp
++++ b/shell/shell32/ftprop.cpp
+@@ -1404,7 +1404,8 @@ BOOL CFTPropDlg::_GetListViewSelectedItem(UINT uMask, UINT uStateMask, LVITEM* p
+     {
+         int iCount = ListView_GetItemCount(hwndLV);
+ 
+-        for (int i=0; (i < iCount) && !fSel; ++i)
++        int i;
++    for (i=0; (i < iCount) && !fSel; ++i)
+         {
+             plvItem->iItem = i;
+             ListView_GetItem(hwndLV, plvItem);
+diff --git a/shell/shell32/idldata.cpp b/shell/shell32/idldata.cpp
+index 368db206f8c476a89e3b38cd1e347bac31604dd6..d99db76ee21261da945cb286dcd90098431a69e1 100644
+--- a/shell/shell32/idldata.cpp
++++ b/shell/shell32/idldata.cpp
+@@ -80,7 +80,8 @@ STDMETHODIMP CIDLDataObj::GetData(FORMATETC *pformatetcIn, STGMEDIUM *pmedium)
+     pmedium->hGlobal = NULL;
+     pmedium->pUnkForRelease = NULL;
+ 
+-    for (int i = 0; i < MAX_FORMATS; i++)
++    int i;
++    for (i = 0; i < MAX_FORMATS; i++)
+     {
+         if ((_fmte[i].cfFormat == pformatetcIn->cfFormat) &&
+             (_fmte[i].tymed & pformatetcIn->tymed) &&
+@@ -184,7 +185,8 @@ STDMETHODIMP CIDLDataObj::QueryGetData(FORMATETC *pformatetcIn)
+     }
+ #endif
+ 
+-    for (int i = 0; i < MAX_FORMATS; i++)
++    int i;
++    for (i = 0; i < MAX_FORMATS; i++)
+     {
+         if ((_fmte[i].cfFormat == pformatetcIn->cfFormat) &&
+             (_fmte[i].tymed & pformatetcIn->tymed) &&
+@@ -215,7 +217,8 @@ STDMETHODIMP CIDLDataObj::SetData(FORMATETC *pformatetc, STGMEDIUM *pmedium, BOO
+     {
+         // first add it if that format is already present
+         // on a NULL medium (render on demand)
+-        for (int i = 0; i < MAX_FORMATS; i++)
++        int i;
++    for (i = 0; i < MAX_FORMATS; i++)
+         {
+             if ((_fmte[i].cfFormat == pformatetc->cfFormat) &&
+                 (_fmte[i].tymed    == pformatetc->tymed) &&
+@@ -293,7 +296,8 @@ STDMETHODIMP CIDLDataObj::EnumFormatEtc(DWORD dwDirection, IEnumFORMATETC **ppen
+     }
+ 
+     // Get the number of formatetc
+-    for (UINT cfmt = 0; cfmt < MAX_FORMATS; cfmt++)
++    UINT cfmt;
++    for (cfmt = 0; cfmt < MAX_FORMATS; cfmt++)
+     {
+         if (_fmte[cfmt].cfFormat == 0)
+             break;
+@@ -414,7 +418,8 @@ CIDLDataObj::CIDLDataObj(LPCITEMIDLIST pidlFolder, UINT cidl, LPCITEMIDLIST apid
+ 
+ CIDLDataObj::~CIDLDataObj()
+ {
+-    for (int i = 0; i < MAX_FORMATS; i++)
++    int i;
++    for (i = 0; i < MAX_FORMATS; i++)
+     {
+         if (_medium[i].hGlobal)
+             ReleaseStgMedium(&_medium[i]);
+diff --git a/shell/shell32/idldrop.cpp b/shell/shell32/idldrop.cpp
+index bb1774cba5492cdc72e8c703b7f77e629ff6c6ce..80ada2e7832ccf3aea16a51e8c4ab5bd9d063c0e 100644
+--- a/shell/shell32/idldrop.cpp
++++ b/shell/shell32/idldrop.cpp
+@@ -190,7 +190,8 @@ HRESULT CIDLDropTarget::DragDropMenuEx(DRAGDROPMENUPARAM *pddm)
+ 
+         // eliminate menu options that are not allowed by dwEffect
+ 
+-        for (int nItem = 0; nItem < ARRAYSIZE(c_IDEffects); ++nItem)
++        int nItem;
++    for (nItem = 0; nItem < ARRAYSIZE(c_IDEffects); ++nItem)
+         {
+             if (GetMenuState(hmenu, c_IDEffects[nItem].uID, MF_BYCOMMAND)!=(UINT)-1)
+             {

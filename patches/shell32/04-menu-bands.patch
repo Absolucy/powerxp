@@ -1,0 +1,96 @@
+Use the same drop target declaration in the menu band wrapper and its
+implementation. The original sibling include selects the unpatched header.
+
+diff --git a/shell/shell32/menuband/droptgt.cpp b/shell/shell32/menuband/droptgt.cpp
+index 5adc413a48e6e1073a84d302b81f950d4b2cffe6..8549448ed12bc31d78ea26cde9639c397e623259 100644
+--- a/shell/shell32/menuband/droptgt.cpp
++++ b/shell/shell32/menuband/droptgt.cpp
+@@ -8,5 +8,5 @@ void _DragEnter(HWND hwndTarget, const POINTL ptStart, IDataObject *pdtObject);
+ void _DragMove(HWND hwndTarget, const POINTL ptStart);
+ 
+ 
+-#include "..\inc\droptgt.h"
+-#include "..\inc\droptgt.cpp"
++#include "droptgt_inc.h"
++#include "droptgt_inc.cpp"
+diff --git a/shell/shell32/menuband/droptgt.h b/shell/shell32/menuband/droptgt.h
+index 6db0f0607656eb9cd6a226f874757bb17f8e5eff..118c61cc3a5ec68c87dad89ffda26e16f149b29a 100644
+--- a/shell/shell32/menuband/droptgt.h
++++ b/shell/shell32/menuband/droptgt.h
+@@ -1 +1 @@
+-#include "../inc/droptgt.h"
++#include "droptgt_inc.h"
+diff --git a/shell/shell32/menuband/menuband.cpp b/shell/shell32/menuband/menuband.cpp
+index f1cdad9eeef738a7d9b10535bbca4b3832b26eec..2d5597b18832d35f4c5c9a8b404460504c4badac 100644
+--- a/shell/shell32/menuband/menuband.cpp
++++ b/shell/shell32/menuband/menuband.cpp
+@@ -4027,6 +4027,7 @@ HRESULT CMenuBand::GetSubMenu(UINT idCmd, REFIID riid, void** ppvObj)
+ HRESULT CMenuBand::SetToolbar(HWND hwnd, DWORD dwFlags)
+ {
+     HRESULT hr = E_OUTOFMEMORY;
++    extern CMenuToolbarBase* ToolbarMenu_Create(HWND hwnd);
+     CMenuToolbarBase *pmtb = ToolbarMenu_Create(hwnd);
+     if (pmtb)
+     {
+diff --git a/shell/shell32/menuband/menubar.cpp b/shell/shell32/menuband/menubar.cpp
+index 36e890adaecad89bdc923506abc37020e57da917..51d10ca809924e4705e73ef5dca8fec01efbe160 100644
+--- a/shell/shell32/menuband/menubar.cpp
++++ b/shell/shell32/menuband/menubar.cpp
+@@ -636,7 +636,7 @@ HRESULT CMenuDeskBar::_PositionWindow(POINTL *ppt, RECTL* prcExclude, DWORD dwFl
+ 
+     BOOL bMirroredWindow=IS_WINDOW_RTL_MIRRORED(_hwnd);
+ 
+-    static const iPosition[] = {MENUBAR_TOP, MENUBAR_LEFT, MENUBAR_RIGHT, MENUBAR_BOTTOM};
++    static const UINT iPosition[] = {MENUBAR_TOP, MENUBAR_LEFT, MENUBAR_RIGHT, MENUBAR_BOTTOM};
+ 
+     if (dwFlags & MPPF_POS_MASK)
+     {
+@@ -1530,6 +1530,7 @@ IMenuPopup* CreateMenuPopup2(IMenuPopup* pmpParent, IMenuBand* pmb, IShellFolder
+ 
+         if (bMenuBand)
+         {
++            extern CMenuBand * CMenuBand_Create(IShellFolder* psf, LPCITEMIDLIST pidl, BOOL fEditable);
+             pdb = CMenuBand_Create(psf, pidl, FALSE);
+         }
+         else
+diff --git a/shell/shell32/menuband/menubar.h b/shell/shell32/menuband/menubar.h
+index 0ac66b728570866704d06cc8b8dcf6f6560b51b4..76d9cb95414d770dc3b5e945d8676eb275db42fe 100644
+--- a/shell/shell32/menuband/menubar.h
++++ b/shell/shell32/menuband/menubar.h
+@@ -112,7 +112,7 @@ protected:
+     BOOL    _fNoBorder;
+ };
+ 
+-HRESULT TrackShellMenu(HWND hwnd, LPRECT prc, IShellMenu* psm, DWORD dwFlags);
++// HRESULT TrackShellMenu(...) unused & conflicts with iepriv.h class TrackShellMenu
+ 
+ #endif // __cplusplus
+ #endif // _menubar_h
+diff --git a/shell/shell32/menuband/mnfolder.cpp b/shell/shell32/menuband/mnfolder.cpp
+index ed83f93bb5ba1f69e45c207c5775950389b805be..1ea6bafde2c31c70c70c73d8f52a9f0fa702b480 100644
+--- a/shell/shell32/menuband/mnfolder.cpp
++++ b/shell/shell32/menuband/mnfolder.cpp
+@@ -343,7 +343,8 @@ HMENU CMenuSFToolbar::_GetContextMenu(IContextMenu* pcm, int* pid)
+     
+     // now find the properties insertion point and 
+     int iCount = GetMenuItemCount(hmenu);
+-    for (int i = 0; i < iCount; i++)
++    int i;
++    for (i = 0; i < iCount; i++)
+     {
+         TCHAR szCommand[40];
+         UINT id = GetMenuItemID(hmenu, i);
+diff --git a/shell/shell32/menuband/mnstatic.cpp b/shell/shell32/menuband/mnstatic.cpp
+index d5414f591867e95c87c4d1da521620682988ad2c..76742ea2323cad30c694458d74c9f99636e40bd9 100644
+--- a/shell/shell32/menuband/mnstatic.cpp
++++ b/shell/shell32/menuband/mnstatic.cpp
+@@ -738,7 +738,8 @@ BOOL CMenuStaticToolbar::v_UpdateIconSize(UINT uIconSize, BOOL fUpdateButtons)
+             HIMAGELIST himlLarge, himlSmall;
+ 
+             // set the imagelist size
+-            for (int i = 0; CallCB(i, SMC_GETIMAGELISTS, (WPARAM)&himlLarge, (LPARAM)&himlSmall) == S_OK; i++)
++            int i;
++    for (i = 0; CallCB(i, SMC_GETIMAGELISTS, (WPARAM)&himlLarge, (LPARAM)&himlSmall) == S_OK; i++)
+             {
+                 HIMAGELIST himl = (_uIconSizeMB == ISFBVIEWMODE_LARGEICONS) ? himlLarge : himlSmall;
+                 SendMessage(_hwndMB, TB_SETIMAGELIST, i, (LPARAM)himl);

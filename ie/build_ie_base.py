@@ -9,7 +9,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from ie_common import (
+	BUILD_ROOT,
+	stage_component,
 	BASE_DEFINES,
 	C_ONLY_FLAGS,
 	CLANG,
@@ -94,11 +98,8 @@ def build(jobs: int) -> None:
 		*standard_sdk_includes(),
 	]
 
-	msls_dllmain = MOD_DIR / "msls31_dllmain.c"
-	write_if_changed(
-		msls_dllmain,
-		"int DllMain(void *h, unsigned long reason, void *res) { (void)h; (void)reason; (void)res; return 1; }\n",
-	)
+	sources = stage_component(BUILD_ROOT, XP_ROOT, "ie-base")
+	msls_dllmain = sources / "windows/richedit/lssrc/msls31_dllmain.c"
 
 	ninja = [
 		"ninja_required_version = 1.5",
@@ -159,9 +160,7 @@ def build(jobs: int) -> None:
 		)
 
 	# Link version.dll (quote VERSION so lld-link doesn't parse it as the VERSION directive)
-	ver_def = MOD_DIR / "version.def"
-	ver_def_txt = (VER_SRC / "version.def").read_text(errors="replace").replace("LIBRARY         VERSION", 'LIBRARY         "VERSION"')
-	write_if_changed(ver_def, ver_def_txt)
+	ver_def = sources / "shell/osshell/version/version.def"
 	ver_dll = OUT_DIR / "version.dll"
 	ver_lib = LIB_DIR / "version.lib"
 	subprocess.run([
@@ -178,8 +177,7 @@ def build(jobs: int) -> None:
 	], check=True)
 
 	# Link msls31.dll
-	msls_def = MOD_DIR / "msls31.def"
-	write_if_changed(msls_def, "LIBRARY MSLS31\n" + (MSLS_SRC / "msls31.def").read_text(errors="replace"))
+	msls_def = sources / "windows/richedit/lssrc/msls31.def"
 	msls_dll = OUT_DIR / "msls31.dll"
 	msls_lib = LIB_DIR / "msls31.lib"
 	subprocess.run([

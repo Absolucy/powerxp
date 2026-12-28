@@ -1,0 +1,23 @@
+Correct resource expressions and punctuation rejected by llvm-rc.
+
+diff --git a/shell/comctl32/v5/rcids.h b/shell/comctl32/v5/rcids.h
+index 9edfe1ab4cde2836276245fad1451272c9ed7193..663c19d1cae7ede8c156d21a80fab0e36e8bf89f 100644
+--- a/shell/comctl32/v5/rcids.h
++++ b/shell/comctl32/v5/rcids.h
+@@ -4,11 +4,11 @@
+ 
+ /* System MenuHelp
+  */
+-#define MH_SYSMENU      (0x8000U - MINSYSCOMMAND)
+-#define IDS_SYSMENU     (MH_SYSMENU-16)
+-#define IDS_HEADER      (MH_SYSMENU-15)
+-#define IDS_HEADERADJ   (MH_SYSMENU-14)
+-#define IDS_TOOLBARADJ  (MH_SYSMENU-13)
++#define MH_SYSMENU      (0x8000 - MINSYSCOMMAND)
++#define IDS_SYSMENU     0x8FF0
++#define IDS_HEADER      0x8FF1
++#define IDS_HEADERADJ   0x8FF2
++#define IDS_TOOLBARADJ  0x8FF3
+ 
+ /* Cursor ID's
+  */

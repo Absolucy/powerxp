@@ -1,0 +1,736 @@
+Update typed bitmap cursors explicitly in the portable halftone code.
+
+diff --git a/windows/core/ntgdi/halftone/ht/htalias.c b/windows/core/ntgdi/halftone/ht/htalias.c
+index edce344b0d0a8ff61aaeb1abd0bac56ecb0f9a12..53e3f548cfc52ae8cdc46deb0a4f4d334eab25e4 100644
+--- a/windows/core/ntgdi/halftone/ht/htalias.c
++++ b/windows/core/ntgdi/halftone/ht/htalias.c
+@@ -1916,7 +1916,7 @@ Revision History:
+ 
+     if ((LONG)cAAData > cIn) {
+ 
+-        (LONG)cAAData = cIn;
++        cAAData = (DWORD)cIn;
+     }
+ 
+ 
+diff --git a/windows/core/ntgdi/halftone/ht/htapi.c b/windows/core/ntgdi/halftone/ht/htapi.c
+index 6ff859a521fd6645b3f13f5fd89372f21ef5ee36..a887bc6b4a8f08fe4c35833da7ae03a40234be74 100644
+--- a/windows/core/ntgdi/halftone/ht/htapi.c
++++ b/windows/core/ntgdi/halftone/ht/htapi.c
+@@ -1941,13 +1941,13 @@ Revision History:
+     WORD                ExtraDCIF;
+     DWORD               dwBuf[6];
+ 
+-#define _RegDataIdx     ((DWORD)(dwBuf[0]))
+-#define _MaxMulDiv      ((FD6)(dwBuf[0]))
+-#define _cC             ((DWORD)(dwBuf[1]))
+-#define _cM             ((DWORD)(dwBuf[2]))
+-#define _cY             ((DWORD)(dwBuf[3]))
+-#define _MaxCMY         ((DWORD)(dwBuf[4]))
+-#define _Idx            ((DWORD)(dwBuf[5]))
++#define _RegDataIdx     (*(DWORD *)&(dwBuf[0]))
++#define _MaxMulDiv      (*(FD6 *)&(dwBuf[0]))
++#define _cC             (*(DWORD *)&(dwBuf[1]))
++#define _cM             (*(DWORD *)&(dwBuf[2]))
++#define _cY             (*(DWORD *)&(dwBuf[3]))
++#define _MaxCMY         (*(DWORD *)&(dwBuf[4]))
++#define _Idx            (*(DWORD *)&(dwBuf[5]))
+ 
+ 
+     DBGP_IF(DBGP_CACHED_DCI,
+@@ -3053,7 +3053,7 @@ Revision History:
+ 
+         if (CHBInfo.Flags & CHBF_BOTTOMUP_BRUSH) {
+ 
+-            (LPBYTE)pOutputBuffer += (cbBufSize - cbBufScan);
++            (*(LPBYTE *)&(pOutputBuffer)) += (cbBufSize - cbBufScan);
+             cbBufScan              = -cbBufScan;
+         }
+ 
+@@ -4331,7 +4331,7 @@ DBGP_IF(DBGP_SHOWPAT,
+ 
+                 if (Swap) {
+ 
+-                    Buf3[Index] = (BYTE)((*pCurPat & Mask) ? '°' : 'Û');
++                    Buf3[Index] = (BYTE)((*pCurPat & Mask) ? 'Û' : '°');
+ 
+                 } else {
+ 
+diff --git a/windows/core/ntgdi/halftone/ht/htgetbmp.c b/windows/core/ntgdi/halftone/ht/htgetbmp.c
+index 6816dba60f2be0dc1b4d3e663a6641fa5f703f69..ce77feabe4ae4139bcb439d0798f81b6d3532f26 100644
+--- a/windows/core/ntgdi/halftone/ht/htgetbmp.c
++++ b/windows/core/ntgdi/halftone/ht/htgetbmp.c
+@@ -144,7 +144,7 @@ Revision History:
+ 
+             ++pbgrfAB;
+ 
+-        } while (((LPBYTE)pSrcAV += SrcAVInc) != (LPBYTE)pSrcAVEnd);
++        } while (((*(LPBYTE *)&(pSrcAV)) += SrcAVInc) != (LPBYTE)pSrcAVEnd);
+ 
+     } else {
+ 
+@@ -154,7 +154,7 @@ Revision History:
+ 
+             ++pbgrfAB;
+ 
+-        } while (((LPBYTE)pSrcAV += SrcAVInc) != (LPBYTE)pSrcAVEnd);
++        } while (((*(LPBYTE *)&(pSrcAV)) += SrcAVInc) != (LPBYTE)pSrcAVEnd);
+     }
+ }
+ 
+@@ -196,7 +196,7 @@ Revision History:
+ {
+     pAAHdr->GetAVCXFunc(pAAHdr);
+ 
+-    (LPBYTE)pAAHdr->pbgrfAB += pAAHdr->cyABNext;
++    (*(LPBYTE *)&(pAAHdr->pbgrfAB)) += pAAHdr->cyABNext;
+ }
+ 
+ 
+@@ -263,7 +263,7 @@ Revision History:
+             pbgrfAB = pbgrfABBeg;
+         }
+ 
+-    } while (((LPBYTE)pSrcAV += SrcAVInc) != (LPBYTE)pSrcAVEnd);
++    } while (((*(LPBYTE *)&(pSrcAV)) += SrcAVInc) != (LPBYTE)pSrcAVEnd);
+ 
+     if (--pAAHdr->cybgrfAB <= 0) {
+ 
+@@ -357,7 +357,7 @@ Revision History:
+ 
+         *pSrcAV = (BYTE)AV;
+ 
+-    } while (((LPBYTE)pSrcAV += SrcAVInc) != (LPBYTE)pSrcAVEnd);
++    } while (((*(LPBYTE *)&(pSrcAV)) += SrcAVInc) != (LPBYTE)pSrcAVEnd);
+ }
+ 
+ 
+@@ -496,7 +496,7 @@ Revision History:
+ 
+         *pSrcAV = AV;
+ 
+-    } while (((LPBYTE)pSrcAV += SrcAVInc) != (LPBYTE)pSrcAVEnd);
++    } while (((*(LPBYTE *)&(pSrcAV)) += SrcAVInc) != (LPBYTE)pSrcAVEnd);
+ }
+ 
+ 
+@@ -557,7 +557,7 @@ Revision History:
+         pAAHdr->GetAVCXFunc(pAAHdr);
+ 
+         pAAHdr->Flags            = AAHFlags;
+-        (LPBYTE)pAAHdr->pbgrfAB += pAAHdr->cyABNext;
++        (*(LPBYTE *)&(pAAHdr->pbgrfAB)) += pAAHdr->cyABNext;
+     }
+ }
+ 
+@@ -625,7 +625,7 @@ Revision History:
+         pDst->f   = (BYTE)((dw4b.b[2] & 0x80) ? PBGRF_MASK_FLAG : 0);
+         dw4b.dw <<= 1;
+ 
+-    } while (((LPBYTE)pDst += DstInc) != (LPBYTE)pDstEnd);
++    } while (((*(LPBYTE *)&(pDst)) += DstInc) != (LPBYTE)pDstEnd);
+ }
+ 
+ 
+@@ -759,7 +759,7 @@ Revision History:
+ 
+         pDst->f = Mask;
+ 
+-    } while (((LPBYTE)pDst += DstInc) != (LPBYTE)pDstEnd);
++    } while (((*(LPBYTE *)&(pDst)) += DstInc) != (LPBYTE)pDstEnd);
+ 
+     SETDBGVAR(cCXMask, -1);
+ }
+@@ -922,7 +922,7 @@ Revision History:
+ 
+         pDst->f = (BYTE)((Mask & 0x80) ? PBGRF_MASK_FLAG : 0);
+ 
+-    } while (((LPBYTE)pDst += DstInc) != (LPBYTE)pDstEnd);
++    } while (((*(LPBYTE *)&(pDst)) += DstInc) != (LPBYTE)pDstEnd);
+ }
+ 
+ 
+@@ -1305,7 +1305,7 @@ Revision History:
+ --*/
+ 
+ {
+-#define pbIB    ((LPBYTE)pInBuf)
++#define pbIB    (*(LPBYTE *)&(pInBuf))
+ 
+     LPBYTE  pIn;
+     LPBYTE  pInBufEnd;
+@@ -1393,7 +1393,7 @@ Revision History:
+ --*/
+ 
+ {
+-#define pbIB        ((LPBYTE)pInBuf)
++#define pbIB        (*(LPBYTE *)&(pInBuf))
+ #define mR          (AABFData.MaskRGB[0])
+ #define mG          (AABFData.MaskRGB[1])
+ #define mB          (AABFData.MaskRGB[2])
+@@ -1544,9 +1544,9 @@ Revision History:
+ --*/
+ 
+ {
+-#define pbIB        ((LPBYTE)pInBuf)
+-#define pwIn        ((LPWORD)pbIn)
+-#define pdwIn       ((LPDWORD)pbIn)
++#define pbIB        (*(LPBYTE *)&(pInBuf))
++#define pwIn        (*(LPWORD *)&(pbIn))
++#define pdwIn       (*(LPDWORD *)&(pbIn))
+ #define mR          (AABFData.MaskRGB[0])
+ #define mG          (AABFData.MaskRGB[1])
+ #define mB          (AABFData.MaskRGB[2])
+diff --git a/windows/core/ntgdi/halftone/ht/htgetbmp.h b/windows/core/ntgdi/halftone/ht/htgetbmp.h
+index 5f24348565dc2b151f4d24054cdbc6ff52fadc52..dd31af7e2066764165340c62901a83955641e8e6 100644
+--- a/windows/core/ntgdi/halftone/ht/htgetbmp.h
++++ b/windows/core/ntgdi/halftone/ht/htgetbmp.h
+@@ -135,7 +135,7 @@ Revision History:
+                                                                             \
+         while (cdw--) {                                                     \
+                                                                             \
+-            *((LPDWORD)pbDst)++ = ~*((LPDWORD)pbSrc)++;                     \
++            *(LPDWORD)pbDst = ~*(LPDWORD)pbSrc; pbDst += sizeof(DWORD); pbSrc += sizeof(DWORD);                     \
+         }                                                                   \
+                                                                             \
+         while (cb--) {                                                      \
+@@ -169,7 +169,7 @@ Revision History:
+                                                                             \
+         while (cdw--) {                                                     \
+                                                                             \
+-            *((LPDWORD)pbDst)++ |= ~*((LPDWORD)pbSrc)++;                    \
++            *(LPDWORD)pbDst |= ~*(LPDWORD)pbSrc; pbDst += sizeof(DWORD); pbSrc += sizeof(DWORD);                    \
+         }                                                                   \
+                                                                             \
+         while (cb--) {                                                      \
+@@ -181,7 +181,7 @@ Revision History:
+                                                                             \
+         while (cdw--) {                                                     \
+                                                                             \
+-            *((LPDWORD)pbDst)++ |= *((LPDWORD)pbSrc)++;                     \
++            *(LPDWORD)pbDst |= *(LPDWORD)pbSrc; pbDst += sizeof(DWORD); pbSrc += sizeof(DWORD);                     \
+         }                                                                   \
+                                                                             \
+         while (cb--) {                                                      \
+diff --git a/windows/core/ntgdi/halftone/ht/htmath.c b/windows/core/ntgdi/halftone/ht/htmath.c
+index c7f2ce2d93cfe9d87787d0d3488f2d03fcc2a91c..0b48c787c2982ff98d9a05d82006c2aa95c1f47b 100644
+--- a/windows/core/ntgdi/halftone/ht/htmath.c
++++ b/windows/core/ntgdi/halftone/ht/htmath.c
+@@ -1718,23 +1718,23 @@ Revision History:
+ }
+ 
+ #define NEG_U64(QH, QL)                                                     \
+-        (DWORD)(QH)=(DWORD)~(DWORD)(QH); (DWORD)(QL)=(DWORD)~(DWORD)(QL);   \
+-	if (!(++((DWORD)(QL)))) { ++((DWORD)(QH)); }
++        (*(DWORD *)&(QH))=~(DWORD)(QH); (*(DWORD *)&(QL))=~(DWORD)(QL);     \
++	if (!(++(*(DWORD *)&(QL)))) { ++(*(DWORD *)&(QH)); }
+ 
+ #define U64AddU64(QH, QL, Q0H, Q0L)                                         \
+-	if (((DWORD)(QL)+=(DWORD)(Q0L))<(DWORD)(Q0L)) { ++((DWORD)(QH)); }  \
+-        (DWORD)(QH) += (DWORD)(Q0H)
++	if (((*(DWORD *)&(QL))+=(DWORD)(Q0L))<(DWORD)(Q0L)) { ++(*(DWORD *)&(QH)); } \
++        (*(DWORD *)&(QH)) += (DWORD)(Q0H)
+ 
+ #define U64AddU32(QH, QL, uD)                                               \
+-	if (((DWORD)(QL)+=(DWORD)(uD))<(DWORD)(uD)) { ++((DWORD)(QH)); }
++	if (((*(DWORD *)&(QL))+=(DWORD)(uD))<(DWORD)(uD)) { ++(*(DWORD *)&(QH)); }
+ 
+ #define U64DivFD6_1(xH, xL, uD) {                                           \
+         DWORD   xT;                                                         \
+-	if (((DWORD)(xL)+=(DWORD)FD6_p5)<(DWORD)FD6_p5) { ++((DWORD)(xH)); }\
+-        (DWORD)(uD)=(DWORD)(((xT=(DWORD)((DWORD)(xH) << 12) |               \
++	if (((*(DWORD *)&(xL))+=(DWORD)FD6_p5)<(DWORD)FD6_p5) { ++(*(DWORD *)&(xH)); }\
++        (*(DWORD *)&(uD))=(DWORD)(((xT=(DWORD)((DWORD)(xH) << 12) |         \
+                                  (DWORD)((DWORD)(xL) >> 20)) /              \
+                              (DWORD)62500) << 16);                          \
+-        (DWORD)(uD)|=(DWORD)((DWORD)((DWORD)((xT % (DWORD)62500)<<16) |     \
++        (*(DWORD *)&(uD))|=(DWORD)((DWORD)((DWORD)((xT % (DWORD)62500)<<16) | \
+                                      (DWORD)(((DWORD)(xL)>>4) & 0xffffL)) / \
+                              (DWORD)62500);  }
+ 
+diff --git a/windows/core/ntgdi/halftone/ht/htpat.c b/windows/core/ntgdi/halftone/ht/htpat.c
+index 790bcf8ef6cdb69effd9f0ec9f7967785b24c88a..21ba43ba51571f3181913fc1289f3dbbc4c473fe 100644
+--- a/windows/core/ntgdi/halftone/ht/htpat.c
++++ b/windows/core/ntgdi/halftone/ht/htpat.c
+@@ -2310,7 +2310,7 @@ Revision History:
+ 
+ 
+     cCY              = cy;
+-    (LPBYTE)pPatSrc += ((y * cyNext) + x) * SIZE_PER_PAT;
++    (*(LPBYTE *)&(pPatSrc)) += ((y * cyNext) + x) * SIZE_PER_PAT;
+     cyNext          *= SIZE_PER_PAT;
+     cbCX             = cx * SIZE_PER_PAT;
+ 
+@@ -2322,9 +2322,9 @@ Revision History:
+     while (cCY--) {
+ 
+         pwS              = pPatSrc;
+-        (LPBYTE)pPatSrc += cyNext;
++        (*(LPBYTE *)&(pPatSrc)) += cyNext;
+         pwD              = pPatDst;
+-        (LPBYTE)pPatDst += cyNext;
++        (*(LPBYTE *)&(pPatDst)) += cyNext;
+         cCX              = cx - x;
+ 
+         while (cCX--) {
+@@ -2334,7 +2334,7 @@ Revision History:
+             pwD  += COUNT_PER_PAT;
+         }
+ 
+-        (LPBYTE)pwS -= cbCX;
++        (*(LPBYTE *)&(pwS)) -= cbCX;
+         cCX          = x;
+ 
+         while (cCX--) {
+@@ -2347,7 +2347,7 @@ Revision History:
+         if (++y == cy) {
+ 
+             y                = 0;
+-            (LPBYTE)pPatSrc -= (cy * cyNext);
++            (*(LPBYTE *)&(pPatSrc)) -= (cy * cyNext);
+         }
+     }
+ }
+@@ -2429,7 +2429,7 @@ Revision History:
+ 
+         pPatDst1          = pPatDst;
+         pPatDst2          = (LPWORD)((LPBYTE)pPatDst1 + cbDst2Off);
+-        (LPBYTE)pPatDst  += cyNext;
++        (*(LPBYTE *)&(pPatDst)) += cyNext;
+         xLoop             = cx;
+ 
+         while (xLoop--) {
+@@ -2448,7 +2448,7 @@ Revision History:
+ 
+             if (xLoop == cxHalf) {
+ 
+-                (LPBYTE)pPatDst2 -= cbCX;
++                (*(LPBYTE *)&(pPatDst2)) -= cbCX;
+             }
+         }
+     }
+@@ -2515,10 +2515,10 @@ Revision History:
+ 
+                 CopyMemory(pwD, pwSrc, cbCopy);
+ 
+-                (LPBYTE)pwD += cbCopy;
++                (*(LPBYTE *)&(pwD)) += cbCopy;
+             }
+ 
+-            (LPBYTE)pwSrc += cxExp;
++            (*(LPBYTE *)&(pwSrc)) += cxExp;
+         }
+     }
+ }
+diff --git a/windows/core/ntgdi/halftone/ht/htpat.h b/windows/core/ntgdi/halftone/ht/htpat.h
+index c311dc29bec56a81235700241b61dae5dca8d7bf..acf84252636160185b3ce0e5d4b71c4e13f560c5 100644
+--- a/windows/core/ntgdi/halftone/ht/htpat.h
++++ b/windows/core/ntgdi/halftone/ht/htpat.h
+@@ -132,7 +132,7 @@ typedef struct _AAPATINFO {
+ #define CB_PAT                  sizeof(WORD)
+ #define COUNT_PER_PAT           3
+ #define SIZE_PER_PAT            (CB_PAT * COUNT_PER_PAT)
+-#define INC_PPAT(p,i)           (LPBYTE)(p) += (i * SIZE_PER_PAT)
++#define INC_PPAT(p,i)           (*(LPBYTE *)&(p)) += (i * SIZE_PER_PAT)
+ #define GETPAT(p, Order, Idx)                                               \
+             (DWORD)*((LPWORD)((LPBYTE)(p) + Order + (Idx * SIZE_PER_PAT)))
+ #define GETMONOPAT(p, Idx)      GETPAT(p, 2, Idx)
+diff --git a/windows/core/ntgdi/halftone/ht/htsetbmp.c b/windows/core/ntgdi/halftone/ht/htsetbmp.c
+index d6b0fd8a75fd9cc38cab353ed3070d2cd0fb1ffd..b505a6c87092b0ef9184fa2352d4fa8e6bda141e 100644
+--- a/windows/core/ntgdi/halftone/ht/htsetbmp.c
++++ b/windows/core/ntgdi/halftone/ht/htsetbmp.c
+@@ -1213,7 +1213,7 @@ OutputAATo8BPP_MONO(
+                                                                             \
+         while ((pbgrf += 2) < pInEnd) {                                     \
+                                                                             \
+-            *((LPDWORD)pwDst)++ = GET_16BPP_COPY_DW_MASK(pbPat,             \
++            *(*(LPDWORD *)&(pwDst))++ = GET_16BPP_COPY_DW_MASK(pbPat,             \
+                                                          BM,                \
+                                                          GM,                \
+                                                          RM,                \
+@@ -1561,8 +1561,8 @@ Revision History:
+ 
+     _DEF_LUTAAHDR;
+ 
+-#define pW      ((LPWORD)pB)
+-#define pDW     ((LPDWORD)pB)
++#define pW      (*(LPWORD *)&(pB))
++#define pDW     (*(LPDWORD *)&(pB))
+ #define bm8i    (*(PBM8BPPINFO)&ExtBGR[3])
+ 
+     //
+diff --git a/windows/core/ntgdi/halftone/ht/htsetbmp.h b/windows/core/ntgdi/halftone/ht/htsetbmp.h
+index 5774aeef4d5fa1ac5c2e7caa7ed309c0fe6a8f99..f75dae33089cae182bf12721c5ee5b5bac72b2de 100644
+--- a/windows/core/ntgdi/halftone/ht/htsetbmp.h
++++ b/windows/core/ntgdi/halftone/ht/htsetbmp.h
+@@ -57,20 +57,17 @@ Revision History:
+ 
+ #define PPAT_NEXT(pCur, pEnd, cbWrap)                                       \
+ {                                                                           \
+-    if (((LPBYTE)(pCur) += SIZE_PER_PAT) >= (LPBYTE)(pEnd)) {               \
+-                                                                            \
+-        (LPBYTE)(pCur) += (cbWrap);                                         \
++    if (((*(LPBYTE *)&(pCur)) += SIZE_PER_PAT) >= (LPBYTE)(pEnd)) {         \
++        (*(LPBYTE *)&(pCur)) += (cbWrap);                                   \
+     }                                                                       \
+ }
+ 
+ #define PPAT_NEXT_CONTINUE(pCur, pEnd, cbAdd, cbWrap)                       \
+ {                                                                           \
+-    if (((LPBYTE)(pCur) += (cbAdd)) < (LPBYTE)(pEnd)) {                     \
+-                                                                            \
++    if (((*(LPBYTE *)&(pCur)) += (cbAdd)) < (LPBYTE)(pEnd)) {               \
+         continue;                                                           \
+     }                                                                       \
+-                                                                            \
+-    (LPBYTE)(pCur) += (cbWrap);                                             \
++    (*(LPBYTE *)&(pCur)) += (cbWrap);                                       \
+ }
+ 
+ 
+diff --git a/windows/core/ntgdi/halftone/ht/htstret.c b/windows/core/ntgdi/halftone/ht/htstret.c
+index 5ffedc0f145520a3588662dba28e70dc2d513af8..6b836945ca43c7c2d19e8cfaf99aed1ae13bbde3 100644
+--- a/windows/core/ntgdi/halftone/ht/htstret.c
++++ b/windows/core/ntgdi/halftone/ht/htstret.c
+@@ -418,7 +418,7 @@ Revision History:
+ {
+ #define pGrayF  ((PGRAYF)pbgrf)
+ #define pwBGR   ((LPWORD)pbBGR)
+-#define pbDst   ((LPBYTE)pDstBGR)
++#define pbDst   (*(LPBYTE *)&(pDstBGR))
+ 
+     PBGRF   pbgrf;
+     PBGRF   pbgrfEnd;
+@@ -789,8 +789,8 @@ Revision History:
+ 
+ {
+ #define pGrayF  ((PGRAYF)pOut)
+-#define pbIn    ((LPBYTE)pIn)
+-#define pwIn    ((LPWORD)pInCur)
++#define pbIn    (*(LPBYTE *)&(pIn))
++#define pwIn    (*(LPWORD *)&(pInCur))
+ 
+     AAHEADER    AAHdr;
+     LPWORD      pwGray;
+@@ -854,7 +854,7 @@ Revision History:
+                 while (cInCur--) {
+ 
+                     pGrayF->Gray  = *pwIn++;
+-                    (LPBYTE)pOut += AAHdr.AABufInc;
++                    (*(LPBYTE *)&(pOut)) += AAHdr.AABufInc;
+                 }
+ 
+             } else {
+@@ -862,7 +862,7 @@ Revision History:
+                 while (cInCur--) {
+ 
+                     *pOut         = *pInCur++;
+-                    (LPBYTE)pOut += AAHdr.AABufInc;
++                    (*(LPBYTE *)&(pOut)) += AAHdr.AABufInc;
+                 }
+             }
+ 
+@@ -923,7 +923,7 @@ Revision History:
+ 
+         pOut->Gray = GRAY_B2W(*pIn++);
+ 
+-    } while (((LPBYTE)pOut += OutInc) != pOutEnd);
++    } while (((*(LPBYTE *)&(pOut)) += OutInc) != pOutEnd);
+ }
+ 
+ 
+@@ -993,7 +993,7 @@ Revision History:
+ 
+         pOut->Gray = wGray;
+ 
+-    } while (((LPBYTE)pOut += OutInc) != pOutEnd);
++    } while (((*(LPBYTE *)&(pOut)) += OutInc) != pOutEnd);
+ }
+ 
+ 
+@@ -1064,7 +1064,7 @@ Revision History:
+ 
+         *pOut = bgr8;
+ 
+-    } while (((LPBYTE)pOut += OutInc) != pOutEnd);
++    } while (((*(LPBYTE *)&(pOut)) += OutInc) != pOutEnd);
+ }
+ 
+ 
+@@ -1211,7 +1211,7 @@ Revision History:
+ 
+         *pOut = *pIn++;
+ 
+-    } while (((LPBYTE)pOut += OutInc) != pOutEnd);
++    } while (((*(LPBYTE *)&(pOut)) += OutInc) != pOutEnd);
+ }
+ 
+ 
+@@ -1339,7 +1339,7 @@ Revision History:
+         pIn        += pRep++->c;
+         pOut->Gray  = GRAY_B2W(*(pIn - 1));
+ 
+-    } while (((LPBYTE)pOut += OutInc) != pOutEnd);
++    } while (((*(LPBYTE *)&(pOut)) += OutInc) != pOutEnd);
+ }
+ 
+ 
+@@ -1397,7 +1397,7 @@ Revision History:
+         pIn   += pRep++->c;
+         *pOut  = *(pIn - 1);
+ 
+-    } while (((LPBYTE)pOut += OutInc) != pOutEnd);
++    } while (((*(LPBYTE *)&(pOut)) += OutInc) != pOutEnd);
+ }
+ 
+ 
+@@ -1602,7 +1602,7 @@ Revision History:
+ 
+             SHARPEN_PRGB_LR(pOut, rgbOut[0], rgbOut[1], rgbOut[2], DI_R_SHIFT);
+ 
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             CopyMemory(&rgbOut[0], &rgbOut[1], sizeof(rgbOut[0]) * 2);
+ 
+@@ -2278,7 +2278,7 @@ Revision History:
+                 ++prgb1;
+                 ++prgb2;
+ 
+-            } while (((LPBYTE)pOCur += AAHdr.AABufInc) !=
++            } while (((*(LPBYTE *)&(pOCur)) += AAHdr.AABufInc) !=
+                                                     (LPBYTE)AAHdr.pAABufEnd);
+ 
+             if (prgb2 < prgb2End) {
+@@ -2337,7 +2337,7 @@ Revision History:
+             ++prgb0;
+             ++prgb1;
+ 
+-        } while (((LPBYTE)pOCur += AAHdr.AABufInc) != (LPBYTE)AAHdr.pAABufEnd);
++        } while (((*(LPBYTE *)&(pOCur)) += AAHdr.AABufInc) != (LPBYTE)AAHdr.pAABufEnd);
+ 
+         OUTPUT_AA_CURSCAN;
+ 
+@@ -2674,7 +2674,7 @@ Revision History:
+ 
+         RGB_DIMAX_TO_BYTE(pOut, rgbOut, pOut);
+ 
+-    } while (((LPBYTE)pOut += OutInc) != pOutEnd);
++    } while (((*(LPBYTE *)&(pOut)) += OutInc) != pOutEnd);
+ 
+     ASSERT(pIn <= pInEnd);
+ }
+@@ -3620,7 +3620,7 @@ Revision History:
+ 
+         *pOut = *pIn++;
+ 
+-    } while (((LPBYTE)pOut += OutInc) != pOutEnd);
++    } while (((*(LPBYTE *)&(pOut)) += OutInc) != pOutEnd);
+ }
+ 
+ 
+@@ -4131,7 +4131,7 @@ Revision History:
+ 
+         GRAY_DIMAX_TO_BYTE(pOut, Gray);
+ 
+-    } while (((LPBYTE)pOut += OutInc) != pOutEnd);
++    } while (((*(LPBYTE *)&(pOut)) += OutInc) != pOutEnd);
+ 
+     ASSERT(pIn <= pInEnd);
+ }
+@@ -4549,7 +4549,7 @@ Revision History:
+                              GrayOut[2],
+                              DI_R_SHIFT);
+ 
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             CopyMemory(&GrayOut[0], &GrayOut[1], sizeof(GrayOut[0]) * 2);
+ 
+@@ -4769,7 +4769,7 @@ Revision History:
+ 
+                     SHARPEN_PWGRAY_LR(pOCur, (*pGray0), (*pGray1), (*pGray2));
+ 
+-                    (LPBYTE)pOCur += AAHdr.AABufInc;
++                    (*(LPBYTE *)&(pOCur)) += AAHdr.AABufInc;
+                     *pGray0++      = pMapMul[*pICur++ + 256];
+                     ++pGray1;
+ 
+@@ -4833,7 +4833,7 @@ Revision History:
+ 
+             SHARPEN_PWGRAY_LR(pOCur, (*pGray0), (*pGray2), (*pGray2));
+ 
+-            (LPBYTE)pOCur += AAHdr.AABufInc;
++            (*(LPBYTE *)&(pOCur)) += AAHdr.AABufInc;
+             ++pGray0;
+ 
+         } while (++pGray2 < pGray2End);
+@@ -5334,17 +5334,17 @@ Revision History:
+         case 2:
+ 
+             GRAY_MACRO(pOut, CLR_13, wIn[0], wIn[1]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+             GRAY_MACRO(pOut, CLR_13, wIn[2], wIn[1]);
+             break;
+ 
+         case 3:
+ 
+             GRAY_MACRO(pOut, CLR_35,    wIn[0], wIn[1]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             GRAY_MACRO3(pOut, CLR_1141, wIn[0], wIn[1], wIn[2]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             GRAY_MACRO(pOut, CLR_35,    wIn[2], wIn[1]);
+ 
+@@ -5353,13 +5353,13 @@ Revision History:
+         case 4:
+ 
+             GRAY_MACRO(pOut, CLR_35,    wIn[0], wIn[1]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             GRAY_MACRO3(pOut, CLR_3121, wIn[0], wIn[1], wIn[2]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             GRAY_MACRO3(pOut, CLR_3121, wIn[2], wIn[1], wIn[0]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             GRAY_MACRO(pOut, CLR_35,    wIn[2], wIn[1]);
+ 
+@@ -5368,16 +5368,16 @@ Revision History:
+         case 5:
+ 
+             GRAY_MACRO(pOut, CLR_1319,  wIn[0], wIn[1]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             GRAY_MACRO3(pOut, CLR_6251, wIn[0], wIn[1], wIn[2]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             GRAY_MACRO3(pOut, CLR_3263, wIn[0], wIn[1], wIn[2]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             GRAY_MACRO3(pOut, CLR_6251, wIn[2], wIn[1], wIn[0]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             GRAY_MACRO(pOut, CLR_1319,  wIn[2], wIn[1]);
+ 
+@@ -5390,7 +5390,7 @@ Revision History:
+             break;
+         }
+ 
+-    } while (((LPBYTE)pOut += OutInc) != pOutEnd);
++    } while (((*(LPBYTE *)&(pOut)) += OutInc) != pOutEnd);
+ }
+ 
+ 
+@@ -5478,17 +5478,17 @@ Revision History:
+         case 2:
+ 
+             BGR_MACRO(pOut, CLR_13, bgr8[0], bgr8[1]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+             BGR_MACRO(pOut, CLR_13, bgr8[2], bgr8[1]);
+             break;
+ 
+         case 3:
+ 
+             BGR_MACRO(pOut, CLR_35,    bgr8[0], bgr8[1]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             BGR_MACRO3(pOut, CLR_1141, bgr8[0], bgr8[1], bgr8[2]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             BGR_MACRO(pOut, CLR_35,    bgr8[2], bgr8[1]);
+ 
+@@ -5497,13 +5497,13 @@ Revision History:
+         case 4:
+ 
+             BGR_MACRO(pOut, CLR_35,    bgr8[0], bgr8[1]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             BGR_MACRO3(pOut, CLR_3121, bgr8[0], bgr8[1], bgr8[2]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             BGR_MACRO3(pOut, CLR_3121, bgr8[2], bgr8[1], bgr8[0]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             BGR_MACRO(pOut, CLR_35,    bgr8[2], bgr8[1]);
+ 
+@@ -5512,16 +5512,16 @@ Revision History:
+         case 5:
+ 
+             BGR_MACRO(pOut, CLR_1319,  bgr8[0], bgr8[1]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             BGR_MACRO3(pOut, CLR_6251, bgr8[0], bgr8[1], bgr8[2]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             BGR_MACRO3(pOut, CLR_3263, bgr8[0], bgr8[1], bgr8[2]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             BGR_MACRO3(pOut, CLR_6251, bgr8[2], bgr8[1], bgr8[0]);
+-            (LPBYTE)pOut += OutInc;
++            (*(LPBYTE *)&(pOut)) += OutInc;
+ 
+             BGR_MACRO(pOut, CLR_1319,  bgr8[2], bgr8[1]);
+ 
+@@ -5534,7 +5534,7 @@ Revision History:
+             break;
+         }
+ 
+-    } while (((LPBYTE)pOut += OutInc) != pOutEnd);
++    } while (((*(LPBYTE *)&(pOut)) += OutInc) != pOutEnd);
+ }
+ 
+ 
+@@ -5606,8 +5606,8 @@ Revision History:
+     AABufInc           = AAHdr.AABufInc;
+     pRep->c           += pAAInfo->Src.cFirstSkip;
+     (pRepEnd - 1)->c  += pAAInfo->Src.cLastSkip;
+-    (LPBYTE)pAABufBeg -= ((LONG)pAAInfo->Src.cFirstSkip * AABufInc);
+-    (LPBYTE)pAABufEnd += ((LONG)pAAInfo->Src.cLastSkip * AABufInc);
++    (*(LPBYTE *)&(pAABufBeg)) -= ((LONG)pAAInfo->Src.cFirstSkip * AABufInc);
++    (*(LPBYTE *)&(pAABufEnd)) += ((LONG)pAAInfo->Src.cLastSkip * AABufInc);
+ 
+     //
+     // Working on the CY now, fixup *(pRepEnd - 1) so it check the correct
+diff --git a/windows/core/ntgdi/halftone/ht/htstret.h b/windows/core/ntgdi/halftone/ht/htstret.h
+index 7380964fbc874854613eae3f1a7bce3cff3ee9ae..3decf46c58d2ac4a7c7ada3960f5791f94673c59 100644
+--- a/windows/core/ntgdi/halftone/ht/htstret.h
++++ b/windows/core/ntgdi/halftone/ht/htstret.h
+@@ -131,7 +131,7 @@ Revision History:
+                                                                             \
+         MacIncPtr();                                                        \
+                                                                             \
+-    } while (((LPBYTE)pDst += AAHdr.AABufInc) != (LPBYTE)AAHdr.pAABufEnd);  \
++    } while (((*(LPBYTE *)&(pDst)) += AAHdr.AABufInc) != (LPBYTE)AAHdr.pAABufEnd);  \
+ }
+ 
+ 
+@@ -171,7 +171,7 @@ Revision History:
+                                                                             \
+         MacIncPtr();                                                        \
+                                                                             \
+-    } while (((LPBYTE)pDst += AAHdr.AABufInc) != (LPBYTE)AAHdr.pAABufEnd);  \
++    } while (((*(LPBYTE *)&(pDst)) += AAHdr.AABufInc) != (LPBYTE)AAHdr.pAABufEnd);  \
+ }
+ 
+ 

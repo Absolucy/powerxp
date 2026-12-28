@@ -1,0 +1,15 @@
+Give the screen saver control IDs an explicit element type.
+
+diff --git a/shell/themes/themeui/screensaverpg.cpp b/shell/themes/themeui/screensaverpg.cpp
+index 0604deff4240be2fe1bb79c4e3361b2bf4633c7f..22848e37932465e534087713e55d72df96ca9df6 100644
+--- a/shell/themes/themeui/screensaverpg.cpp
++++ b/shell/themes/themeui/screensaverpg.cpp
+@@ -1331,7 +1331,7 @@ ScreenSaver_AdjustTimeouts(HWND hWnd, int BaseControlID)
+ void EnableDisablePowerDelays(HWND hDlg)
+ {
+     int i;
+-    static idCtrls[] = { IDC_ENERGY_TEXT,
++    static int idCtrls[] = { IDC_ENERGY_TEXT,
+                          IDC_ENERGY_TEXT2,
+                          IDC_ENERGY_TEXT3,
+                          IDC_ENERGYSTAR_BMP,

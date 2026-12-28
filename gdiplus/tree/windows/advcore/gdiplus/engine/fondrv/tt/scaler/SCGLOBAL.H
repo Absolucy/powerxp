@@ -1,1 +1,0 @@
-scglobal.h

@@ -1,0 +1,269 @@
+Fix C++ declarations and use the staged time and security zone headers.
+
+diff --git a/inetcore/urlmon/compress/gzip/infuncmp.c b/inetcore/urlmon/compress/gzip/infuncmp.c
+index c0386a1f7771513f144f15a502a779fb2572e8ad..6c7fe478ff55eef4d990250bfc3c47b74f473a49 100644
+--- a/inetcore/urlmon/compress/gzip/infuncmp.c
++++ b/inetcore/urlmon/compress/gzip/infuncmp.c
+@@ -19,6 +19,7 @@ static int twoBytesToInt(byte a, byte b)
+ }
+ 
+ 
++#if 0
+ static void dumpBits(t_decoder_context *context, int n)
+ {
+ 	context->bitbuf >>= n; 
+@@ -38,6 +39,7 @@ static int getBits(t_decoder_context *context, int n)
+ 
+ 	return result;
+ }
++#endif
+ 
+ 
+ BOOL decodeUncompressedBlock(t_decoder_context *context, BOOL *end_of_block)
+diff --git a/inetcore/urlmon/download/cdl.cxx b/inetcore/urlmon/download/cdl.cxx
+index 4b22ee40f5b0b4a8d2be18c71316992c601d1379..cf458e2e2b5cb3426312a8a79b22f0eaf2ce6a66 100644
+--- a/inetcore/urlmon/download/cdl.cxx
++++ b/inetcore/urlmon/download/cdl.cxx
+@@ -20,8 +20,8 @@ typedef HRESULT (WINAPI *REMOVECONTROLBYNAME)(
+              LPCTSTR lpszFile,
+              LPCTSTR lpszCLSID,
+              LPCTSTR lpszTypeLibID,
+-             BOOL bForceRemove = FALSE,
+-             DWORD dwIsDistUnit = FALSE
++             BOOL bForceRemove,
++             DWORD dwIsDistUnit
+              );
+ 
+ typedef BOOL (*pfnSfcIsFileProtected)(HANDLE RpcHandle,LPCWSTR ProtFileName);
+@@ -450,7 +450,8 @@ CCodeDownload::~CCodeDownload()
+     LISTPOSITION pos = m_pClientbinding.GetHeadPosition();
+     int iNum = m_pClientbinding.GetCount();
+ 
+-    for (int i=0; i < iNum; i++) {
++    int i;
++    for (i=0; i < iNum; i++) {
+         CClBinding *pbinding = m_pClientbinding.GetNext(pos); // pass ref!
+         pbinding->ReleaseClient();
+         pbinding->Release();
+diff --git a/inetcore/urlmon/download/softdist.cxx b/inetcore/urlmon/download/softdist.cxx
+index 5245c772fd575624a21349880c70821b3bb351a5..839948bac22bf308806fcd641e3df87ce7dd523d 100644
+--- a/inetcore/urlmon/download/softdist.cxx
++++ b/inetcore/urlmon/download/softdist.cxx
+@@ -24,7 +24,7 @@ const DWORD dwStatusSuspend = 1;
+ const DWORD dwStatusResume = 2;
+ const DWORD dwStatusAbort = 3;
+ 
+-const UM_NEEDREBOOT   = WM_USER + 16;
++const UINT UM_NEEDREBOOT   = WM_USER + 16;
+ 
+ extern char *g_szProcessorTypes[];
+ extern char g_szBrowserLang[];
+diff --git a/inetcore/urlmon/download/wvt.cxx b/inetcore/urlmon/download/wvt.cxx
+index 48f40f88adaba1e1ae0a9d1520ea311ad1a69c91..555d38024c869feac5391058412b76deb6224c22 100644
+--- a/inetcore/urlmon/download/wvt.cxx
++++ b/inetcore/urlmon/download/wvt.cxx
+@@ -149,7 +149,8 @@ void PrintHash(BYTE* pbHash, DWORD cbHash)
+         if (!pszHash)
+             goto End;
+ 
+-        for (DWORD i=0; i<cbHash; i++)
++        DWORD i;
++        for (i=0; i<cbHash; i++)
+         {
+             pszHash[2*i] = pHexTable[(pbHash[i]&0xf0)>>4];
+             pszHash[2*i+1] = pHexTable[pbHash[i]&0x0f];
+diff --git a/inetcore/urlmon/iapp/cnet.cxx b/inetcore/urlmon/iapp/cnet.cxx
+index f97ca4b79d3dc1ff1d4287a72946f2759b209eef..aab092ecabe378fa3a038b647e158aa9d0ab9fbc 100644
+--- a/inetcore/urlmon/iapp/cnet.cxx
++++ b/inetcore/urlmon/iapp/cnet.cxx
+@@ -6142,7 +6142,7 @@ LPCSTR GetUserAgentString()
+ 
+         // Formating.
+         if (!(bSuccess = AppendToString(&szUA, &cbUA,
+-            &cbTotal, (i == 0 ? " (" : "; "), 2)))
++            &cbTotal, (LPSTR)(i == 0 ? " (" : "; "), 2)))
+             goto End;
+     }
+ 
+diff --git a/inetcore/urlmon/inc/sem.hxx b/inetcore/urlmon/inc/sem.hxx
+index f71d26e4469aa698082cda3440aa2d97a6cc531e..93f2ddf513c08ce9edb9a42b2a3149dfd442553b 100644
+--- a/inetcore/urlmon/inc/sem.hxx
++++ b/inetcore/urlmon/inc/sem.hxx
+@@ -447,7 +447,7 @@ inline CMutexSem::CMutexSem()
+     Init();
+ }
+ 
+-inline CMutexSem::Init()
++inline BOOL CMutexSem::Init()
+ {
+     InitializeCriticalSection(&_cs);
+     return TRUE;
+diff --git a/inetcore/urlmon/mon/enumfetc.cxx b/inetcore/urlmon/mon/enumfetc.cxx
+index b0fe4bfd60ee3c40f77e30e1357e0dddc6c17031..dd405bf5102df580a807f405fb588af3651993d5 100644
+--- a/inetcore/urlmon/mon/enumfetc.cxx
++++ b/inetcore/urlmon/mon/enumfetc.cxx
+@@ -210,7 +210,8 @@ STDMETHODIMP CEnumFmtEtc::Next(ULONG celt, FORMATETC * rgelt, ULONG * pceltFetch
+     }
+     else
+     {
+-        for (ULONG i = 0; (i < celt) && (_iNext < _cElements); i++)
++        ULONG i;
++        for (i = 0; (i < celt) && (_iNext < _cElements); i++)
+         {
+             rgelt[i] = *(_pFmtEtc + _iNext++);
+         }
+diff --git a/inetcore/urlmon/trans/cbinding.cxx b/inetcore/urlmon/trans/cbinding.cxx
+index 81f42112b5d5f9c85953d78d561cfe6ebffe33d0..90583af5eefb855eb39925aad0f853900deda969 100644
+--- a/inetcore/urlmon/trans/cbinding.cxx
++++ b/inetcore/urlmon/trans/cbinding.cxx
+@@ -2140,7 +2140,7 @@ STDMETHODIMP_(BOOL) CBinding::OnTransNotification(BINDSTATUS NotMsg, DWORD dwCur
+         && (_grfInternalFlags & BDGFLAGS_NOTIFICATIONS)
+         && (_pBSCB != NULL))
+     {
+-        switch (NotMsg)
++        switch ((DWORD)NotMsg)
+         {
+         case BINDSTATUS_PROTOCOLCLASSID:
+             UrlMkAssert((pwzStr));
+@@ -2469,7 +2469,7 @@ STDMETHODIMP_(BOOL) CBinding::OnTransNotification(BINDSTATUS NotMsg, DWORD dwCur
+             }
+             break;
+ 
+-        case BINDSTATUS_ERROR:
++        case 0xf0000000UL:
+ 
+             PerfDbgLog2(tagCBinding, this, "CBinding::OnTransNotification Notify_Error[hr%lx, dwResutl;%lx]", _hrBindResult, _dwBindError);
+ 
+@@ -2479,7 +2479,7 @@ STDMETHODIMP_(BOOL) CBinding::OnTransNotification(BINDSTATUS NotMsg, DWORD dwCur
+             fRelease = TRUE;
+             break;
+ 
+-        case BINDSTATUS_RESULT:
++        case 0xf4000000UL:
+             PerfDbgLog2(tagCBinding, this, "CBinding::OnTransNotification Notify_Error[hr%lx, dwResutl;%lx]", _hrBindResult, _dwBindError);
+             if( _hrBindResult == INET_E_REDIRECT_TO_DIR )
+             {
+@@ -2500,8 +2500,8 @@ STDMETHODIMP_(BOOL) CBinding::OnTransNotification(BINDSTATUS NotMsg, DWORD dwCur
+             hr = CallOnProgress(0,0,BINDSTATUS_LOADINGMIMEHANDLER,pwzStr);
+             break;
+ 
+-        case BINDSTATUS_INTERNAL:
+-        case BINDSTATUS_INTERNALASYNC:
++        case 0xf1000000UL:
++        case 0xf2000000UL:
+             break;
+ 
+         case BINDSTATUS_CONTENTDISPOSITIONATTACH:
+diff --git a/inetcore/urlmon/trans/transact.cxx b/inetcore/urlmon/trans/transact.cxx
+index 587769b89def0acf5b0997674cd3d87c3434b956..a414dda200dee6dad6f99c666ed104b72e614b20 100644
+--- a/inetcore/urlmon/trans/transact.cxx
++++ b/inetcore/urlmon/trans/transact.cxx
+@@ -2656,7 +2656,7 @@ STDMETHODIMP CTransaction::DispatchReport(BINDSTATUS NotMsg, DWORD grfBSCF, DWOR
+             _ThreadTransferState = TS_None;
+         }
+ 
+-        switch (NotMsg)
++        switch ((DWORD)NotMsg)
+         {
+         case BINDSTATUS_BEGINDOWNLOADDATA:
+             if (_dwOInetBdgFlags & PI_DATAPROGRESS)
+@@ -2688,8 +2688,8 @@ STDMETHODIMP CTransaction::DispatchReport(BINDSTATUS NotMsg, DWORD grfBSCF, DWOR
+             SetRedirectUrl((LPWSTR)pwzStr);
+         }
+         break;
+-        case BINDSTATUS_RESULT:
+-        case BINDSTATUS_ERROR:
++        case 0xf4000000UL:
++        case 0xf0000000UL:
+         {
+             if (   (hresult == INET_E_REDIRECTING)
+                 && (pwzStr))
+diff --git a/inetcore/urlmon/utils/coletime.hxx b/inetcore/urlmon/utils/coletime.hxx
+index 3f8fadded066a61af0d88dcabd5e3f78e198e118..279bee1a3f3105cccba43d6ec85121bb44d45401 100644
+--- a/inetcore/urlmon/utils/coletime.hxx
++++ b/inetcore/urlmon/utils/coletime.hxx
+@@ -229,9 +229,9 @@ _AFXDISP_INLINE const COleDateTime& COleDateTime::operator-=(
+ { *this = *this - dateSpan; return *this;}
+ _AFXDISP_INLINE COleDateTime::operator DATE() const
+ { return m_dt;}
+-_AFXDISP_INLINE COleDateTime::SetDate(int nYear, int nMonth, int nDay)
++_AFXDISP_INLINE int COleDateTime::SetDate(int nYear, int nMonth, int nDay)
+ { return SetDateTime(nYear, nMonth, nDay, 0, 0, 0);}
+-_AFXDISP_INLINE COleDateTime::SetTime(int nHour, int nMin, int nSec)
++_AFXDISP_INLINE int COleDateTime::SetTime(int nHour, int nMin, int nSec)
+ // Set date to zero date - 12/30/1899
+ { return SetDateTime(1899, 12, 30, nHour, nMin, nSec);}
+ 
+diff --git a/inetcore/urlmon/zones/regzone.h b/inetcore/urlmon/zones/regzone.h
+index dd2c7cf5878bf458663c122d9be134ba975981f6..67d6355f7026e8dd2e362934b7566ec0ba943b50 100644
+--- a/inetcore/urlmon/zones/regzone.h
++++ b/inetcore/urlmon/zones/regzone.h
+@@ -63,7 +63,7 @@ public:
+     inline BOOL IsUIZone() const;
+    
+ protected:
+-    inline IsValid() const { return (m_dwZoneId != ZONEID_INVALID); }
++    inline BOOL IsValid() const { return (m_dwZoneId != ZONEID_INVALID); }
+     inline BOOL UseHKLM(URLZONEREG urlZoneReg) const;
+  
+     // Helper functions
+diff --git a/inetcore/urlmon/zones/secmgr.cxx b/inetcore/urlmon/zones/secmgr.cxx
+index f6bcb5c966d5197116879b49d437bc6c0483dcf4..da0f4e48132a95d7d1349ad4df5b99070bfd1c0f 100644
+--- a/inetcore/urlmon/zones/secmgr.cxx
++++ b/inetcore/urlmon/zones/secmgr.cxx
+@@ -244,7 +244,7 @@ Return Value:
+         register unsigned long val, base, n;
+         register TCHAR c;
+         unsigned long parts[4], *pp = parts;
+-        const unsigned long INADDR_NONE = -1;
++        // INADDR_NONE defined by winsock.h
+ 
+ 
+ again:
+@@ -3289,7 +3289,8 @@ CSecurityManager::AddDeleteIPRule
+ 
+     // First figure out if this item already exists in our list. 
+     // This is useful in both the delete and add case.
+-    for (DWORD iRange = 0; 
++    DWORD iRange;
++    for (iRange = 0; 
+                iRange < s_cNumRanges ; 
+                iRange++, pItem = (RANGE_ITEM*) (((LPBYTE) pItem) + s_cbRangeItem))
+     {
+diff --git a/inetcore/urlmon/zones/zonepch.h b/inetcore/urlmon/zones/zonepch.h
+index 2a6da4c31c702ee735d7a2d167f9eca8a68450ee..cb48d5c3d27c880d61a7c1a664da45db689ccaf5 100644
+--- a/inetcore/urlmon/zones/zonepch.h
++++ b/inetcore/urlmon/zones/zonepch.h
+@@ -23,7 +23,7 @@
+ 
+ #include "zoneutil.h"
+ #include "urlenum.h"
+-#include "regzone.h"
++#include <regzone.h>
+ #include "zonemgr.h"
+ #include "secmgr.h"
+ 
+diff --git a/inetcore/urlmon/zones/zoneutil.cxx b/inetcore/urlmon/zones/zoneutil.cxx
+index 3c3413554d6967e91981925c947df0fe50a4f2f7..714ba5cc9c99e8dd0f58faa7130efdc53ffd25ae 100644
+--- a/inetcore/urlmon/zones/zoneutil.cxx
++++ b/inetcore/urlmon/zones/zoneutil.cxx
+@@ -1082,8 +1082,8 @@ ZonesDllInstall
+             CallRegInstall("BackupUserAgent");
+             CallRegInstall("BackupConnectionSettings");
+         }
+-        CallRegInstall(bUseHKLM ? "Backup.HKLM" : "Backup.HKCU");
+-        hr = CallRegInstall(bUseHKLM ? "Reg.HKLM" : "Reg.HKCU");
++        CallRegInstall((LPSTR)(bUseHKLM ? "Backup.HKLM" : "Backup.HKCU"));
++        hr = CallRegInstall((LPSTR)(bUseHKLM ? "Reg.HKLM" : "Reg.HKCU"));
+ 
+         if (!bUseHKLM)
+         {
+@@ -1151,7 +1151,7 @@ ZonesDllInstall
+         // Restore IE3 user agent string.
+         CallRegInstall("RestoreUserAgent");
+         CallRegInstall("RestoreConnectionSettings");
+-        hr = CallRegInstall(bUseHKLM ? "Unreg.HKLM" : "UnReg.HKCU");
++        hr = CallRegInstall((LPSTR)(bUseHKLM ? "Unreg.HKLM" : "UnReg.HKCU"));
+ 
+         if (bUseHKLM)
+             hr = CallRegInstall("Restore.HKLM");

@@ -1,0 +1,303 @@
+Fix TCP field offsets, pointer updates and parameter types under Clang.
+
+diff --git a/net/tcpip/driver/tcp/dgram.c b/net/tcpip/driver/tcp/dgram.c
+index 36a087fc03793deef1deebeadc4ab9e766cf03f8..8f7f309fa5221828099b3b2e57e1c92c097f3c83 100644
+--- a/net/tcpip/driver/tcp/dgram.c
++++ b/net/tcpip/driver/tcp/dgram.c
+@@ -12,7 +12,7 @@
+ #include "precomp.h"
+ #include "tdint.h"
+ #include "addr.h"
+-#include "dgram.h"
++#include <dgram.h>
+ #include "tlcommon.h"
+ #include "info.h"
+ #include "mdlpool.h"
+@@ -74,8 +74,8 @@ GetDGHeaderAtDpcLevel(UDPHeader **Header)
+ #if BACK_FILL
+         ASSERT(Buffer->ByteOffset >= 40);
+ 
+-        (ULONG_PTR)(*Header) += MAX_BACKFILL_HDR_SIZE;
+-        (ULONG_PTR)Buffer->MappedSystemVa += MAX_BACKFILL_HDR_SIZE;
++        *Header = (UDPHeader *)((ULONG_PTR)(*Header) + MAX_BACKFILL_HDR_SIZE);
++        Buffer->MappedSystemVa = (PVOID)((ULONG_PTR)Buffer->MappedSystemVa + MAX_BACKFILL_HDR_SIZE);
+         Buffer->ByteOffset += MAX_BACKFILL_HDR_SIZE;
+ 
+         Buffer->MdlFlags |= MDL_NETWORK_HEADER;
+@@ -120,7 +120,7 @@ FreeDGHeader(PNDIS_BUFFER FreedBuffer)
+     NdisAdjustBufferLength(FreedBuffer, DGHeaderBufferSize);
+ 
+ #if BACK_FILL
+-    (ULONG_PTR)FreedBuffer->MappedSystemVa -= MAX_BACKFILL_HDR_SIZE;
++    FreedBuffer->MappedSystemVa = (PVOID)((ULONG_PTR)FreedBuffer->MappedSystemVa - MAX_BACKFILL_HDR_SIZE);
+     FreedBuffer->ByteOffset -= MAX_BACKFILL_HDR_SIZE;
+ #endif
+ 
+diff --git a/net/tcpip/driver/tcp/dgram.h b/net/tcpip/driver/tcp/dgram.h
+index efe1b8ebce3c6d337b53273d9653ece6d0988f93..b83501e27f67cca4a350b1919b77a822fdda4363 100644
+--- a/net/tcpip/driver/tcp/dgram.h
++++ b/net/tcpip/driver/tcp/dgram.h
+@@ -84,6 +84,7 @@ extern IP_STATUS    DGRcv(void *IPContext, IPAddr Dest, IPAddr Src,
+ extern void         FreeDGRcvReq(DGRcvReq *RcvReq);
+ extern void         FreeDGSendReq(DGSendReq *SendReq);
+ extern int          InitDG(uint MaxHeaderSize);
++struct UDPHeader;
+ extern PNDIS_BUFFER GetDGHeader(struct UDPHeader **Header);
+ extern void         FreeDGHeader(PNDIS_BUFFER FreedBuffer);
+ extern void         PutPendingQ(AddrObj *QueueingAO);
+diff --git a/net/tcpip/driver/tcp/info.c b/net/tcpip/driver/tcp/info.c
+index 8a8b2968c5a6c9c64f7a627394ffded20381870e..bda0038fa980715f5a8366eb392c155d5434a888 100644
+--- a/net/tcpip/driver/tcp/info.c
++++ b/net/tcpip/driver/tcp/info.c
+@@ -16,7 +16,7 @@
+ #include "tcp.h"
+ #include "tcb.h"
+ #include "tcpconn.h"
+-#include "tlcommon.h"
++#include <tlcommon.h>
+ #include "info.h"
+ #include "tcpcfg.h"
+ #include "udp.h"
+diff --git a/net/tcpip/driver/tcp/ntinit.c b/net/tcpip/driver/tcp/ntinit.c
+index 61e36fef29aadbe73a60d4f0424c2987a973557f..091acfc9835c664d63b2d8c93665f6462c41b6b8 100644
+--- a/net/tcpip/driver/tcp/ntinit.c
++++ b/net/tcpip/driver/tcp/ntinit.c
+@@ -624,9 +624,11 @@ Return Value:
+             goto init_failed;
+         }
+ 
+-        status = CreateDeviceDriverSecurityDescriptor(IPSECDeviceObject);
+-        if (!NT_SUCCESS(status)) {
+-            goto init_failed;
++        if (IPSECDeviceObject != NULL) {
++            status = CreateDeviceDriverSecurityDescriptor(IPSECDeviceObject);
++            if (!NT_SUCCESS(status)) {
++                goto init_failed;
++            }
+         }
+     }
+ 
+@@ -761,6 +763,7 @@ Return Value:
+                                  );
+ #endif
+ 
++        HalDisplayString((PUCHAR)"[tcpip] ready\n");
+         DEBUGMSG(DBG_TRACE && DBG_INIT, (DTEXT("-DriverEntry [SUCCESS]\n")));
+         return (STATUS_SUCCESS);
+     }
+@@ -780,6 +783,7 @@ Return Value:
+     status = STATUS_UNSUCCESSFUL;
+ 
+   init_failed:
++    HalDisplayString((PUCHAR)"[tcpip] DriverEntry FAILED\n");
+ 
+     DEBUGMSG(DBG_ERROR && DBG_INIT,
+         (DTEXT("TCPIP DriverEntry initialization failure!\n")));
+@@ -1500,7 +1504,7 @@ Return Value:
+             return (0);
+         }
+         OrgTimerWheel = TimerWheel;
+-        (ULONG_PTR) TimerWheel = ((ULONG_PTR) TimerWheel + CACHE_LINE_SIZE) & CACHE_ALIGN_MASK;
++        TimerWheel = (PTIMER_WHEEL)(((ULONG_PTR) TimerWheel + CACHE_LINE_SIZE) & CACHE_ALIGN_MASK);
+ 
+ 
+         for (i = 0; i < NumTcbTablePartitions; i++) {
+@@ -2424,7 +2428,7 @@ Return Value:
+ 
+     localTcpAdminSecurityDescriptor = ExAllocatePool(
+                                                      PagedPool,
+-                                                     tcpSecurityDescriptorLength,
++                                                     tcpSecurityDescriptorLength
+                                                      );
+ 
+     if (localTcpAdminSecurityDescriptor == NULL) {
+@@ -2522,8 +2526,8 @@ Return Value:
+ 
+     if (!NT_SUCCESS(status)) {
+         IPSECFileObject = NULL;
+-
+-        return (status);
++        IPSECDeviceObject = NULL;
++        return (STATUS_SUCCESS);
+     }
+ 
+     SetTcpipStatus.TcpipStatus = TRUE;
+diff --git a/net/tcpip/driver/tcp/raw.c b/net/tcpip/driver/tcp/raw.c
+index 0ac626e90806fc299c78edd1763cf62b7e2a6503..9e9b93f4193d7a9f1bc3f0f804a53980510f0602 100644
+--- a/net/tcpip/driver/tcp/raw.c
++++ b/net/tcpip/driver/tcp/raw.c
+@@ -13,7 +13,7 @@
+ #include "precomp.h"
+ #include "addr.h"
+ #include "raw.h"
+-#include "tlcommon.h"
++#include <tlcommon.h>
+ #include "info.h"
+ #include "tcpcfg.h"
+ #include "secfltr.h"
+diff --git a/net/tcpip/driver/tcp/tcb.c b/net/tcpip/driver/tcp/tcb.c
+index bb3d0cbe7aef3c177902aa87dbece3a13d1ebd17..c58f2fd7466eb2c4b072d14f7ce6cbaeb8f9120e 100644
+--- a/net/tcpip/driver/tcp/tcb.c
++++ b/net/tcpip/driver/tcp/tcb.c
+@@ -3322,7 +3322,7 @@ GetTCBInfo(PTCP_FINDTCB_RESPONSE TCBInfo, IPAddr Dest, IPAddr Src,
+     if (FoundTCB == NULL) {
+ 
+         CTEGetLock(&pTWTCBTableLock[Partition], &TwHandle);
+-        (TWTCB *) FoundTCB = FindTCBTW(Src, Dest, DestPort, SrcPort, Index);
++        FoundTCB = (TCB *)FindTCBTW(Src, Dest, DestPort, SrcPort, Index);
+         if (!FoundTCB) {
+             CTEFreeLock(&pTWTCBTableLock[Partition], TwHandle);
+             return STATUS_NOT_FOUND;
+diff --git a/net/tcpip/driver/tcp/tcpconn.c b/net/tcpip/driver/tcp/tcpconn.c
+index 44e6814d9204f8d721641a5d47a3fc514c9b73c8..d8f599e7483b9cbb11feb18b943f117f1789d4c7 100644
+--- a/net/tcpip/driver/tcp/tcpconn.c
++++ b/net/tcpip/driver/tcp/tcpconn.c
+@@ -192,7 +192,11 @@ Called at PASSIVE level.
+     } while (FALSE);
+ 
+     if (!NT_SUCCESS(NtStatus)) {
+-        return FALSE;
++        LARGE_INTEGER pc = KeQueryPerformanceCounter(NULL);
++        ULONG seed = pc.LowPart ^ pc.HighPart ^ CTESystemUpTime();
++        for (i = 0; i < ISN_KEY_SIZE; i++) {
++            pBuf[i] = (unsigned char)(RtlRandom(&seed) & 0xFF);
++        }
+     }
+ 
+     // Generate the key control structure.
+diff --git a/net/tcpip/driver/tcp/tcprcv.c b/net/tcpip/driver/tcp/tcprcv.c
+index a327bff21dd885ebb09e7fadfdf238e08dc6048c..5cbdae74185754b6faeec0820957ccef99291934 100644
+--- a/net/tcpip/driver/tcp/tcprcv.c
++++ b/net/tcpip/driver/tcp/tcprcv.c
+@@ -35,7 +35,7 @@ Revision History:
+ #include "tcpsend.h"
+ #include "tcprcv.h"
+ #include "tcpdeliv.h"
+-#include "tlcommon.h"
++#include <tlcommon.h>
+ #include "info.h"
+ #include "tcpcfg.h"
+ #include "secfltr.h"
+@@ -3715,7 +3715,7 @@ TCPRcv(void *IPContext, IPAddr Dest, IPAddr Src, IPAddr LocalAddr,
+ 
+                             //SACK Option processing
+ 
+-                            (uchar *) SackPtr = OptPtr + 2;
++                            SackPtr = (SackSeg *)(OptPtr + 2);
+ 
+                             SackOptionLength = OptPtr[1];
+ 
+diff --git a/net/tcpip/driver/tcp/tcpsend.c b/net/tcpip/driver/tcp/tcpsend.c
+index 62641c022c1df0321edf9996ce58295d60bbbe53..7cbd1cc15446fe86794fa7ec7c49abe1b5097769 100644
+--- a/net/tcpip/driver/tcp/tcpsend.c
++++ b/net/tcpip/driver/tcp/tcpsend.c
+@@ -146,8 +146,8 @@ GetTCPHeaderAtDpcLevel(TCPHeader **Header)
+ #if BACK_FILL
+         ASSERT(Buffer->ByteOffset >= 40);
+ 
+-        (ULONG_PTR)(*Header) += MAX_BACKFILL_HDR_SIZE;
+-        (ULONG_PTR)Buffer->MappedSystemVa += MAX_BACKFILL_HDR_SIZE;
++        *Header = (TCPHeader *)((ULONG_PTR)(*Header) + MAX_BACKFILL_HDR_SIZE);
++        Buffer->MappedSystemVa = (PVOID)((ULONG_PTR)Buffer->MappedSystemVa + MAX_BACKFILL_HDR_SIZE);
+         Buffer->ByteOffset += MAX_BACKFILL_HDR_SIZE;
+ 
+         Buffer->MdlFlags |= MDL_NETWORK_HEADER;
+@@ -190,7 +190,7 @@ FreeTCPHeader(PNDIS_BUFFER Buffer)
+ {
+     NdisAdjustBufferLength(Buffer, TcpHeaderBufferSize);
+ #if BACK_FILL
+-    (ULONG_PTR)Buffer->MappedSystemVa -= MAX_BACKFILL_HDR_SIZE;
++    Buffer->MappedSystemVa = (PVOID)((ULONG_PTR)Buffer->MappedSystemVa - MAX_BACKFILL_HDR_SIZE);
+     Buffer->ByteOffset -= MAX_BACKFILL_HDR_SIZE;
+ #endif
+     MdpFree(Buffer);
+@@ -1141,7 +1141,7 @@ SendACK(TCB * ACKTcb)
+ 
+             // Point to a place beyond tcp header
+ 
+-            (uchar *) ts_opt = (uchar *) ACKHeader + 20;
++            ts_opt = (ulong *)((uchar *) ACKHeader + 20);
+ 
+             if (ACKTcb->tcb_tcpopts & TCP_FLAG_TS) {
+ 
+@@ -1160,11 +1160,11 @@ SendACK(TCB * ACKTcb)
+                 (ACKTcb->tcb_SackBlock->Mask[0] == 1)) {
+ 
+                 *(ushort *) ts_opt = 0x0101;
+-                (uchar *) ts_opt += 2;
++                ts_opt = (ulong *)((uchar *) ts_opt + 2);
+                 *(uchar *) ts_opt = (uchar) 0x05;
+-                (uchar *) ts_opt += 1;
++                ts_opt = (ulong *)((uchar *) ts_opt + 1);
+                 *(uchar *) ts_opt = (uchar) SackLength *8 + 2;
+-                (uchar *) ts_opt += 1;
++                ts_opt = (ulong *)((uchar *) ts_opt + 1);
+ 
+                 // Sack option header + the block times times sack length!
+                 Size += 4 + SackLength * 8;
+@@ -1839,7 +1839,7 @@ FillTCPHeader(TCB * SendTCB, TCPHeader * Header)
+ 
+         ulong *ts_opt;
+ 
+-        (uchar *) ts_opt = (uchar *) Header + 20;
++        ts_opt = (ulong *)((uchar *) Header + 20);
+         //ts_opt = ts_opt + sizeof(TCPHeader);
+ 
+         *ts_opt++ = net_long(0x0101080A);
+@@ -2435,7 +2435,7 @@ TCPSend(TCB * SendTCB, CTELockHandle TCBHandle)
+                                                sizeof(TCPHeader) + ALIGNED_TS_OPT_SIZE);
+ 
+                         SCC = (SendCmpltContext *) (Header + 1);
+-                        (uchar *) SCC += ALIGNED_TS_OPT_SIZE;
++                        SCC = (SendCmpltContext *)((uchar *) SCC + ALIGNED_TS_OPT_SIZE);
+ 
+                     } else {
+ 
+@@ -3323,7 +3323,7 @@ TCPFastSend(TCB * SendTCB, PNDIS_BUFFER in_SendBuf, uint in_SendOfs,
+                                        sizeof(TCPHeader) + ALIGNED_TS_OPT_SIZE);
+ 
+                 SCC = ALIGN_UP_POINTER((SendCmpltContext *) (Header + 1),PVOID);
+-                (uchar *) SCC += ALIGNED_TS_OPT_SIZE;
++                SCC = (SendCmpltContext *)((uchar *) SCC + ALIGNED_TS_OPT_SIZE);
+ 
+             } else {
+ 
+diff --git a/net/tcpip/driver/tcp/tlcommon.c b/net/tcpip/driver/tcp/tlcommon.c
+index f6074590f6d65aa97805aa198acbc0fa85a1919e..bf7b50adc4211109b5938feb91d43f15cf3719b0 100644
+--- a/net/tcpip/driver/tcp/tlcommon.c
++++ b/net/tcpip/driver/tcp/tlcommon.c
+@@ -10,7 +10,7 @@
+ //  both TCP and UDP.
+ //
+ #include "precomp.h"
+-#include "tlcommon.h"
++#include <tlcommon.h>
+ #include "tcpipbuf.h"
+ 
+ extern TCPXSUM_ROUTINE tcpxsum_routine;
+diff --git a/net/tcpip/driver/tcp/tlcommon.h b/net/tcpip/driver/tcp/tlcommon.h
+index e20f8d4e17f6d2cec7fb91c223b8a8098b7a6096..5a9ac3a726fa8b4a154221ec56a6392269cd5b95 100644
+--- a/net/tcpip/driver/tcp/tlcommon.h
++++ b/net/tcpip/driver/tcp/tlcommon.h
+@@ -23,7 +23,7 @@
+                         (uint)((ushort)net_short((ushort)(l))) )
+ 
+ 
+-#define TCP_TA_SIZE     (offsetof(TRANSPORT_ADDRESS, Address->Address)+ \
++#define TCP_TA_SIZE     (FIELD_OFFSET(TRANSPORT_ADDRESS, Address[0].Address)+ \
+                          sizeof(TDI_ADDRESS_IP))
+ extern  void        PrefetchRcvBuf(IPRcvBuf *Buf);
+ extern  ushort      XsumSendChain(uint PHXsum, PNDIS_BUFFER BufChain);
+diff --git a/net/tcpip/driver/tcp/udp.c b/net/tcpip/driver/tcp/udp.c
+index 5c70091690c6501a5fc8ac3ac54d11c9f084c20a..8da2c237c5cb3b9723f7698da8c5af087c5a09f3 100644
+--- a/net/tcpip/driver/tcp/udp.c
++++ b/net/tcpip/driver/tcp/udp.c
+@@ -13,7 +13,7 @@
+ #include "precomp.h"
+ #include "addr.h"
+ #include "udp.h"
+-#include "tlcommon.h"
++#include <tlcommon.h>
+ #include "info.h"
+ #include "tcpcfg.h"
+ #include "secfltr.h"

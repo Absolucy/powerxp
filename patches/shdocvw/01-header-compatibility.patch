@@ -1,0 +1,127 @@
+diff --git a/shell/inc/runonce.h b/shell/inc/runonce.h
+index 2326bd27e19f1502223597c7efa28469b2a8758e..8a2b1f9128d97d606ad9bf828a366fe55f3f77d5 100644
+--- a/shell/inc/runonce.h
++++ b/shell/inc/runonce.h
+@@ -24,8 +24,8 @@ typedef struct {
+ } REGAPP_INFO;
+ 
+ // legacy from ripping this code out of explorer\initcab.cpp
+-extern BOOL g_fCleanBoot;   // are we running in SAFE-MODE?
+-extern BOOL g_fEndSession;  // did we process a WM_ENDSESSION?
++// declared in priv.h   // are we running in SAFE-MODE?
++// declared in priv.h  // did we process a WM_ENDSESSION?
+ 
+ typedef BOOL (WINAPI* PFNREGAPPSCALLBACK)(LPCTSTR szSubkey, LPCTSTR szCmdLine, RRA_FLAGS fFlags, LPARAM lParam);
+ 
+diff --git a/shell/shdocvw/hlframe.h b/shell/shdocvw/hlframe.h
+index 07d669556ae5a7aeb9c67a2d9ea621968f9a46c0..3bf00ad4845d9798541f38a9c347679adac28b71 100644
+--- a/shell/shdocvw/hlframe.h
++++ b/shell/shdocvw/hlframe.h
+@@ -974,6 +974,7 @@ nested_cls_access:
+     CPlugins  _plugins;
+ 
+     /*******************/
++public:
+     class COpsProfile : 
+                 public IHTMLOpsProfile,
+                 public CAutomationStub,
+diff --git a/shell/shdocvw/htmlstr.h b/shell/shdocvw/htmlstr.h
+index f331769c7fbc80aaccd811f14dfbf377b5c101d0..0b7d133ae44f8f405fd4d92c5f4566a403b00685 100644
+--- a/shell/shdocvw/htmlstr.h
++++ b/shell/shdocvw/htmlstr.h
+@@ -12,7 +12,7 @@
+ 
+ #ifdef DEFINE_STRING_CONSTANTS
+ 
+-#ifndef UNIX
++#if 0
+ 
+ #define MAKEBSTR(name, count, strdata) \
+     extern "C" CDECL const WORD DATA_##name [] = {(count * sizeof(OLECHAR)), 0x00, L##strdata}; \
+@@ -22,14 +22,11 @@
+ 
+ // IEUNIX : Trying to get same memory layout as above.
+ 
+-struct UNIX_BSTR_FORMAT {
+-        DWORD cbCount;                                         \
+-        WCHAR data[] ;                                         \
+-};
++#define DEFINE_BSTR_STRUCT(name, count, strdata) static const struct { DWORD cbCount; WCHAR data[count + 1]; } STRUCT_##name = { (count * sizeof(OLECHAR)), L##strdata };
+ 
+-#define MAKEBSTR(name, count, strdata)                         \
+-    const struct UNIX_BSTR_FORMAT STRUCT_##name = {(count * sizeof(OLECHAR)), L##strdata};  \
+-    extern "C" CDECL BSTR name = (BSTR) &STRUCT_##name.data;
++#define MAKEBSTR(name, count, strdata) \
++    DEFINE_BSTR_STRUCT(name, count, strdata) \
++    extern "C" CDECL BSTR name = (BSTR) STRUCT_##name.data;
+ 
+ #endif
+ 
+diff --git a/shell/shdocvw/iformsp.h b/shell/shdocvw/iformsp.h
+index 735d098915bd36530aacde9826a1eda233bd395c..7ea5a9f6dcc8e25b74bbedff890623f18ccfdd1d 100644
+--- a/shell/shdocvw/iformsp.h
++++ b/shell/shdocvw/iformsp.h
+@@ -488,7 +488,7 @@ protected:
+ public:
+     ~CStringList();
+ 
+-    friend static HRESULT CStringList_New(CStringList **ppNew, BOOL fAutoDelete=TRUE);
++    friend HRESULT CStringList_New(CStringList **ppNew, BOOL fAutoDelete);
+ 
+     // E_FAIL, S_FALSE (duplicate), S_OK
+     HRESULT AddString(LPCWSTR lpwstr, int *piNum = NULL);
+@@ -685,3 +685,5 @@ inline HRESULT CStringList::SetStringData(int iIndex, DWORD dwData)
+ }
+ */
+ #endif //__IFORMS_H_
++
++HRESULT CStringList_New(CStringList **ppNew, BOOL fAutoDelete=TRUE);
+diff --git a/shell/shdocvw/shvocx.h b/shell/shdocvw/shvocx.h
+index 5082728e125f303e3742bbac7ebe6a545080b45c..c44977b9c27c361e54f5585f718f3da73a665921 100644
+--- a/shell/shdocvw/shvocx.h
++++ b/shell/shdocvw/shvocx.h
+@@ -307,9 +307,9 @@ public:
+     // random public functions
+     friend HRESULT CWebBrowserOC_SavePersistData(IStream *pstm, SIZE* psizeObj,
+         FOLDERSETTINGS* pfs, IShellLinkA* plink, SHELLVIEWID* pvid,
+-        BOOL fOffline = FALSE, BOOL fSilent = FALSE,
+-        BOOL fRegisterAsBrowser = FALSE, BOOL fRegisterAsDropTarget = TRUE,
+-        BOOL fEmulateOldStream = FALSE, DWORD * pdwExtra = NULL);
++        BOOL fOffline, BOOL fSilent,
++        BOOL fRegisterAsBrowser, BOOL fRegisterAsDropTarget,
++        BOOL fEmulateOldStream, DWORD * pdwExtra);
+ 
+ 
+ protected:
+@@ -402,3 +402,9 @@ protected:
+ 
+ #endif // __SHVOCX_H__
+ 
++
++HRESULT CWebBrowserOC_SavePersistData(IStream *pstm, SIZE* psizeObj,
++    FOLDERSETTINGS* pfs, IShellLinkA* plink, SHELLVIEWID* pvid,
++    BOOL fOffline = FALSE, BOOL fSilent = FALSE,
++    BOOL fRegisterAsBrowser = FALSE, BOOL fRegisterAsDropTarget = TRUE,
++    BOOL fEmulateOldStream = FALSE, DWORD * pdwExtra = NULL);
+diff --git a/shell/shdocvw/util.h b/shell/shdocvw/util.h
+index 9426e237fd780e6ae04c99c1274518fc4e7efff4..d7dfa2a994252d1833a9aa6572beb0696d3ce139 100644
+--- a/shell/shdocvw/util.h
++++ b/shell/shdocvw/util.h
+@@ -234,7 +234,7 @@ LPCTSTR     SkipLeadingSlashes(LPCTSTR pszURL);
+ extern const LARGE_INTEGER c_li0;
+ extern const DISPPARAMS c_dispparamsNoArgs;
+ #ifndef UNIX
+-#define g_dispparamsNoArgs ((DISPPARAMS)c_dispparamsNoArgs) // prototype was incorrect!
++#define g_dispparamsNoArgs c_dispparamsNoArgs // prototype was incorrect!
+ #else
+ #define g_dispparamsNoArgs c_dispparamsNoArgs // prototype was incorrect!
+ #endif
+@@ -346,7 +346,7 @@ BOOL  CreateNewFolder(HWND hwndOwner, LPCITEMIDLIST pidlParent, LPTSTR szPathNew
+ }                                   /* End of extern "C" {. */
+ #endif   /* __cplusplus */
+ 
+-STDAPI GetHTMLDoc2(IUnknown *punk, IHTMLDocument2 **ppHtmlDoc);
++
+ STDAPI_(IBindCtx *) CreateBindCtxForUI(IUnknown * punkSite);
+ 
+ 

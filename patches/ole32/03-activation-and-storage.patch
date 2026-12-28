@@ -1,0 +1,462 @@
+Port activation, moniker, proxy and storage sources to standard C++ rules.
+
+diff --git a/com/ole32/actprops/actprops.cxx b/com/ole32/actprops/actprops.cxx
+index 23d03995a1394f9da223b68ae65a3ff98720efc4..fe55bf15db6199f9f59374809f94217d1c029b3b 100644
+--- a/com/ole32/actprops/actprops.cxx
++++ b/com/ole32/actprops/actprops.cxx
+@@ -985,7 +985,7 @@ inline void ActivationProperties::SetSerializableIfs(DWORD index,
+ //-----------------------------------------------------------------------
+ //  Add a serializiable object to the collection
+ //-----------------------------------------------------------------------
+-inline void ActivationProperties::AddSerializableIfs(SerializableProperty *pSer)
++void ActivationProperties::AddSerializableIfs(SerializableProperty *pSer)
+ {
+     if (pSer->IsAdded())
+         return;
+diff --git a/com/ole32/actprops/propifs.cxx b/com/ole32/actprops/propifs.cxx
+index dac77adf28681c970c732f926c0bdc3e84692c07..94315b3290fb0ca32acb4789d6492c114932bbef 100644
+--- a/com/ole32/actprops/propifs.cxx
++++ b/com/ole32/actprops/propifs.cxx
+@@ -1246,7 +1246,8 @@ ppvObj)
+     STDMETHODIMP OpaqueDataInfo::GetOpaqueData (REFGUID guid,
+                                    OpaqueData **pData)
+     {
+-        for (DWORD i=0; i < _cOpaqueData ; i++)
++        DWORD i;
++        for (i=0; i < _cOpaqueData ; i++)
+         {
+             if (_pOpaqueData[i].guid == guid)
+             {
+@@ -1262,7 +1263,8 @@ ppvObj)
+     {
+         BOOL found = FALSE;
+ 
+-        for (DWORD i=0; i < _cOpaqueData ; i++)
++        DWORD i;
++        for (i=0; i < _cOpaqueData ; i++)
+         {
+             if (_pOpaqueData[i].guid == guid)
+             {
+diff --git a/com/ole32/com/catalog/catalog.cxx b/com/ole32/com/catalog/catalog.cxx
+index 55f311abe44847e4ce137cd83099f622b3339dfa..642d78bbb7880b3d52b9fa5c8a5ccc3051d419c5 100644
+--- a/com/ole32/com/catalog/catalog.cxx
++++ b/com/ole32/com/catalog/catalog.cxx
+@@ -49,7 +49,7 @@ DECLARE_INFOLEVEL(Catalog);               // Catalog debug tracing
+ 
+ /* need this here.... */
+ 
+-static void * __cdecl operator new(size_t cbAlloc, size_t cbExtra)
++inline void * __cdecl operator new(size_t cbAlloc, size_t cbExtra)
+ {
+     return(::new char[cbAlloc + cbExtra]);
+ }
+diff --git a/com/ole32/com/catalog/services.cxx b/com/ole32/com/catalog/services.cxx
+index 0f6d49f3e11c9546d774ceb82f15dd821c648652..313c7f7bb15c57bb07a93f281e16316800802c2f 100644
+--- a/com/ole32/com/catalog/services.cxx
++++ b/com/ole32/com/catalog/services.cxx
+@@ -54,7 +54,7 @@ HANDLE g_ProcessHeap = NULL;
+ 
+ int guidByteToStringPosition[] =
+ {
+-#if defined(_X86_) || defined(_ALPHA_) || defined(_IA64_) || defined(_AMD64_)
++#if defined(_X86_) || defined(_ALPHA_) || defined(_IA64_) || defined(_AMD64_) || defined(_PPC_)
+     6, 4, 2, 0, 11, 9, 16, 14, 19, 21, 24, 26, 28, 30, 32, 34, -1
+ #else
+ #error Processor-specific code needed in services.cxx
+diff --git a/com/ole32/com/class/cspytbl.cxx b/com/ole32/com/class/cspytbl.cxx
+index 8a23f34a3559a0aadda9e82db92c317c190763a9..f100b127a003a86597fb3a43243f871cceb4ffbe 100644
+--- a/com/ole32/com/class/cspytbl.cxx
++++ b/com/ole32/com/class/cspytbl.cxx
+@@ -326,7 +326,8 @@ BOOL CSpyTable::Expand(void)
+     }
+ 
+     // Initialize it
+-    for (ULONG j = 0; j < m_cEntries; j++)
++    ULONG j;
++    for (j = 0; j < m_cEntries; j++)
+     {
+         m_table[j].dwCollision = FALSE;
+         m_table[j].pAllocation = NULL;
+diff --git a/com/ole32/com/dde/client/cnct_tbl.cxx b/com/ole32/com/dde/client/cnct_tbl.cxx
+index bc7200223c13e00cc22f51bd64a1e60c28d820b9..dd2e24b2fcfb7ed447f2dc010df1c351ae0cde8b 100644
+--- a/com/ole32/com/dde/client/cnct_tbl.cxx
++++ b/com/ole32/com/dde/client/cnct_tbl.cxx
+@@ -58,7 +58,8 @@ INTERNAL CDdeConnectionTable::Add
+         return ReportResult(0, E_OUTOFMEMORY, 0, 0);
+     }
+     // Look for an empty table entry
+-    for (DWORD i=0; i<m_cinfo; i++)
++    DWORD i;
++    for (i=0; i<m_cinfo; i++)
+     {
+         if (!rginfo[i].fUsed)
+         {
+@@ -111,7 +112,8 @@ INTERNAL CDdeConnectionTable::Subtract
+         return ReportResult(0, E_OUTOFMEMORY, 0, 0);
+     }
+ 
+-    for (DWORD i=0; i<m_cinfo; i++)
++    DWORD i;
++    for (i=0; i<m_cinfo; i++)
+     {
+         if (rginfo[i].fUsed && rginfo[i].dwConnection == dwConnection)
+         {
+@@ -143,7 +145,8 @@ INTERNAL CDdeConnectionTable::Lookup
+         return ReportResult(0, E_OUTOFMEMORY, 0, 0);
+     }
+ 
+-    for (DWORD i=0; i<m_cinfo; i++)
++    DWORD i;
++    for (i=0; i<m_cinfo; i++)
+     {
+         if (rginfo[i].fUsed &&
+             rginfo[i].cf == cf)
+@@ -172,7 +175,8 @@ INTERNAL CDdeConnectionTable::Erase
+         return ReportResult(0, E_OUTOFMEMORY, 0, 0);
+     }
+ 
+-    for (DWORD i=0; i<m_cinfo; i++)
++    DWORD i;
++    for (i=0; i<m_cinfo; i++)
+     {
+         rginfo[i].fUsed = FALSE;
+     }
+diff --git a/com/ole32/com/moniker2/ccompmon.cxx b/com/ole32/com/moniker2/ccompmon.cxx
+index 6ce02e4f01d0de521fc64df9cca6d4f158af9bbe..03cf6f777392583fa6030883f66473a9056be4b5 100644
+--- a/com/ole32/com/moniker2/ccompmon.cxx
++++ b/com/ole32/com/moniker2/ccompmon.cxx
+@@ -145,6 +145,7 @@ INTERNAL_(BOOL) CCompositeMoniker::Initialize( LPMONIKER pmkFirst,
+ 
+     pmkRest->AddRef();  
+ 
++    extern INTERNAL_(BOOL) IsReduced(LPMONIKER pmk);
+     m_fReduced = IsReduced(pmkFirst) && IsReduced(pmkRest);     
+ 
+     return TRUE;
+diff --git a/com/ole32/com/objact/actvator.cxx b/com/ole32/com/objact/actvator.cxx
+index 41bbc49ef5782b3b7ce358c1a6c776f06ea839ce..785f33311f01e43ce5982754d7c11dda022d6405 100644
+--- a/com/ole32/com/objact/actvator.cxx
++++ b/com/ole32/com/objact/actvator.cxx
+@@ -1115,7 +1115,7 @@ STDMETHODIMP CProcessActivator::GetClassObject(
+     //
+ 
+     hr = ActivateByContext(pActIn, NULL, pInActProperties,
+-                           ppOutActProperties, GCOCallback);
++                           ppOutActProperties, &CProcessActivator::GCOCallback);
+ 
+ 
+ 
+@@ -1185,7 +1185,7 @@ STDMETHODIMP CProcessActivator::CreateInstance(
+ 
+ 
+     hr = ActivateByContext(pActIn, pUnkOuter, pInActProperties,
+-                           ppOutActProperties, CCICallback);
++                           ppOutActProperties, &CProcessActivator::CCICallback);
+ 
+     if (FAILED(hr)) goto exit_point;
+ 
+@@ -1240,7 +1240,7 @@ STDMETHODIMP  CProcessActivator::ActivateByContext(ActivationPropertiesIn     *p
+ #ifdef WX86OLE
+     DWORD actvflags;
+     hrtmp = pInActProperties->GetActivationFlags(&actvflags);
+-    CHECK_HRESULT(hrx86)
++    CHECK_HRESULT(hrtmp)
+ #endif
+     
+     hrFinal = S_OK;  // overwritten by the first error, or set to CLASS_E_CLASSNOTAVAILABLE 
+@@ -1260,7 +1260,7 @@ STDMETHODIMP  CProcessActivator::ActivateByContext(ActivationPropertiesIn     *p
+                                       CLSCTX_INPROC_SERVERX86);
+             if (FAILED(hrtmp) && SUCCEEDED(hrFinal))
+                 hrFinal = hrtmp;
+-            else if (SUCCEEDED(hrtmp)
++            else if (SUCCEEDED(hrtmp))
+                 hrFinal = hrtmp;
+ 
+             triedOne = TRUE;
+diff --git a/com/ole32/com/objact/dllcache.cxx b/com/ole32/com/objact/dllcache.cxx
+index fb47c1ab42d88153f3d18966f9db4c4ad0e8e755..785e1def67d8b057c1717ae35a84f47b173ba89e 100644
+--- a/com/ole32/com/objact/dllcache.cxx
++++ b/com/ole32/com/objact/dllcache.cxx
+@@ -5280,7 +5280,7 @@ void CClassCache::ReleaseCatalogObjects(void)
+     UNLOCK(_mxs);
+ 
+     pCI2Rel = pCI2RelHead;
+-    for (k = 0; k < cCI; k++)
++    for (ULONG k = 0; k < cCI; k++)
+     {
+         ULONG ndx = k % cMaxCI;
+         pCI2Rel->arCI[ndx]->Release();
+diff --git a/com/ole32/com/objact/dllhost.cxx b/com/ole32/com/objact/dllhost.cxx
+index 8a20844312571f295f9fa69e0bb34d182d930256..c98dbf16d88163e1dd901c03adb3094f5bbf28af 100644
+--- a/com/ole32/com/objact/dllhost.cxx
++++ b/com/ole32/com/objact/dllhost.cxx
+@@ -553,6 +553,7 @@ HRESULT CDllHost::GetApartmentToken(HActivator &hActivator)
+                 if (_hEvent)
+                 {
+                     _dwType |= HDLLF_COMAPARTMENT;
++                    extern DWORD _stdcall DLLHostThreadEntry(void *param);
+                     hr = CacheCreateThread( DLLHostThreadEntry, this );
+                     if (SUCCEEDED(hr))
+                     {
+diff --git a/com/ole32/com/rot/access.cxx b/com/ole32/com/rot/access.cxx
+index a774b018ae2a00e52721cbbcd5b3208a166f6b16..89fd91031d805f9450a4f1c2e14a158443d26c83 100644
+--- a/com/ole32/com/rot/access.cxx
++++ b/com/ole32/com/rot/access.cxx
+@@ -30,7 +30,7 @@ extern "C"
+ 
+ #ifndef _CHICAGO_
+ 
+-extern PSID psidMySid;
++PSID psidMySid = NULL;
+ 
+ //+-------------------------------------------------------------------------
+ //
+diff --git a/com/ole32/com/rot/crot.cxx b/com/ole32/com/rot/crot.cxx
+index 995b7f5c3e919a49ecaf796d041a1069796e7fdc..0e8fd5901fa2db8d25cd43099117fa4c29c9251a 100644
+--- a/com/ole32/com/rot/crot.cxx
++++ b/com/ole32/com/rot/crot.cxx
+@@ -1803,7 +1803,8 @@ STDMETHODIMP CRotMonikerEnum::Next(
+     }
+ 
+     // Loop loading monikers until request is satisfied or we run out
+-    for (ULONG i = 0; i < celt; i++)
++    ULONG i;
++    for (i = 0; i < celt; i++)
+     {
+         IMoniker *pmk = _mkptrbuf.GetItem(_dwOffset++);
+ 
+diff --git a/com/ole32/com/rot/getif.cxx b/com/ole32/com/rot/getif.cxx
+index 3f60da40dc141956756c919aa268ab2cedae8846..a911a43d31f0b7b444278ffb31ed0c60d161562c 100644
+--- a/com/ole32/com/rot/getif.cxx
++++ b/com/ole32/com/rot/getif.cxx
+@@ -557,7 +557,7 @@ HRESULT UnmarshalFromEndpointProperty(HWND hWnd,
+ //		22-Jan-95 Rickhi    marshaled interface stored in SCM
+ //
+ //--------------------------------------------------------------------------
+-extern "C" GetInterfaceFromWindowProp(
++extern "C" HRESULT GetInterfaceFromWindowProp(
+     HWND hWnd,
+     REFIID riid,
+     IUnknown **ppunk,
+@@ -616,7 +616,8 @@ STDMETHODIMP CInterfaceFromWindowProp::GetInterfaceFromWindowProp(
+     HRESULT hr;
+ 
+     // Validate the requested property
+-    for (int i = 0; i < MAX_PROPERTIES; i++)
++    int i;
++    for (i = 0; i < MAX_PROPERTIES; i++)
+     {
+         if (lstrcmpW(apwszValidProperties[i], pwszPropertyName) == 0)
+         {
+diff --git a/com/ole32/ole232/base/create.cpp b/com/ole32/ole232/base/create.cpp
+index 113d2cef4bf76fcc98e5504bb34e72aa00e44b66..d3f266c776bd369ac0c4f4354ab4ac1a0416b559 100644
+--- a/com/ole32/ole232/base/create.cpp
++++ b/com/ole32/ole232/base/create.cpp
+@@ -1937,7 +1937,8 @@ INTERNAL_(WORD) wQueryEmbedFormats
+       if (ulNumFetched == 0)
+         break;
+ 
+-      for (ULONG c=0; c<ulNumFetched; c++)
++      ULONG c;
++      for (c=0; c<ulNumFetched; c++)
+       {
+         // We care not about the target device
+ 
+@@ -2141,7 +2142,8 @@ INTERNAL_(CLIPFORMAT) wQueryLinkFormats(LPDATAOBJECT lpSrcDataObj)
+       if (ulNumFetched == 0)
+         break;
+ 
+-      for (ULONG c=0; c<ulNumFetched; c++)
++      ULONG c;
++      for (c=0; c<ulNumFetched; c++)
+       {
+         // We care not about the target device
+ 
+diff --git a/com/ole32/oleprx32/proxy/pipes.cxx b/com/ole32/oleprx32/proxy/pipes.cxx
+index dda23c71f1c71a41d1c924721e1f914f4c2c3084..48f3eb4ff5ad7b77dad71c337a07d959b4fa4b41 100644
+--- a/com/ole32/oleprx32/proxy/pipes.cxx
++++ b/com/ole32/oleprx32/proxy/pipes.cxx
+@@ -655,20 +655,20 @@ CPipeProxy<T, ID, AsyncID, I, AsyncI>
+ 
+     // Fill in the array of functions for the pull states.
+     PullStateFunc[0] = NULL;       // Should never execute in state zero.
+-    PullStateFunc[1] = NbNaRgtRA1; // No Buffer, No async outstanding, Request > Read ahead
+-    PullStateFunc[2] = NbaRltRA2;  // No Buffer, async call outstanding, Request < Read Ahead
+-    PullStateFunc[3] = NbaRgtRA3;  // No Buffer, async, Req >= Read ahead
+-    PullStateFunc[4] = baRltB4;    // Buffer, async, Request < Buffer size
+-    PullStateFunc[5] = baRgtB5;    // Buffer, async, Request >= Buffer size
+-    PullStateFunc[6] = PullDone6;  // done.
++    PullStateFunc[1] = &CPipeProxy::NbNaRgtRA1; // No Buffer, No async outstanding, Request > Read ahead
++    PullStateFunc[2] = &CPipeProxy::NbaRltRA2;  // No Buffer, async call outstanding, Request < Read Ahead
++    PullStateFunc[3] = &CPipeProxy::NbaRgtRA3;  // No Buffer, async, Req >= Read ahead
++    PullStateFunc[4] = &CPipeProxy::baRltB4;    // Buffer, async, Request < Buffer size
++    PullStateFunc[5] = &CPipeProxy::baRgtB5;    // Buffer, async, Request >= Buffer size
++    PullStateFunc[6] = &CPipeProxy::PullDone6;  // done.
+ 
+     // Fill in the array of functions for the push states.
+     PushStateFunc[0] = NULL;      // Should never execute in state zero.
+-    PushStateFunc[1] = NbNf1;     // No Buffer, No free buffer space
+-    PushStateFunc[2] = bfPgtF2;   // Buffer, free space in buffer, push size >= free size
+-    PushStateFunc[3] = bfPltF3;   // Buffer, free, push < free
+-    PushStateFunc[4] = bPSz4;     // Buffer, push size zero
+-    PushStateFunc[5] = PushDone5; // Done
++    PushStateFunc[1] = &CPipeProxy::NbNf1;     // No Buffer, No free buffer space
++    PushStateFunc[2] = &CPipeProxy::bfPgtF2;   // Buffer, free space in buffer, push size >= free size
++    PushStateFunc[3] = &CPipeProxy::bfPltF3;   // Buffer, free, push < free
++    PushStateFunc[4] = &CPipeProxy::bPSz4;     // Buffer, push size zero
++    PushStateFunc[5] = &CPipeProxy::PushDone5; // Done
+ 
+ #if DBG==1
+     for(int i = 1; i < MAX_PULL_STATES; i++)
+diff --git a/com/ole32/stg/exp/lock.cxx b/com/ole32/stg/exp/lock.cxx
+index 017ce54858435062aa4e7d7f4b1f7da340ccc2ea..cb3b12fd00ad42476781dd395f6ae589057f06c9 100644
+--- a/com/ole32/stg/exp/lock.cxx
++++ b/com/ole32/stg/exp/lock.cxx
+@@ -91,7 +91,8 @@ SCODE GetAccessWithMask(ILockBytes *plst,
+     {
+         ULISet32(cbLength, 1);
+         olHChk(plst->LockRegion(ulOffset, cbLength, LOCK_ONLYONCE));
+-        for (USHORT i = 0; i < CREADLOCKS; i++)
++        USHORT i;
++        for (i = 0; i < CREADLOCKS; i++)
+         {
+             ULISetLow(ulOffset, (OREADLOCK+i) & ulMask);
+             sc = DfGetScode(plst->LockRegion(ulOffset, cbLength,
+diff --git a/com/ole32/stg/msf/difat.cxx b/com/ole32/stg/msf/difat.cxx
+index 4b0a6ad9924e446137e239a3167309d8cf15e32f..ac7faca5347eef5a35eb03f0033ed11a7efff721 100644
+--- a/com/ole32/stg/msf/difat.cxx
++++ b/com/ole32/stg/msf/difat.cxx
+@@ -742,7 +742,8 @@ SCODE CDIFat::Lookup(const SECT sect, SECT *psectRet)
+     }
+ #endif    
+ 
+-    for (FSINDEX i = 0; i < _pmsParent->GetHeader()->GetDifLength(); i++)
++    FSINDEX i;
++    for (i = 0; i < _pmsParent->GetHeader()->GetDifLength(); i++)
+     {
+         SECT sectDif;
+ 
+@@ -761,7 +762,7 @@ SCODE CDIFat::Lookup(const SECT sect, SECT *psectRet)
+     FSINDEX ipfs;
+     FSOFFSET isect;
+ #endif    
+-    for (i = 0; i < _pmsParent->GetHeader()->GetFatLength(); i++)
++    for (FSINDEX i = 0; i < _pmsParent->GetHeader()->GetFatLength(); i++)
+     {
+ #ifndef OPTIMIZE_LOOKUP
+         SECT sectFat;
+@@ -894,7 +895,8 @@ SCODE CDIFat::Fixup(CMStream *pmsShadow)
+         FSINDEX cFatOld = pmsShadow->GetHeader()->GetFatLength();
+         FSINDEX cDifOld = pmsShadow->GetHeader()->GetDifLength();
+ 
+-        for (FSINDEX i = 0; i < _pmsParent->GetHeader()->GetDifLength(); i++)
++        FSINDEX i;
++    for (i = 0; i < _pmsParent->GetHeader()->GetDifLength(); i++)
+         {
+             SECT sectNew;
+             SECT sectOld = ENDOFCHAIN;
+@@ -958,7 +960,7 @@ SCODE CDIFat::Fixup(CMStream *pmsShadow)
+             FSOFFSET isectShadow;
+             
+ #endif            
+-            for (i = 0; i < _pmsParent->GetHeader()->GetFatLength(); i++)
++            for (FSINDEX i = 0; i < _pmsParent->GetHeader()->GetFatLength(); i++)
+             {
+                 SECT sectNew;
+                 SECT sectCurrent;
+diff --git a/com/ole32/stg/msf/dir.cxx b/com/ole32/stg/msf/dir.cxx
+index 0380f3c05500f5711f600e0ad4ca384bdb2cc2b6..c977af7458262ad99f52f31618b595a78f02a47d 100644
+--- a/com/ole32/stg/msf/dir.cxx
++++ b/com/ole32/stg/msf/dir.cxx
+@@ -252,7 +252,8 @@ SCODE CDirectory::GetFree(SID * psid)
+     SidToPair(_sidFirstFree, &ipdsStart, &ideStart);
+     while (TRUE)
+     {
+-        for (DIRINDEX ipds = ipdsStart; ipds < _cdsTable; ipds++)
++        DIRINDEX ipds;
++        for (ipds = ipdsStart; ipds < _cdsTable; ipds++)
+         {
+             msfChk(_dv.GetTable(ipds, FB_NONE, &pds));
+             for (DIROFFSET ide = ideStart; ide < _cdeEntries; ide++)
+diff --git a/com/ole32/stg/msf/dl.cxx b/com/ole32/stg/msf/dl.cxx
+index 4639786c1eac010895c6ff7471be77fa30eea7d7..49cf5aa02e358c6b287019fd6c6c6d77cf44c781 100644
+--- a/com/ole32/stg/msf/dl.cxx
++++ b/com/ole32/stg/msf/dl.cxx
+@@ -45,7 +45,8 @@ inline
+ #endif
+ SDeltaBlock::SDeltaBlock()
+ {
+-    for (USHORT i = 0; i < CSECTPERBLOCK; i++)
++    USHORT i;
++    for (i = 0; i < CSECTPERBLOCK; i++)
+     {
+         _sect[i] = ENDOFCHAIN;
+     }
+@@ -204,7 +205,8 @@ SCODE CDeltaList::Init(ULONG ulSize, CTransactedStream *ptsParent)
+     {
+         //Copy the parent into a stream representation.
+ 
+-        for (ULONG i = 0;
++        ULONG i;
++        for (i = 0;
+              i < min(_ulSize, pdlParent->_ulSize) * CSECTPERBLOCK;
+              i++)
+         {
+@@ -419,7 +421,8 @@ void CDeltaList::ReleaseBlock(ULONG oBlock)
+ 
+     if (temp != NULL)
+     {
+-        for (USHORT i = 0; i < CSECTPERBLOCK; i++)
++        USHORT i;
++    for (i = 0; i < CSECTPERBLOCK; i++)
+         {
+             if ((temp->_sect[i] != ENDOFCHAIN) && temp->IsOwned(i))
+             {
+@@ -773,7 +776,7 @@ void CDeltaList::EndCommit(CDeltaList *pdlNew, DFLAGS df)
+ 
+         if (IsInMemory())
+         {
+-            for (i = pdlNew->_ulSize; i < _ulSize; i++)
++            for (ULONG i = pdlNew->_ulSize; i < _ulSize; i++)
+             {
+                 ReleaseBlock(i);
+             }
+@@ -781,7 +784,8 @@ void CDeltaList::EndCommit(CDeltaList *pdlNew, DFLAGS df)
+             CBasedDeltaBlockPtr * apdbTemp;
+             apdbTemp = BP_TO_P(CBasedDeltaBlockPtr *, _apdb);
+ 
+-            for (MAXINDEXTYPE i = 0; i < ulMaxSize; i++)
++            MAXINDEXTYPE i;
++            for (i = 0; i < ulMaxSize; i++)
+             {
+                 if ((apdbTemp[i] != NULL) && (pdlNew->IsInMemory()))
+                 {
+@@ -797,7 +801,7 @@ void CDeltaList::EndCommit(CDeltaList *pdlNew, DFLAGS df)
+         }
+         else if (IsInStream())
+         {
+-            for (i = pdlNew->_ulSize * CSECTPERBLOCK;
++            for (ULONG i = pdlNew->_ulSize * CSECTPERBLOCK;
+                  i < _ulSize * CSECTPERBLOCK;
+                  i++)
+             {
+@@ -909,7 +913,8 @@ SCODE CDeltaList::DumpList(void)
+     ULONG cSect = _ulSize * CSECTPERBLOCK;
+ 
+     msfAssert(IsInMemory());
+-    for (ULONG i = 0; i < cSect; i++)
++    ULONG i;
++    for (i = 0; i < cSect; i++)
+     {
+         SECT sectNew;
+         msfChk(GetMap(i, DL_GET, &sectNew));
+@@ -1133,7 +1138,8 @@ void CDeltaList::FreeStream(SECT sectStart, ULONG ulSize)
+     if (_ptsParent->GetBase() != NULL)
+         pdlParent = _ptsParent->GetBase()->GetDeltaList();
+ 
+-    for (ULONG i = 0; i < cSect; i++)
++    ULONG i;
++    for (i = 0; i < cSect; i++)
+     {
+         ReadMap(&sectStart, i, &sectOld);
+ 

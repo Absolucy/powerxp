@@ -1,1 +1,0 @@
-#include <gdiplusheaders.h>

@@ -1,0 +1,67 @@
+diff --git a/shell/shell32/about.c b/shell/shell32/about.c
+index 6be585a88d5c098416fd78c1a60e004a71e71354..2a578f4ef2225f3723cd5db5fbbc4dda9d23300c 100644
+--- a/shell/shell32/about.c
++++ b/shell/shell32/about.c
+@@ -38,6 +38,14 @@ int WINAPI ShellAboutW(HWND hWnd, LPCTSTR szApp, LPCTSTR szOtherStuff, HICON hIc
+         s_hmodXPSP1Res = LoadLibraryExA("xpsp1res.dll", NULL, LOAD_LIBRARY_AS_DATAFILE);
+     }
+        
++    {
++        WNDCLASSW wc;
++        if (!GetClassInfoW(NULL, WC_LINK, &wc) && GetClassInfoW(NULL, L"Static", &wc)) {
++            wc.style |= CS_GLOBALCLASS;
++            wc.lpszClassName = WC_LINK;
++            RegisterClassW(&wc);
++        }
++    }
+     ap.hIcon = hIcon;
+     ap.szApp = (LPWSTR)szApp;
+     ap.szOtherStuff = szOtherStuff;
+diff --git a/shell/shell32/defclsf.c b/shell/shell32/defclsf.c
+index 0360d668d6946bff8fe3ac92659bb0287d07952e..021fda6eab6c967ca81e0695a565f50d3598ff57 100644
+--- a/shell/shell32/defclsf.c
++++ b/shell/shell32/defclsf.c
+@@ -107,7 +107,7 @@ STDAPI SHCreateDefClassObject(REFIID riid, void **ppv, LPFNCREATEINSTANCE pfnCre
+             pacf->pcRefDll = pcRefDll;
+             pacf->pfnCreateInstance = pfnCreateInstance;
+ 
+-            (IClassFactory *)*ppv = &pacf->cf;
++            *ppv = (IClassFactory *)&pacf->cf;
+             return NOERROR;
+         }
+         return E_OUTOFMEMORY;
+diff --git a/shell/shell32/path.c b/shell/shell32/path.c
+index 3de57ff856b16f6572b7848df3c806ef82f97fbf..16fa23ca74e0aedb33247403fa2a585e1a136693 100644
+--- a/shell/shell32/path.c
++++ b/shell/shell32/path.c
+@@ -1608,7 +1608,7 @@ exit_gracefully:
+ // C:\ as D:\MountInter and D:\ as E:\MountPoint        E:\MountPoint\MountInter
+ //
+ //      Passed in E:\MountPoint\MountInter\path 1
+-// No mount                                             E:\ 
++// No mount                                             E:/
+ BOOL PathGetMountPointFromPath(LPCTSTR pcszPath, LPTSTR pszMountPoint, int cchMountPoint)
+ {
+     BOOL bRet = FALSE;
+diff --git a/shell/shell32/pifmgr.c b/shell/shell32/pifmgr.c
+index 742b7bbe16289c549099e48cf46785e17d4f6bd9..e77c53df7af6b2dede97c8ade6a6fd6e4610a6c5 100644
+--- a/shell/shell32/pifmgr.c
++++ b/shell/shell32/pifmgr.c
+@@ -1707,7 +1707,7 @@ int WINAPI PifMgr_GetProperties(HANDLE hProps, LPCSTR lpszGroup, void *lpProps,
+  *  Otherwise, the size of the group info transferred in bytes is returned.
+  */
+ 
+-int WINAPI PifMgr_SetProperties(HANDLE hProps, LPCSTR lpszGroup, void *lpProps, int cbProps, UINT flOpt)
++int WINAPI PifMgr_SetProperties(HANDLE hProps, LPCSTR lpszGroup, const VOID *lpProps, int cbProps, UINT flOpt)
+ {
+     void *p = NULL;
+     void *lp = NULL;
+@@ -3241,7 +3241,7 @@ LPWENHPIF40 AddEnhancedData(PPROPLINK ppl, LPW386PIF30 lp386)
+  *  TRUE if successful, FALSE if not
+  */
+ 
+-BOOL AddGroupData(PPROPLINK ppl, LPCSTR lpszGroup, LPCVOID lpGroup, int cbGroup)
++BOOL AddGroupData(PPROPLINK ppl, LPCSTR lpszGroup, LPVOID lpGroup, int cbGroup)
+ {
+     INT cbOld;
+     LPPIFEXTHDR lpph;

@@ -1,0 +1,176 @@
+Implement the ATL 3.0 thunk for PowerPC function descriptors and fix
+template specializations and declarations rejected by Clang.
+
+diff --git a/public/sdk/inc/atl30/atlbase.h b/public/sdk/inc/atl30/atlbase.h
+index 0bca0dffe8212a68c96765f4760134dcd6a73be2..c981958e2b80dffd3ebf8812e30e9d7a88012f17 100644
+--- a/public/sdk/inc/atl30/atlbase.h
++++ b/public/sdk/inc/atl30/atlbase.h
+@@ -325,6 +325,29 @@ struct _stdcallthunk
+         }
+ };
+ #pragma pack(pop)
++#elif defined(_M_PPC)
++struct _stdcallthunk
++{
++    DWORD desc[2];
++    DWORD code[8];
++    void Init(DWORD_PTR proc, void *pThis)
++    {
++        DWORD p = (DWORD)(DWORD_PTR)pThis;
++        DWORD f = (DWORD)proc;
++        desc[0] = (DWORD)(DWORD_PTR)&code[0];
++        desc[1] = 0;
++        code[0] = 0x3C600000 | ((p >> 16) & 0xFFFF);
++        code[1] = 0x60630000 | (p & 0xFFFF);
++        code[2] = 0x3D800000 | ((f >> 16) & 0xFFFF);
++        code[3] = 0x618C0000 | (f & 0xFFFF);
++        code[4] = 0x804C0004;
++        code[5] = 0x818C0000;
++        code[6] = 0x7D8903A6;
++        code[7] = 0x4E800420;
++        FlushInstructionCache(GetCurrentProcess(), this, sizeof(*this));
++    }
++    void *GetCodeAddress() { return &desc[0]; }
++};
+ #else
+ #error Only AMD64, IA64, and X86 supported
+ #endif
+@@ -926,10 +949,10 @@ public:
+                 ATLASSERT(p==NULL);
+                 return &p;
+         }
+-        _NoAddRefReleaseOnCComPtr<T>* operator->() const
++        _NoAddRefReleaseOnCComPtr<IUnknown>* operator->() const
+         {
+                 ATLASSERT(p!=NULL);
+-                return (_NoAddRefReleaseOnCComPtr<T>*)p;
++                return (_NoAddRefReleaseOnCComPtr<IUnknown>*)p;
+         }
+         IUnknown* operator=(IUnknown* lp)
+         {
+@@ -973,7 +996,7 @@ public:
+                 p = NULL;
+                 return pt;
+         }
+-        HRESULT CopyTo(T** ppT)
++        HRESULT CopyTo(IUnknown** ppT)
+         {
+                 ATLASSERT(ppT != NULL);
+                 if (ppT == NULL)
+@@ -994,7 +1017,7 @@ public:
+         HRESULT CoCreateInstance(REFCLSID rclsid, LPUNKNOWN pUnkOuter = NULL, DWORD dwClsContext = CLSCTX_ALL)
+         {
+                 ATLASSERT(p == NULL);
+-                return ::CoCreateInstance(rclsid, pUnkOuter, dwClsContext, __uuidof(T), (void**)&p);
++                return ::CoCreateInstance(rclsid, pUnkOuter, dwClsContext, __uuidof(IUnknown), (void**)&p);
+         }
+         HRESULT CoCreateInstance(LPCOLESTR szProgID, LPUNKNOWN pUnkOuter = NULL, DWORD dwClsContext = CLSCTX_ALL)
+         {
+@@ -1002,7 +1025,7 @@ public:
+                 HRESULT hr = CLSIDFromProgID(szProgID, &clsid);
+                 ATLASSERT(p == NULL);
+                 if (SUCCEEDED(hr))
+-                        hr = ::CoCreateInstance(clsid, pUnkOuter, dwClsContext, __uuidof(T), (void**)&p);
++                        hr = ::CoCreateInstance(clsid, pUnkOuter, dwClsContext, __uuidof(IUnknown), (void**)&p);
+                 return hr;
+         }
+         template <class Q>
+diff --git a/public/sdk/inc/atl30/atlcom.h b/public/sdk/inc/atl30/atlcom.h
+index eef10b70f10b7206b34938dacd9824080e1b92f4..349a78b50470c1026b685c4513b8c1fe654cbab4 100644
+--- a/public/sdk/inc/atl30/atlcom.h
++++ b/public/sdk/inc/atl30/atlcom.h
+@@ -3553,7 +3553,7 @@ public:
+                 thunk.Init(pfn.dwFunc, pThis);
+         }
+ };
+-#elif defined(_M_AMD64) || defined(_M_IX86)
++#elif defined(_M_AMD64) || defined(_M_IX86) || defined(_M_PPC)
+ template <class T>
+ class CComStdCallThunk
+ {
+@@ -3568,8 +3568,7 @@ public:
+         void Init(TMFP pf, void *p);
+ };
+ 
+-#if defined(_M_AMD64)
+-#pragma comment(lib, "atlamd64.lib")
++#if defined(_M_AMD64) || defined(_M_PPC)
+ extern "C" void CComStdCallThunkHelper(void);
+ #else
+ 
+@@ -4611,7 +4610,7 @@ protected:
+                         return E_OUTOFMEMORY;
+                 // reset count of items we have added to the array
+                 nCnt = 0;
+-                for (i = 0; pMap[i].pclsidPropPage != NULL; i++)
++                for (int i = 0; pMap[i].pclsidPropPage != NULL; i++)
+                 {
+                         // only allow non data entry types
+                         if (pMap[i].vt == 0)
+diff --git a/public/sdk/inc/atl30/atlwin.h b/public/sdk/inc/atl30/atlwin.h
+index b521b4d5541c7be5282c2bb0aaad5f9959d57b35..c3955867044199e1828abced471c703c813209d5 100644
+--- a/public/sdk/inc/atl30/atlwin.h
++++ b/public/sdk/inc/atl30/atlwin.h
+@@ -1307,7 +1307,7 @@ _declspec(selectany) RECT CWindow::rcDefault = { CW_USEDEFAULT, CW_USEDEFAULT, 0
+ 
+ #ifndef _ATL_NO_HOSTING
+ 
+-template <class TBase = CWindow>
++template <class TBase>
+ class CAxWindowT : public TBase
+ {
+ public:
+@@ -1712,7 +1712,7 @@ public:
+ 
+ 	// search for an empty one
+ 
+-		for(i = 0; i < m_aChainEntry.GetSize(); i++)
++		for(int i = 0; i < m_aChainEntry.GetSize(); i++)
+ 		{
+ 			if(m_aChainEntry[i] == NULL)
+ 			{
+@@ -2156,7 +2156,7 @@ HWND CWindowImplBaseT< TBase, TWinTraits >::UnsubclassWindow(BOOL bForce /*= FAL
+ 	return hWnd;
+ }
+ 
+-template <class T, class TBase = CWindow, class TWinTraits = CControlWinTraits>
++template <class T, class TBase, class TWinTraits>
+ class ATL_NO_VTABLE CWindowImpl : public CWindowImplBaseT< TBase, TWinTraits >
+ {
+ public:
+@@ -2277,7 +2277,7 @@ LRESULT CALLBACK CDialogImplBaseT< TBase >::DialogProc(HWND hWnd, UINT uMsg, WPA
+ 
+ typedef CDialogImplBaseT<CWindow>	CDialogImplBase;
+ 
+-template <class T, class TBase = CWindow>
++template <class T, class TBase>
+ class ATL_NO_VTABLE CDialogImpl : public CDialogImplBaseT< TBase >
+ {
+ public:
+@@ -2333,7 +2333,7 @@ public:
+ 
+ #ifndef _ATL_NO_HOSTING
+ 
+-template <class T, class TBase = CWindow>
++template <class T, class TBase>
+ class ATL_NO_VTABLE CAxDialogImpl : public CDialogImplBaseT< TBase >
+ {
+ public:
+@@ -2389,7 +2389,7 @@ public:
+ /////////////////////////////////////////////////////////////////////////////
+ // CSimpleDialog - Prebuilt modal dialog that uses standard buttons
+ 
+-template <WORD t_wDlgTemplateID, BOOL t_bCenter = TRUE>
++template <WORD t_wDlgTemplateID, BOOL t_bCenter>
+ class CSimpleDialog : public CDialogImplBase
+ {
+ public:
+@@ -2426,7 +2426,7 @@ public:
+ /////////////////////////////////////////////////////////////////////////////
+ // CContainedWindow - Implements a contained window
+ 
+-template <class TBase = CWindow, class TWinTraits = CControlWinTraits>
++template <class TBase, class TWinTraits>
+ class CContainedWindowT : public TBase
+ {
+ public:

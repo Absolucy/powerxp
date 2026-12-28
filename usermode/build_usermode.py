@@ -12,6 +12,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import prepare_sources
+
 USERMODE_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = USERMODE_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -23,7 +26,7 @@ XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
 
 OBJ_DIR = USERMODE_DIR / "obj"
 LOCAL_SRC_DIR = USERMODE_DIR / "src"
-OVERLAY_DIR = USERMODE_DIR / "overlay"
+OVERLAY_DIR = OUT_DIR / "components/usermode"
 
 LLVM_BIN = Path("/opt/llvm-ppc-nt/bin")
 CLANG = LLVM_BIN / "clang"
@@ -393,234 +396,17 @@ MANDATORY_CORE_EXPORTS = [
 ]
 
 
-def replace_once(text: str, old: str, new: str, label: str) -> str:
-	if old not in text:
-		raise RuntimeError(f"Expected snippet not found for {label}: {old!r}")
-	if text.count(old) != 1:
-		raise RuntimeError(f"Snippet matched {text.count(old)} times for {label}: {old!r}")
-	return text.replace(old, new, 1)
+def generate_overlays() -> None:
+	# Quoted includes must find heappriv.h and sxsp.h before the XP originals.
+	rtl_users = ("heap.c", "heaplowf.c", "heapdll.c", "heapleak.c", "heapdbg.c", "lookasid.c", "stktrace.c")
+	aliases = [(f"base/ntos/rtl/{name}", str(SRC_DIR / "base/ntos/rtl" / name)) for name in rtl_users]
+	aliases.append(("base/ntdll/sxsstoragemap.c", str(XP_ROOT / "base/ntdll/sxsstoragemap.c")))
+	prepare_sources(BUILD_ROOT, XP_ROOT, OVERLAY_DIR, [], aliases, layers=("usermode",))
 
 
-def write_overlay(src_path: Path, dst_rel: str, transform) -> Path:
-	dst_path = OVERLAY_DIR / dst_rel
-	dst_path.parent.mkdir(parents=True, exist_ok=True)
-	original = src_path.read_text(errors="replace")
-	updated = transform(original)
-	if updated == original:
-		raise RuntimeError(f"Overlay transform made no changes to {dst_rel}")
-	if not dst_path.exists() or dst_path.read_text(errors="replace") != updated:
-		dst_path.write_text(updated)
-	return dst_path
-
-
-def generate_overlays() -> dict[str, Path]:
-	ov: dict[str, Path] = {}
-
-	# 1. heappriv.h: guard x86 inline _asm nop to _X86_ only.
-	ov["heappriv.h"] = write_overlay(
-		SRC_DIR / "base/ntos/rtl/heappriv.h",
-		"rtl/heappriv.h",
-		lambda t: replace_once(
-			t,
-			"#if !defined(_WIN64)\n        _asm {",
-			"#if defined(_X86_)\n        _asm {",
-			"heappriv.h x86 asm guard",
-		),
-	)
-	# Symlink RTL files that #include "heappriv.h" into overlay/rtl/ so quoted includes hit our patched header.
-	for huser in ("heap.c", "heaplowf.c", "heapdll.c", "heapleak.c", "heapdbg.c", "lookasid.c", "stktrace.c"):
-		link_dst = OVERLAY_DIR / "rtl" / huser
-		src_target = (SRC_DIR / "base/ntos/rtl" / huser).resolve()
-		if link_dst.is_symlink() or link_dst.exists():
-			link_dst.unlink()
-		link_dst.symlink_to(src_target)
-		ov[huser] = link_dst
-
-	# 2. heappage.c: add _PPC_ to 32-bit 4 KiB page / 8-byte alignment branch.
-	ov["heappage.c"] = write_overlay(
-		SRC_DIR / "base/ntos/rtl/heappage.c",
-		"rtl/heappage.c",
-		lambda t: replace_once(
-			t,
-			"#if defined(_X86_)\n    #ifndef PAGE_SIZE",
-			"#if defined(_X86_) || defined(_PPC_)\n    #ifndef PAGE_SIZE",
-			"heappage.c PPC alignment",
-		),
-	)
-
-	# 3. message.c: fix MSVC lvalue-cast post-increment on Arguments.
-	def patch_message(t: str) -> str:
-		t = replace_once(
-			t,
-			"                            rgInserts[ MaxInsert++ ] = *((PULONG_PTR)Arguments)++;",
-			"                            { PULONG_PTR _ap = (PULONG_PTR)Arguments; rgInserts[ MaxInsert++ ] = *_ap++; Arguments = (va_list *)_ap; }",
-			"message.c lvalue cast 1",
-		)
-		t = replace_once(
-			t,
-			"                            PrintParameter1 = rgInserts[ MaxInsert++ ] = *((PULONG_PTR)Arguments)++;",
-			"                            { PULONG_PTR _ap = (PULONG_PTR)Arguments; PrintParameter1 = rgInserts[ MaxInsert++ ] = *_ap++; Arguments = (va_list *)_ap; }",
-			"message.c lvalue cast 2",
-		)
-		t = replace_once(
-			t,
-			"                                PrintParameter2 = rgInserts[ MaxInsert++ ] = *((PULONG_PTR)Arguments)++;",
-			"                                { PULONG_PTR _ap = (PULONG_PTR)Arguments; PrintParameter2 = rgInserts[ MaxInsert++ ] = *_ap++; Arguments = (va_list *)_ap; }",
-			"message.c lvalue cast 3",
-		)
-		return t
-
-	ov["message.c"] = write_overlay(SRC_DIR / "base/ntos/rtl/message.c", "rtl/message.c", patch_message)
-
-	# 4. ldrinit.c: fix MSVC lvalue-cast += on AppCompatEntry.
-	ov["ldrinit.c"] = write_overlay(
-		XP_ROOT / "base/ntdll/ldrinit.c",
-		"ntdll/ldrinit.c",
-		lambda t: replace_once(
-			t,
-			"(PUCHAR) AppCompatEntry += AppCompatEntry->dwEntryTotalSize;",
-			"AppCompatEntry = (PVOID)((PUCHAR)AppCompatEntry + AppCompatEntry->dwEntryTotalSize);",
-			"ldrinit.c AppCompatEntry cast",
-		),
-	)
-
-	# 5. resource.c: drop stray trailing comma in VERIFIER_STOP invocation.
-	ov["resource.c"] = write_overlay(
-		XP_ROOT / "base/ntdll/resource.c",
-		"ntdll/resource.c",
-		lambda t: replace_once(
-			t,
-			'StartAddress, "DLL base address",\n                                   );',
-			'StartAddress, "DLL base address"\n                                   );',
-			"resource.c VERIFIER_STOP trailing comma",
-		),
-	)
-
-	# 6. sxsactctx.c: match nturtl.h non-const PVOID parameter type while preserving typed local.
-	def patch_sxsactctx(t: str) -> str:
-		t = replace_once(
-			t,
-			"RtlCreateActivationContext(\n"
-			"    IN ULONG Flags,\n"
-			"    IN PCACTIVATION_CONTEXT_DATA ActivationContextData,    \n"
-			"    IN ULONG ExtraBytes,\n"
-			"    IN PACTIVATION_CONTEXT_NOTIFY_ROUTINE NotificationRoutine,\n"
-			"    IN PVOID NotificationContext,\n"
-			"    OUT PACTIVATION_CONTEXT *ActCtx\n"
-			"    )\n"
-			"{\n",
-			"RtlCreateActivationContext(\n"
-			"    IN ULONG Flags,\n"
-			"    IN PVOID ActivationContextDataRaw,\n"
-			"    IN ULONG ExtraBytes,\n"
-			"    IN PACTIVATION_CONTEXT_NOTIFY_ROUTINE NotificationRoutine,\n"
-			"    IN PVOID NotificationContext,\n"
-			"    OUT PACTIVATION_CONTEXT *ActCtx\n"
-			"    )\n"
-			"{\n"
-			"    PCACTIVATION_CONTEXT_DATA ActivationContextData = (PCACTIVATION_CONTEXT_DATA)ActivationContextDataRaw;\n",
-			"sxsactctx.c RtlCreateActivationContext prototype",
-		)
-		return t
-
-	ov["sxsactctx.c"] = write_overlay(XP_ROOT / "base/ntdll/sxsactctx.c", "ntdll/sxsactctx.c", patch_sxsactctx)
-
-	# 7. sxsp.h + sxsctxsrch.c + sxsstoragemap.c: match Clang strict prototype checking.
-	def patch_sxsp(t: str) -> str:
-		t = replace_once(
-			t,
-			"    IN PCUNICODE_STRING StorageLocation,\n    IN HANDLE OpenDirectoryHandle\n    );",
-			"    IN PCUNICODE_STRING StorageLocation,\n    IN HANDLE *OpenDirectoryHandle\n    );",
-			"sxsp.h InsertAssemblyStorageMapEntry ptr",
-		)
-		t = replace_once(
-			t,
-			"    OUT PUNICODE_STRING *StringUsed,\n    OUT HANDLE OpenDirectoryHandle\n    );",
-			"    OUT PUNICODE_STRING *StringUsed,\n    OUT HANDLE *OpenDirectoryHandle\n    );",
-			"sxsp.h ProbeAssemblyStorageRoot ptr",
-		)
-		return t
-
-	ov["sxsp.h"] = write_overlay(XP_ROOT / "base/ntdll/sxsp.h", "ntdll/sxsp.h", patch_sxsp)
-
-	def patch_sxsctxsrch(t: str) -> str:
-		t = replace_once(
-			t,
-			"    ULONG Id,\n    PVOID *SectionData,\n    ULONG *SectionLength",
-			"    ULONG Id,\n    VOID CONST **SectionData,\n    ULONG *SectionLength",
-			"sxsctxsrch.c LocateActivationContextSection const",
-		)
-		t = replace_once(
-			t,
-			"    PFINDFIRSTACTIVATIONCONTEXTSECTION Context,\n    PVOID *SectionData,\n    ULONG *SectionLength",
-			"    PFINDFIRSTACTIVATIONCONTEXTSECTION Context,\n    VOID CONST **SectionData,\n    ULONG *SectionLength",
-			"sxsctxsrch.c FindNextActivationContextSection const",
-		)
-		return t
-
-	ov["sxsctxsrch.c"] = write_overlay(XP_ROOT / "base/ntdll/sxsctxsrch.c", "ntdll/sxsctxsrch.c", patch_sxsctxsrch)
-
-	link_sxs = OVERLAY_DIR / "ntdll/sxsstoragemap.c"
-	if link_sxs.is_symlink() or link_sxs.exists():
-		link_sxs.unlink()
-	link_sxs.symlink_to((XP_ROOT / "base/ntdll/sxsstoragemap.c").resolve())
-	ov["sxsstoragemap.c"] = link_sxs
-
-	# 8. ldrapi.c: avoid duplicate DefaultExtension definition (extern declared in ldrp.h, defined in ldrsnap.c).
-	ov["ldrapi.c"] = write_overlay(
-		XP_ROOT / "base/ntdll/ldrapi.c",
-		"ntdll/ldrapi.c",
-		lambda t: replace_once(
-			t,
-			'static UNICODE_STRING DefaultExtension = RTL_CONSTANT_STRING(L".DLL");',
-			'/* DefaultExtension is defined in ldrsnap.c */',
-			"ldrapi.c duplicate DefaultExtension",
-		),
-	)
-
-	# 9. smss.c: trace SmpInit / SmpExecuteInitialCommand progress to console/serial.
-	def patch_smss(t: str) -> str:
-		helper = (
-			"static void SmpTrace(const char *fmt, ...) {\n"
-			"    char a[160]; WCHAR w[160]; UNICODE_STRING u; va_list ap; int n, i;\n"
-			"    va_start(ap, fmt); n = _vsnprintf(a, sizeof(a) - 1, fmt, ap); va_end(ap);\n"
-			"    if (n < 0 || n >= (int)sizeof(a) - 1) n = (int)sizeof(a) - 1;\n"
-			"    a[n] = 0; for (i = 0; i < n; i++) w[i] = (WCHAR)(UCHAR)a[i]; w[n] = 0;\n"
-			"    u.Buffer = w; u.Length = (USHORT)(n * 2); u.MaximumLength = (USHORT)((n + 1) * 2);\n"
-			"    NtDisplayString(&u);\n"
-			"}\n"
-		)
-		t = replace_once(t, '#include "smsrvp.h"\n', '#include "smsrvp.h"\n#include <stdarg.h>\n#include <stdio.h>\n' + helper, "smss.c trace helper")
-		t = replace_once(
-			t,
-			"        Status = SmpInit( &InitialCommand, &ProcessHandles[ 0 ] );\n",
-			"        SmpTrace(\"[smss] calling SmpInit...\\n\");\n"
-			"        Status = SmpInit( &InitialCommand, &ProcessHandles[ 0 ] );\n"
-			"        SmpTrace(\"[smss] SmpInit returned 0x%08lx\\n\", Status);\n",
-			"smss.c SmpInit trace",
-		)
-		t = replace_once(
-			t,
-			"            Status = SmpExecuteInitialCommand( 0L, &InitialCommand, &ProcessHandles[ 1 ], NULL );\n",
-			"            SmpTrace(\"[smss] launching initial command...\\n\");\n"
-			"            Status = SmpExecuteInitialCommand( 0L, &InitialCommand, &ProcessHandles[ 1 ], NULL );\n"
-			"            SmpTrace(\"[smss] SmpExecuteInitialCommand returned 0x%08lx\\n\", Status);\n",
-			"smss.c ExecInit trace",
-		)
-		t = replace_once(
-			t,
-			"            if (NT_SUCCESS( Status )) {\n"
-			"                Parameters[ 1 ] = (ULONG)ProcessInfo.ExitStatus;\n",
-			"            SmpTrace(\"[smss] terminating! qst=0x%08lx exit=0x%08lx who=%ls\\n\", Status, ProcessInfo.ExitStatus, UnicodeParameter.Buffer ? UnicodeParameter.Buffer : L\"?\");\n"
-			"            if (NT_SUCCESS( Status )) {\n"
-			"                Parameters[ 1 ] = (ULONG)ProcessInfo.ExitStatus;\n",
-			"smss.c exit status trace",
-		)
-		return t
-
-	ov["smss.c"] = write_overlay(XP_ROOT / "base/subsys/sm/server/smss.c", "smss/smss.c", patch_smss)
-
-	return ov
+def user_source(rel: str, name: str, base: Path = XP_ROOT) -> Path:
+	patched = OVERLAY_DIR / rel / name
+	return patched if patched.is_file() else base / rel / name
 
 
 def include_flags(extra: list[Path] | None = None) -> list[str]:
@@ -875,11 +661,11 @@ def main() -> int:
 		print(f"[usermode] expected 284 syscalls in usrstubs.s, got {len(syscall_names)}", file=sys.stderr)
 		return 1
 
-	overlays = generate_overlays()
+	generate_overlays()
 
 	c_incs = include_flags([
-		OVERLAY_DIR / "rtl",
-		OVERLAY_DIR / "ntdll",
+		OVERLAY_DIR / "base/ntos/rtl",
+		OVERLAY_DIR / "base/ntdll",
 		XP_ROOT / "base/ntdll",
 		XP_ROOT / "base/wmi/ntdll",
 		SRC_DIR / "public/internal/ds/inc/crypto",
@@ -889,12 +675,12 @@ def main() -> int:
 	jobs: list[tuple[Path, Path, list[str]]] = []
 
 	for fname in USER_RTL_C_SRCS:
-		src = overlays.get(fname, SRC_DIR / "base/ntos/rtl" / fname)
+		src = user_source("base/ntos/rtl", fname, SRC_DIR)
 		obj = OBJ_DIR / "rtl" / f"{Path(fname).stem}.obj"
 		jobs.append((src, obj, NTDLL_C_FLAGS + c_incs))
 
 	for fname in XP_NTDLL_C_SRCS:
-		src = overlays.get(fname, XP_ROOT / "base/ntdll" / fname)
+		src = user_source("base/ntdll", fname)
 		obj = OBJ_DIR / "ntdll" / f"{Path(fname).stem}.obj"
 		jobs.append((src, obj, NTDLL_C_FLAGS + c_incs))
 
@@ -1045,7 +831,7 @@ def main() -> int:
 	])
 	smss_flags = BASE_C_FLAGS + ["-ffreestanding"] + smss_incs
 	smss_jobs = [
-		(overlays.get(fname, XP_ROOT / "base/subsys/sm/server" / fname), OBJ_DIR / "smss" / f"{Path(fname).stem}.obj", smss_flags)
+		(user_source("base/subsys/sm/server", fname), OBJ_DIR / "smss" / f"{Path(fname).stem}.obj", smss_flags)
 		for fname in SMSS_C_SRCS
 	] + [
 		(XP_ROOT / "base/urtl/startup.c", OBJ_DIR / "smss/startup.obj", smss_flags),

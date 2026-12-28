@@ -1,0 +1,38 @@
+Provide the PPC side-by-side name. Keep the four shared array APIs
+available by name and ordinal for modules linked with comctlp.lib.
+
+diff --git a/shell/comctl32/v6/comctl32.src b/shell/comctl32/v6/comctl32.src
+index f8926a4f4fe95ab3c12f9b49cce6cb81643f22ce..a72fe7fb33ff28eb5f7b9b056d251d6e9157c885 100644
+--- a/shell/comctl32/v6/comctl32.src
++++ b/shell/comctl32/v6/comctl32.src
+@@ -301,13 +301,13 @@ EXPORTS
+         DSA_InsertItem                  @324    
+         DSA_SetItem                     @325    NONAME PRIVATE
+         DSA_DeleteItem                  @326    NONAME PRIVATE
+-        DSA_DeleteAllItems              @327    NONAME PRIVATE
++        DSA_DeleteAllItems              @327    PRIVATE
+ 
+-        DPA_Create                      @328    NONAME PRIVATE
+-        DPA_Destroy                     @329    NONAME PRIVATE
++        DPA_Create                      @328    PRIVATE
++        DPA_Destroy                     @329    PRIVATE
+         DPA_Grow                        @330    NONAME PRIVATE
+         DPA_Clone                       @331    NONAME PRIVATE
+-        DPA_GetPtr                      @332    NONAME PRIVATE
++        DPA_GetPtr                      @332    PRIVATE
+         DPA_GetPtrIndex                 @333    NONAME PRIVATE
+         DPA_InsertPtr                   @334    
+         DPA_SetPtr                      @335    
+diff --git a/shell/comctl32/v6/cutils.c b/shell/comctl32/v6/cutils.c
+index 29cb8707eb28d34c094fbfe95f567f0af5154a19..dfc3b2fe7b3a70d682fd9517f4ed30c64213ba37 100644
+--- a/shell/comctl32/v6/cutils.c
++++ b/shell/comctl32/v6/cutils.c
+@@ -1837,6 +1837,8 @@ HRESULT CallRegInstall(LPSTR szSection)
+ #define CC_SIDEBYSIDE TEXT("\\x86_comctl32_6.0.0.0_0000")
+ #elif defined(_AMD64_)
+ #define CC_SIDEBYSIDE TEXT("\\amd64_comctl32_6.0.0.0_0000")
++#elif defined(_PPC_)
++#define CC_SIDEBYSIDE TEXT("\\ppc_comctl32_6.0.0.0_0000")
+ #else
+ // If this error fires, it means that we've added support for a new platform.
+ // Add an appropriate definition for CC_SIDEBYSIDE here.

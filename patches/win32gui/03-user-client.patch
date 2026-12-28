@@ -1,0 +1,239 @@
+Match USER declarations and replace nonstandard cast lvalues.
+
+diff --git a/windows/core/ntuser/client/clenum.c b/windows/core/ntuser/client/clenum.c
+index 6e8a05d7716fa04acc80c707fc0a965ecd6e211d..d20b9c6f458c56a85fe81371cedbc973d1fc361d 100644
+--- a/windows/core/ntuser/client/clenum.c
++++ b/windows/core/ntuser/client/clenum.c
+@@ -50,7 +50,7 @@ DWORD BuildHwndList(
+      * Allocate a buffer to hold the names.
+      */
+     cHwnd = 64;
+-    phwndFirst = (HWND *)InterlockedExchangePointer(&(PVOID)phwndCache, 0);
++    phwndFirst = (HWND *)InterlockedExchangePointer((PVOID *)&phwndCache, 0);
+     if (phwndFirst == NULL) {
+         phwndFirst = UserLocalAlloc(0, cHwnd * sizeof(HWND));
+         if (phwndFirst == NULL)
+@@ -150,7 +150,7 @@ BOOL InternalEnumWindows(
+      * Free up buffer and return status - TRUE if entire list was enumerated,
+      * FALSE otherwise.
+      */
+-    phwndT = (HWND *)InterlockedExchangePointer(&(PVOID)phwndCache, phwndFirst);
++    phwndT = (HWND *)InterlockedExchangePointer((PVOID *)&phwndCache, phwndFirst);
+     if (phwndT != NULL) {
+         UserLocalFree(phwndT);
+     }
+diff --git a/windows/core/ntuser/client/client.c b/windows/core/ntuser/client/client.c
+index 0a965dba8e47e9ba7ec9d42a8d1d50c74988423f..ca4f6d23a221788b42b951431517a5305009b2ff 100644
+--- a/windows/core/ntuser/client/client.c
++++ b/windows/core/ntuser/client/client.c
+@@ -2005,7 +2005,7 @@ BOOL GetUserObjectInformationA(
+         if (fSuccess) {
+             if (pnLengthNeeded != NULL)
+                  *pnLengthNeeded /= sizeof(WCHAR);
+-            WCSToMB(pvInfoW, -1, &(PCHAR)pvInfo, nLength, FALSE);
++            WCSToMB(pvInfoW, -1, (PCHAR *)&pvInfo, nLength, FALSE);
+         }
+         LocalFree(pvInfoW);
+         return fSuccess;
+@@ -2696,9 +2696,10 @@ HDESK OpenDesktopW(
+ ATOM
+ WINAPI
+ RegisterClassWOWA(
+-    WNDCLASSA *lpWndClass,
++    PVOID lpWndClassArg,
+     LPDWORD pdwWOWstuff)
+ {
++    WNDCLASSA *lpWndClass = (WNDCLASSA *)lpWndClassArg;
+     WNDCLASSEXA wc;
+ 
+     /*
+diff --git a/windows/core/ntuser/client/clmenu.c b/windows/core/ntuser/client/clmenu.c
+index c55123fd3f0a97de7ebeece02234b44cda614c5a..d88fc82b93d1a34e373b4e6c3bdb673d913ea823 100644
+--- a/windows/core/ntuser/client/clmenu.c
++++ b/windows/core/ntuser/client/clmenu.c
+@@ -327,12 +327,12 @@ HMENU CreateMenuFromResource(
+      * Win3 menu resource: First, strip version number word out of the menu
+      * template.  This value should be 0 for Win3, 1 for win4.
+      */
+-    menuTemplateVersion = *((WORD *)lpMenuTemplate)++;
++    menuTemplateVersion = *(WORD *)lpMenuTemplate; lpMenuTemplate += sizeof(WORD);
+     if (menuTemplateVersion > 1) {
+         RIPMSG0(RIP_WARNING, "Menu Version number > 1");
+         return NULL;
+     }
+-    menuTemplateHeaderSize = *((WORD *)lpMenuTemplate)++;
++    menuTemplateHeaderSize = *(WORD *)lpMenuTemplate; lpMenuTemplate += sizeof(WORD);
+     lpMenuTemplate += menuTemplateHeaderSize;
+     switch (menuTemplateVersion) {
+     case 0:
+diff --git a/windows/core/ntuser/client/clres.c b/windows/core/ntuser/client/clres.c
+index 8085809158b0e31f60058823bb36bc71f524c85c..3c533b914e34647caa9453c72625c1e68688f744 100644
+--- a/windows/core/ntuser/client/clres.c
++++ b/windows/core/ntuser/client/clres.c
+@@ -179,8 +179,7 @@ HMODULE WowGetModuleHandle(
+             if (digit > 9)
+                 digit += (DWORD)(TEXT('0') - TEXT('a') + 10);
+ 
+-            (ULONG_PTR)hMod <<= 4;
+-            (ULONG_PTR)hMod += digit;
++            hMod = (HANDLE)(((ULONG_PTR)hMod << 4) + digit);
+         }
+ 
+     } else {
+@@ -607,7 +606,7 @@ PBYTE SkipIDorString(
+     if (*((LPWORD)pb) == 0xFFFF)
+         return (pb + 4);
+ 
+-    while (*((PWCHAR)pb)++ != 0);
++    { PWCHAR _pw = (PWCHAR)pb; while (*_pw++ != 0); pb = (LPBYTE)_pw; }
+ 
+     return pb;
+ }
+@@ -1283,9 +1282,11 @@ HCURSOR WINAPI CreateCursor(
+     int       iYhotspot,
+     int       iWidth,
+     int       iHeight,
+-    LPBYTE    lpANDplane,
+-    LPBYTE    lpXORplane)
++    CONST VOID *lpANDplaneArg,
++    CONST VOID *lpXORplaneArg)
+ {
++    LPBYTE lpANDplane = (LPBYTE)lpANDplaneArg;
++    LPBYTE lpXORplane = (LPBYTE)lpXORplaneArg;
+     CURSORDATA cur;
+     UNREFERENCED_PARAMETER(hModule);
+ 
+@@ -3324,7 +3325,7 @@ VOID ChangeDibColors(
+     UINT   iColor;
+     UINT   cColors;
+ 
+-    cColors = HowManyColors(lpbih, FALSE, &(LPBYTE)lpColorTable);
++    cColors = HowManyColors(lpbih, FALSE, (LPBYTE *)&lpColorTable);
+ 
+     /*
+      * NT Bug 366661: Don't check the color count here b/c we will do different
+@@ -3488,8 +3489,10 @@ HICON ConvertDIBIcon(
+          * indicating the hot-spot.  After doing the increments, the
+          * pointer should be at the dib-header.
+          */
+-        cur.xHotspot = (short)(int)*(((LPWORD)lpbih)++);
+-        cur.yHotspot = (short)(int)*(((LPWORD)lpbih)++);
++        cur.xHotspot = (short)(int)*(LPWORD)lpbih;
++        lpbih = (LPBITMAPINFOHEADER)((LPWORD)lpbih + 1);
++        cur.yHotspot = (short)(int)*(LPWORD)lpbih;
++        lpbih = (LPBITMAPINFOHEADER)((LPWORD)lpbih + 1);
+     }
+ 
+     /*
+diff --git a/windows/core/ntuser/client/dlgbegin.c b/windows/core/ntuser/client/dlgbegin.c
+index d30c3f8be4bbffbd3f8d3e34a57f4476dbac3cac..69ca05e6af70dff353aaab82d49c12d1feb67e85 100644
+--- a/windows/core/ntuser/client/dlgbegin.c
++++ b/windows/core/ntuser/client/dlgbegin.c
+@@ -292,7 +292,7 @@ HFONT CreateDlgFont(HDC hdcDlg, LPWORD FAR *lplpstr, LPDLGTEMPLATE2 lpdt, DWORD
+     UNREFERENCED_PARAMETER(dwExpWinVer);
+     UNREFERENCED_PARAMETER(fSCDLGFlags);
+ 
+-    fheight = fontheight = (SHORT)(*((WORD *) *lplpstr)++);
++    fheight = fontheight = (SHORT)(*(WORD *)(*lplpstr)); *lplpstr = (LPWORD)((LPBYTE)(*lplpstr) + sizeof(WORD));
+ 
+     if (fontheight == 0x7FFF) {
+         // a 0x7FFF height is our special code meaning use the message box font
+@@ -315,9 +315,9 @@ HFONT CreateDlgFont(HDC hdcDlg, LPWORD FAR *lplpstr, LPDLGTEMPLATE2 lpdt, DWORD
+         // If it's DIALOGEX, additional info should be read from
+         // the template.
+         //
+-        LogFont.lfWeight  = *((WORD FAR *) *lplpstr)++;
+-        LogFont.lfItalic  = *((BYTE FAR *) *lplpstr)++;
+-        LogFont.lfCharSet = *((BYTE FAR *) *lplpstr)++;
++        LogFont.lfWeight  = *(WORD *)(*lplpstr); *lplpstr = (LPWORD)((LPBYTE)(*lplpstr) + sizeof(WORD));
++        LogFont.lfItalic  = *(BYTE *)(*lplpstr); *lplpstr = (LPWORD)((LPBYTE)(*lplpstr) + sizeof(BYTE));
++        LogFont.lfCharSet = *(BYTE *)(*lplpstr); *lplpstr = (LPWORD)((LPBYTE)(*lplpstr) + sizeof(BYTE));
+     }
+ 
+     //
+diff --git a/windows/core/ntuser/client/lboxctl1.c b/windows/core/ntuser/client/lboxctl1.c
+index cd7f7d807ddc07e2c04751c774b8f6f1aa9ad1f7..b92c859dd98a22080390d7ed695fc32f3af64ed8 100644
+--- a/windows/core/ntuser/client/lboxctl1.c
++++ b/windows/core/ntuser/client/lboxctl1.c
+@@ -255,14 +255,14 @@ INT LBGetText(
+         } else {
+             if (fAnsi) {
+ #ifdef FE_SB // LBGetText()
+-                cchText = WCSToMB(lpItemText, cchText+1, &((LPSTR)lpbuffer), (cchText+1)*sizeof(WORD), FALSE);
++                cchText = WCSToMB(lpItemText, cchText+1, (LPSTR *)&lpbuffer, (cchText+1)*sizeof(WORD), FALSE);
+                 /*
+                  * Here.. cchText contains null-terminate char, subtract it... Because, we pass cchText+1 to
+                  * above Unicode->Ansi convertsion to make sure the string is terminated with null.
+                  */
+                 cchText--;
+ #else
+-                WCSToMB(lpItemText, cchText+1, &((LPSTR)lpbuffer), cchText+1, FALSE);
++                WCSToMB(lpItemText, cchText+1, (LPSTR *)&lpbuffer, cchText+1, FALSE);
+ #endif // FE_SB
+             } else {
+                 RtlCopyMemory(lpbuffer, lpItemText, (cchText+1)*sizeof(WCHAR));
+diff --git a/windows/core/ntuser/client/lboxctl3.c b/windows/core/ntuser/client/lboxctl3.c
+index 43c237959cf835b1ae6e4c1cd98f133daf05e25d..c22737353316ff709f992cd376aff404834e6a19 100644
+--- a/windows/core/ntuser/client/lboxctl3.c
++++ b/windows/core/ntuser/client/lboxctl3.c
+@@ -380,7 +380,7 @@ BOOL xxxDlgDirListHelper(
+                                 /*
+                                  * Restore the filename before we return...
+                                  */
+-                                *((LPWSTR)lpchFile)++ = ch;
++                                *lpchFile++ = ch;
+                                 return FALSE;
+                             }
+                         }
+diff --git a/windows/core/ntuser/client/menuddc.c b/windows/core/ntuser/client/menuddc.c
+index 368aefdb997fbeded7e13483691508d15ea65354..374f1c9b38c149b5559009ed70b5328b9f928151 100644
+--- a/windows/core/ntuser/client/menuddc.c
++++ b/windows/core/ntuser/client/menuddc.c
+@@ -287,7 +287,7 @@ NTSTATUS LoadOLEOnce (void) {
+      * These are the functions that we'll call.
+      */
+     GETPROCINFO gpi [] = {
+-        {&((FARPROC)pfnOLEOleInitialize), (LPCSTR)"OleInitialize"},
++        {(FARPROC *)&pfnOLEOleInitialize, (LPCSTR)"OleInitialize"},
+         {&gpfnOLEOleUninitialize, (LPCSTR)"OleUninitialize"},
+         {&gpfnOLERegisterDD, (LPCSTR)"RegisterDragDrop"},
+         {&gpfnOLERevokeDD, (LPCSTR)"RevokeDragDrop"},
+diff --git a/windows/core/ntuser/client/mngrayc.c b/windows/core/ntuser/client/mngrayc.c
+index a0107f672ad707b0c02448c26e71ce8af3d7405a..0ffad63d812d0b75145ba244559f196915f53339 100644
+--- a/windows/core/ntuser/client/mngrayc.c
++++ b/windows/core/ntuser/client/mngrayc.c
+@@ -540,7 +540,7 @@ BOOL DrawStateA(HDC hDC, HBRUSH hBrush, DRAWSTATEPROC func,
+ 
+         bFree = TRUE;
+ 
+-        if ((wParam = MBToWCS((LPSTR)lParam, wParam ? (int)wParam : USER_AWCONV_COUNTSTRINGSZ, &(LPWSTR)lpwstr, -1, TRUE)) == 0)
++        if ((wParam = MBToWCS((LPSTR)lParam, wParam ? (int)wParam : USER_AWCONV_COUNTSTRINGSZ, (LPWSTR *)&lpwstr, -1, TRUE)) == 0)
+             return FALSE;
+     } else {
+         bFree = FALSE;
+diff --git a/windows/core/ntuser/client/stdptcl.c b/windows/core/ntuser/client/stdptcl.c
+index b332c816a3ddc0bacf86f3bc85e560e7dd342106..8822d32e6074219a77fc05e3e4c11430f536d99d 100644
+--- a/windows/core/ntuser/client/stdptcl.c
++++ b/windows/core/ntuser/client/stdptcl.c
+@@ -442,7 +442,7 @@ LPARAM lParam)
+ 
+     if (wStatus & DDE_FACKREQ) {
+ 
+-        (ULONG_PTR)hDataReturn &= ~DDE_FACKRESERVED;
++        hDataReturn = (HDDEDATA)((ULONG_PTR)hDataReturn & ~DDE_FACKRESERVED);
+         // reuse uiHi
+         if (dwError = PackAndPostMessage(pci->ci.hwndPartner, WM_DDE_DATA,
+                 WM_DDE_ACK, pci->ci.hwndConv, lParam, (UINT_PTR)hDataReturn, uiHi)) {
+diff --git a/windows/core/ntuser/rtl/wow.c b/windows/core/ntuser/rtl/wow.c
+index f41bc305fe60cec39e1cd7859c801ef31b859433..38b31b4e80a2d5a37e9cda4b890222518de97d4d 100644
+--- a/windows/core/ntuser/rtl/wow.c
++++ b/windows/core/ntuser/rtl/wow.c
+@@ -1055,7 +1055,7 @@ PHOOK PhkNextValid(PHOOK phk)
+              * If it found a pointer, rebase it.
+              */
+             if (phk != NULL) {
+-                (KPBYTE)phk -= pci->ulClientDelta;
++                phk = (PHOOK)((KPBYTE)phk - pci->ulClientDelta);
+             }
+ #endif
+             UserAssert((phk == NULL) || (phk->flags & HF_GLOBAL));

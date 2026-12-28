@@ -1,0 +1,43 @@
+	.globl	${symbol}
+	.section	.rdata,"dr"
+	.p2align	2, 0x0
+${symbol}:
+	.long	..${symbol}
+	.long	.toc
+	.text
+	.globl	..${symbol}
+	.def	..${symbol};
+	.scl	2;
+	.type	32;
+	.endef
+	.p2align	2
+..${symbol}:
+	mflr	0
+	stwu	1, -192(1)
+	stw	0, 188(1)
+.L${symbol}_prolog:
+	stw	3, 216(1)
+	stw	4, 220(1)
+	stw	5, 224(1)
+	stw	6, 228(1)
+	stw	7, 232(1)
+	stw	8, 236(1)
+	stw	9, 240(1)
+	stw	10, 244(1)
+	addi	3, 1, 216
+	li	4, ${index}
+	bl	..ObjectStublessClient
+	nop
+	lwz	0, 188(1)
+	addi	1, 1, 192
+	mtlr	0
+	blr
+.L${symbol}_end:
+	.section	.pdata,"dr"
+	.p2align	2, 0x0
+	.long	..${symbol}
+	.long	.L${symbol}_end
+	.long	0
+	.long	0
+	.long	.L${symbol}_prolog
+	.text

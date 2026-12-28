@@ -1,0 +1,112 @@
+Fix COM exception binding, missing return types and storage interfaces for Clang.
+
+diff --git a/com/ole32/com/dcomrem/crossctx.hxx b/com/ole32/com/dcomrem/crossctx.hxx
+index dc8d73be5a52b0b28270b2f4bdf5ea6991206d9b..3662c60200755d9235b309ede0267e0f76e372f1 100644
+--- a/com/ole32/com/dcomrem/crossctx.hxx
++++ b/com/ole32/com/dcomrem/crossctx.hxx
+@@ -487,7 +487,7 @@ public:
+     // Accessor functions...
+     DWORD     GetMarshalState()        { return(_dwState & WRAPPER_MARSHALSTATE); }
+     IUnknown       *GetServer()        { return(_pServer); }
+-    const IUnknown *&GetIdentity()     { return(_pServer); }
++    const IUnknown *&GetIdentity()     { return((const IUnknown *&)_pServer); }
+     CObjectContext *GetServerContext() { return(_pID->GetServerCtx()); }
+     CIDObject      *GetIDObject()      { return(_pID); }
+     BOOL  IsDisconnected()             { return(_dwState & WRAPPERFLAG_DISCONNECTED); }
+diff --git a/com/ole32/com/dcomrem/stdid.hxx b/com/ole32/com/dcomrem/stdid.hxx
+index 28a956d5c86af49d6ea676cf46c947ad4bf5e850..0069767b5a991be764df48d527ed3932cd43d2d5 100644
+--- a/com/ole32/com/dcomrem/stdid.hxx
++++ b/com/ole32/com/dcomrem/stdid.hxx
+@@ -105,7 +105,7 @@ public:
+     STDMETHOD(CreateCall)(REFIID riid, LPUNKNOWN pCtrlUnk, REFIID riid2, LPUNKNOWN *ppv);
+ 
+     IUnknown *GetCtrlUnk(void)        { return m_pUnkControl; };
+-    const IUnknown *&GetIdentity(void){ return m_pUnkControl; };
++    const IUnknown *&GetIdentity(void){ return (const IUnknown *&)m_pUnkControl; };
+     IExternalConnection *GetIEC(void) { return m_pIEC; }
+     void      ReleaseCtrlUnk(void);
+     IUnknown *GetInternalUnk(void)    { return (IInternalUnknown *)&m_InternalUnk; }
+diff --git a/com/ole32/com/objact/actvator.hxx b/com/ole32/com/objact/actvator.hxx
+index 84b7095e97885cce946b7147194dcc4cf6b5ffda..488e75d87c6930cc073af22cc44dfee8a0997b5a 100644
+--- a/com/ole32/com/objact/actvator.hxx
++++ b/com/ole32/com/objact/actvator.hxx
+@@ -420,12 +420,12 @@ private:
+                                      PFNCTXACTCALLBACK           pfnCtxActCallback,
+                                      DWORD                       dwContext);
+ 
+-        STDMETHOD(GCOCallback)(DWORD                       dwContext,
++        HRESULT __stdcall GCOCallback(DWORD                       dwContext,
+                                IUnknown                   *pUnkOuter,
+                                ActivationPropertiesIn     *pActIn,
+                                IActivationPropertiesIn    *pInActProperties,
+                                IActivationPropertiesOut  **ppOutActProperties);
+-        STDMETHOD(CCICallback)(DWORD                       dwContext,
++        HRESULT __stdcall CCICallback(DWORD                       dwContext,
+                                IUnknown                   *pUnkOuter,
+                                ActivationPropertiesIn     *pActIn,
+                                IActivationPropertiesIn    *pInActProperties,
+diff --git a/com/ole32/ih/getif.hxx b/com/ole32/ih/getif.hxx
+index 3694ec701ff39324e594ab0990a37ffaee75b35e..897454ac082ea9494c995b514323aec0b9599f9c 100644
+--- a/com/ole32/ih/getif.hxx
++++ b/com/ole32/ih/getif.hxx
+@@ -23,7 +23,7 @@ extern "C" HRESULT UnAssignEndpointProperty(HWND hWnd,DWORD* dwAssignAptID);
+ #define ENDPOINT_PROP_NAME      L"OleEndPointID"
+ 
+ // Get an interface from the property listed on the window
+-extern "C" GetInterfaceFromWindowProp(
++extern "C" HRESULT GetInterfaceFromWindowProp(
+     HWND hWnd,
+     REFIID riid,
+     IUnknown **ppunk,
+diff --git a/com/ole32/stg/h/dir.hxx b/com/ole32/stg/h/dir.hxx
+index fe699af99bb7793184ff71131c030aeaac1a2b8c..c90a64771e270e996e3dc61869eb885fc11a7225 100644
+--- a/com/ole32/stg/h/dir.hxx
++++ b/com/ole32/stg/h/dir.hxx
+@@ -91,7 +91,7 @@ protected:
+ //      Notes:      B-flat,C-sharp
+ //
+ //-----------------------------------------------------------------------
+-const CBDIRPAD = (const)(DIRENTRYSIZE - sizeof(SPreDirEntry));
++const unsigned int CBDIRPAD = (const unsigned int)(DIRENTRYSIZE - sizeof(SPreDirEntry));
+ 
+ //  DirEntry bit flags are used for the following private state
+ 
+diff --git a/com/ole32/stg/props/utils.hxx b/com/ole32/stg/props/utils.hxx
+index 635c9faa2f923c3919e0b7e60d012cf73b3eaf54..feda1a3ee5a1c0576e574f8b8f29970b7db85697 100644
+--- a/com/ole32/stg/props/utils.hxx
++++ b/com/ole32/stg/props/utils.hxx
+@@ -69,7 +69,7 @@
+ // This needs to be template to compile.  Can't up cast to a reference.
+ //
+ template< class T_IUnknown >
+-RELEASE_INTERFACE( T_IUnknown *(&punk) )
++ULONG RELEASE_INTERFACE( T_IUnknown *(&punk) )
+ {
+     ULONG ul = 0;
+     if( NULL != punk )
+diff --git a/public/sdk/inc/except.hxx b/public/sdk/inc/except.hxx
+index c366c9e26fec56c70aac741659c5d3b56fab651e..ba6b8d5095dc5a14b6c4436286ea68ddcc222df6 100644
+--- a/public/sdk/inc/except.hxx
++++ b/public/sdk/inc/except.hxx
+@@ -805,7 +805,7 @@ extern EXPORTDEF void APINOT ThrowException(CException & ecE,
+ 
+ #  define THROW(e)                                                \
+     {                                                             \
+-        ThrowException(e, 1);                                        \
++        CException _exc_tmp = (e); ThrowException(_exc_tmp, 1);                                        \
+     }
+ 
+ #endif // DBG == 0 && OFSDBG == 0 ++++++++++++++++++++++++++++++++++++++++++++
+diff --git a/public/sdk/inc/sem32.hxx b/public/sdk/inc/sem32.hxx
+index af544f84fece37f0ec96a54dbd40d94ebba62ba3..60e0353281b57710227d9e74ecd1ed5e3884e91c 100644
+--- a/public/sdk/inc/sem32.hxx
++++ b/public/sdk/inc/sem32.hxx
+@@ -172,7 +172,7 @@ inline CMutexSem::CMutexSem()
+     Init();
+ }
+ 
+-inline CMutexSem::Init()
++inline BOOL CMutexSem::Init()
+ {
+     InitializeCriticalSection(&_cs);
+     return TRUE;

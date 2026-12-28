@@ -1,0 +1,6 @@
+#define SXS_ASSEMBLY_VERSION "5.1.0.0"
+#define SXS_ASSEMBLY_NAME "Microsoft.Windows.Shell.explorer"
+#include <shlwapip.h>
+#include "explorer.rc"
+1 24 "explorer.manifest"
+123 24 "explorer.manifest"

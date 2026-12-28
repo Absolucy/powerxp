@@ -1,0 +1,323 @@
+Publish the NDIS headers for PowerPC and port driver initialization and timers.
+
+diff --git a/net/ndis/sys/common.c b/net/ndis/sys/common.c
+index 4dcc6ed1a68d945dba568c644e7a1981c9b2ca9f..21e7c8f2755be02c81d95e232c19c93cd70a2bd3 100644
+--- a/net/ndis/sys/common.c
++++ b/net/ndis/sys/common.c
+@@ -965,7 +965,7 @@ NdisFreePacket(
+ 
+ UINT
+ NdisPacketPoolUsage(
+-    IN  PNDIS_HANDLE            PoolHandle
++    IN  NDIS_HANDLE             PoolHandle
+     )
+ {
+     PNDIS_PKT_POOL          Pool = (PNDIS_PKT_POOL)PoolHandle;
+diff --git a/net/ndis/sys/configm.c b/net/ndis/sys/configm.c
+index 2a55ded5784d30b249802ee72b7bb5cd27b9472d..c66ce4960a53c8b1a986403c9af3fd40fd6ccda5 100644
+--- a/net/ndis/sys/configm.c
++++ b/net/ndis/sys/configm.c
+@@ -1604,7 +1604,7 @@ NdisMRegisterDmaChannel(
+         //
+         // We save this to call IoFreeAdapterChannel later.
+         //
+-        (PDMA_ADAPTER)DmaBlock->SystemAdapterObject = AdapterObject;
++        DmaBlock->SystemAdapterObject = (PVOID)AdapterObject;
+     
+         ASSERT(ndisPkgs[NPNP_PKG].ReferenceCount > 0);
+         PnPReferencePackage();
+diff --git a/net/ndis/sys/cprotos.h b/net/ndis/sys/cprotos.h
+index c04e19b2af02e00bfa5b27075a7e8264f8dacb7c..bced21121bded30fe9c8eeea02e0a8e8799b23cf 100644
+--- a/net/ndis/sys/cprotos.h
++++ b/net/ndis/sys/cprotos.h
+@@ -121,7 +121,7 @@ ndisMDpcX(
+ 
+ VOID
+ ndisMTimerDpcX(
+-    IN  PVOID                           SystemSpecific1,
++    IN  PKDPC                           SystemSpecific1,
+     IN  PVOID                           InterruptContext,
+     IN  PVOID                           SystemSpecific2,
+     IN  PVOID                           SystemSpecific3
+@@ -907,7 +907,7 @@ ethCompleteChangeFilterAddresses(
+ 
+ VOID
+ ethFilterDprIndicateReceivePacket(
+-    IN  NDIS_HANDLE                     MiniportHandle,
++    IN  PNDIS_MINIPORT_BLOCK            MiniportHandle,
+     IN  PPNDIS_PACKET                   ReceivedPackets,
+     IN  UINT                            NumberOfPackets
+     );
+@@ -1099,7 +1099,7 @@ FddiFilterDprIndicateReceiveComplete(
+ 
+ VOID
+ fddiFilterDprIndicateReceivePacket(
+-    IN  NDIS_HANDLE                     MiniportHandle,
++    IN  PNDIS_MINIPORT_BLOCK            MiniportHandle,
+     IN  PPNDIS_PACKET                   ReceivedPackets,
+     IN  UINT                            NumberOfPackets
+     );
+@@ -1211,7 +1211,7 @@ TrFilterDprIndicateReceiveComplete(
+ 
+ VOID
+ trFilterDprIndicateReceivePacket(
+-    IN  NDIS_HANDLE                     MiniportHandle,
++    IN  PNDIS_MINIPORT_BLOCK            MiniportHandle,
+     IN  PPNDIS_PACKET                   ReceivedPackets,
+     IN  UINT                            NumberOfPackets
+     );
+@@ -1447,7 +1447,7 @@ ndisMRejectSend(
+ 
+ VOID
+ ndisMRejectSendPackets(
+-    IN  NDIS_HANDLE                     NdisBindingHandle,
++    IN  PNDIS_OPEN_BLOCK                NdisBindingHandle,
+     IN  PPNDIS_PACKET                   Packets,
+     IN  UINT                            NumberOfPackets
+     );
+diff --git a/net/ndis/sys/initpnp.c b/net/ndis/sys/initpnp.c
+index da9edbbf409ee5b340080a123126ec896cd8be6b..d63a1626ae91f98e9d103a229d48c59bcca4838e 100644
+--- a/net/ndis/sys/initpnp.c
++++ b/net/ndis/sys/initpnp.c
+@@ -275,7 +275,7 @@ Return Value:
+         // Save Adapter/Miniport block here. Later on, Adapter's PDO
+         // will be used to open the appropiate registry key
+         //
+-        (PVOID)PQueryTable[3].QueryRoutine = (PVOID)Miniport;
++        PQueryTable[3].QueryRoutine = (PRTL_QUERY_REGISTRY_ROUTINE)(PVOID)Miniport;
+         PQueryTable[3].Name = L"";
+         PQueryTable[3].EntryContext = NULL;
+         PQueryTable[3].DefaultData = NULL;
+@@ -708,7 +708,7 @@ Return Value:
+             RtlInitUnicodeString(&us, pPath);
+             NumComponents++;
+             Len += sizeof(NDIS_STRING) + us.Length + ndisDeviceStr.Length + sizeof(WCHAR);
+-            (PUCHAR)pPath += (us.Length + sizeof(WCHAR));
++            pPath = (PWSTR)((PUCHAR)pPath + (us.Length + sizeof(WCHAR)));
+         }
+ 
+         //
+@@ -750,7 +750,7 @@ Return Value:
+             NDIS_STRING Str, SubStr, *Bp;
+ 
+             RtlInitUnicodeString(&Str, pPath);
+-            (PUCHAR)pPath += (Str.Length + sizeof(WCHAR));
++            pPath = (PWSTR)((PUCHAR)pPath + (Str.Length + sizeof(WCHAR)));
+ 
+             Bp = &Miniport->BindPaths->Paths[i];
+             Bp->Buffer = p;
+@@ -765,7 +765,7 @@ Return Value:
+                                    &Str,
+                                    FALSE);
+             Bp->Length += SubStr.Length;
+-            (PUCHAR)p += Bp->MaximumLength;
++            p = (PWSTR)((PUCHAR)p + Bp->MaximumLength);
+         }
+     } while (FALSE);
+ 
+diff --git a/net/ndis/sys/ndis.c b/net/ndis/sys/ndis.c
+index 34574c68c7ee04d69414507c4189e962db6475ac..6d4654ac75670c5b781f8d9fff791c622ed6994c 100644
+--- a/net/ndis/sys/ndis.c
++++ b/net/ndis/sys/ndis.c
+@@ -2673,7 +2673,7 @@ ndisInitializeBinding(
+         DerivedBaseName = *ExportName;
+         DerivedBaseName.Length -= ndisDeviceStr.Length;
+         DerivedBaseName.MaximumLength -= ndisDeviceStr.Length;
+-        (PUCHAR)(DerivedBaseName.Buffer) += ndisDeviceStr.Length;
++        DerivedBaseName.Buffer = (PWSTR)((PUCHAR)(DerivedBaseName.Buffer) + ndisDeviceStr.Length);
+ 
+         ProtocolSection.MaximumLength = Protocol->ProtocolCharacteristics.Name.Length +         // "tcpip"
+                                                  Parms.Length +                                 // "\Parameters\Adapters\"
+diff --git a/net/ndis/sys/ndis_co.c b/net/ndis/sys/ndis_co.c
+index 5e84c1c1d7669b5ed66ea6674bb8ebc613d42c2e..6cdf4ec15766a0d9bea8bc4d33f7d25a5d103928 100644
+--- a/net/ndis/sys/ndis_co.c
++++ b/net/ndis/sys/ndis_co.c
+@@ -1854,7 +1854,7 @@ Return Value:
+ 
+ NDIS_STATUS
+ NdisCoDeleteVc(
+-    IN  PNDIS_HANDLE            NdisVcHandle
++    IN  NDIS_HANDLE             NdisVcHandle
+     )
+ /*++
+ 
+@@ -2162,7 +2162,7 @@ Return Value:
+ 
+ NDIS_STATUS
+ NdisMCmDeleteVc(
+-    IN  PNDIS_HANDLE            NdisVcHandle
++    IN  NDIS_HANDLE             NdisVcHandle
+     )
+ /*++
+ 
+@@ -2200,7 +2200,7 @@ Return Value:
+ 
+ NDIS_STATUS
+ NdisCmActivateVc(
+-    IN  PNDIS_HANDLE            NdisVcHandle,
++    IN  NDIS_HANDLE             NdisVcHandle,
+     IN OUT PCO_CALL_PARAMETERS  CallParameters
+     )
+ /*++
+@@ -2287,7 +2287,7 @@ Return Value:
+ 
+ NDIS_STATUS
+ NdisMCmActivateVc(
+-    IN  PNDIS_HANDLE            NdisVcHandle,
++    IN  NDIS_HANDLE             NdisVcHandle,
+     IN  PCO_CALL_PARAMETERS     CallParameters
+     )
+ /*++
+@@ -2326,7 +2326,7 @@ Return Value:
+ VOID
+ NdisMCoActivateVcComplete(
+     IN  NDIS_STATUS             Status,
+-    IN  PNDIS_HANDLE            NdisVcHandle,
++    IN  NDIS_HANDLE             NdisVcHandle,
+     IN  PCO_CALL_PARAMETERS     CallParameters
+     )
+ /*++
+@@ -2376,7 +2376,7 @@ Return Value:
+ 
+ NDIS_STATUS
+ NdisCmDeactivateVc(
+-    IN  PNDIS_HANDLE            NdisVcHandle
++    IN  NDIS_HANDLE             NdisVcHandle
+     )
+ /*++
+ 
+@@ -2442,7 +2442,7 @@ Return Value:
+ 
+ NDIS_STATUS
+ NdisMCmDeactivateVc(
+-    IN  PNDIS_HANDLE            NdisVcHandle
++    IN  NDIS_HANDLE             NdisVcHandle
+     )
+ /*++
+ 
+@@ -2488,7 +2488,7 @@ Return Value:
+ VOID
+ NdisMCoDeactivateVcComplete(
+     IN  NDIS_STATUS             Status,
+-    IN  PNDIS_HANDLE            NdisVcHandle
++    IN  NDIS_HANDLE             NdisVcHandle
+     )
+ /*++
+ 
+diff --git a/net/ndis/sys/ndiswmi.c b/net/ndis/sys/ndiswmi.c
+index 1b1667e2aaf9518874c3c7ea01675cd2420cbc57..9a69f6e7382ee722ddb926dfe3826c7cdfe1cae3 100644
+--- a/net/ndis/sys/ndiswmi.c
++++ b/net/ndis/sys/ndiswmi.c
+@@ -992,7 +992,7 @@ Return Value:
+                     NdisEqualMemory(&pndisguid->Guid, (PVOID)&GUID_NDIS_WAKE_ON_MAGIC_PACKET_ONLY, sizeof(GUID)))
+                 {
+                     {
+-                        (ULONG_PTR)pwrg->InstanceInfo = (ULONG_PTR)(Miniport->PhysicalDeviceObject);
++                        pwrg->InstanceInfo = (ULONG_PTR)(Miniport->PhysicalDeviceObject);
+                         pwrg->Flags = WMIREG_FLAG_INSTANCE_PDO;
+                         pwrg->InstanceCount = 1;
+                     }
+diff --git a/net/ndis/sys/precomp.h b/net/ndis/sys/precomp.h
+index 388d219b42b54d6e86e8b41da0a2f33cc31e0e49..0236b73ae8c8a8fb347a1be7c98b89076fb13b41 100644
+--- a/net/ndis/sys/precomp.h
++++ b/net/ndis/sys/precomp.h
+@@ -11,7 +11,7 @@
+ #include "ndisnt.h"
+ #include "mini.h"
+ #include "protos.h"
+-#include "cprotos.h"
++#include <cprotos.h>
+ #include "sendm.h"
+ #include "requestm.h"
+ #include "nfilter.h"
+diff --git a/net/ndis/sys/timerm.c b/net/ndis/sys/timerm.c
+index ecb12a82d734943cf5622fc0823228d1457e5961..ea8ad97e5285a0ae74fc79dab34037f44bedb577 100644
+--- a/net/ndis/sys/timerm.c
++++ b/net/ndis/sys/timerm.c
+@@ -1345,26 +1345,46 @@ ndisMRegisterInterruptCommon(
+                                         &pResourceDescriptor);
+         if (NDIS_STATUS_SUCCESS != Status)
+         {
+-            DBGPRINT_RAW(DBG_COMP_INIT, DBG_LEVEL_INFO,
+-                    (("    NdisMRegisterInterrupt: trying to register interrupt %p which is not allocated to device\n"),
+-                    InterruptLevel));
+-                    
+-            Status = NDIS_STATUS_FAILURE;
+-            break;
++            if (Miniport->AllocatedResources == NULL)
++            {
++                Vector = HalGetInterruptVector(
++                            PCIBus,
++                            Miniport->BusNumber,
++                            InterruptLevel,
++                            InterruptVector,
++                            &Irql,
++                            &InterruptAffinity);
++                if (Vector == 0)
++                {
++                    Status = NDIS_STATUS_FAILURE;
++                    break;
++                }
++                InterruptMode = (InterruptMode == NdisInterruptLevelSensitive) ? LevelSensitive : Latched;
++                Status = NDIS_STATUS_SUCCESS;
++            }
++            else
++            {
++                DBGPRINT_RAW(DBG_COMP_INIT, DBG_LEVEL_INFO,
++                        (("    NdisMRegisterInterrupt: trying to register interrupt %p which is not allocated to device\n"),
++                        InterruptLevel));
++                Status = NDIS_STATUS_FAILURE;
++                break;
++            }
+         }
+-
+-        Irql = (KIRQL)pResourceDescriptor->u.Interrupt.Level;
+-        Vector = pResourceDescriptor->u.Interrupt.Vector;
+-        InterruptAffinity = pResourceDescriptor->u.Interrupt.Affinity;
+-
+-
+-        if (pResourceDescriptor->Flags == CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE)
++        else
+         {
+-            InterruptMode = LevelSensitive;
+-        }
+-        else 
+-        {
+-            InterruptMode = Latched;
++            Irql = (KIRQL)pResourceDescriptor->u.Interrupt.Level;
++            Vector = pResourceDescriptor->u.Interrupt.Vector;
++            InterruptAffinity = pResourceDescriptor->u.Interrupt.Affinity;
++
++            if (pResourceDescriptor->Flags == CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE)
++            {
++                InterruptMode = LevelSensitive;
++            }
++            else
++            {
++                InterruptMode = Latched;
++            }
+         }
+     
+         //
+@@ -1446,7 +1466,7 @@ ndisMDeregisterInterruptCommon(
+         // overloading the DpcCountLock to say that interrupt is
+         // deregistered
+         //
+-        (ULONG)MiniportInterrupt->DpcCountLock = 1;
++        MiniportInterrupt->DpcCountLock = 1;
+         
+         //
+         //  Now we disconnect the interrupt.
+diff --git a/net/published/inc/ndismain.w b/net/published/inc/ndismain.w
+index 9b513924fb0d97d70c9cd603b89a42d23ab68043..c2c8aea3a751131ae2896a6b9a7187534f4ef640 100644
+--- a/net/published/inc/ndismain.w
++++ b/net/published/inc/ndismain.w
+@@ -120,7 +120,7 @@ typedef CM_EISA_FUNCTION_INFORMATION NDIS_EISA_FUNCTION_INFORMATION, *PNDIS_EISA
+ #define NdisMoveMappedMemory(Destination,Source,Length) RtlCopyMemory(Destination,Source,Length)
+ #define NdisZeroMappedMemory(Destination,Length)        RtlZeroMemory(Destination,Length)
+ 
+-#elif defined(_M_IA64)
++#elif defined(_M_IA64) || defined(_M_PPC)
+ 
+ #define NdisMoveMappedMemory(Destination,Source,Length)                     \
+ {                                                                           \

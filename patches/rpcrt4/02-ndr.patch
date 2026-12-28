@@ -1,0 +1,132 @@
+Adapt NDR context handling, linkage and MIDL macros for PowerPC.
+
+diff --git a/com/rpc/midl/inc/ndr64tkn.h b/com/rpc/midl/inc/ndr64tkn.h
+index 188b9efa1ad912234a4550d0d459222cbcff3c93..1fc2536eed3373ccf281a7aaba91790b56e8baba 100644
+--- a/com/rpc/midl/inc/ndr64tkn.h
++++ b/com/rpc/midl/inc/ndr64tkn.h
+@@ -43,7 +43,7 @@ FC64_ZERO = 0x0
+ 
+ #define NDR64_UNUSED_TABLE_ENTRY_NOSYM( number )
+ 
+-#include "tokntbl.h"
++#include <tokntbl.h>
+ 
+ #undef NDR64_BEGIN_TABLE
+ #undef NDR64_TABLE_END
+diff --git a/com/rpc/midl/inc/tokntbl.h b/com/rpc/midl/inc/tokntbl.h
+index d16901183c43686acee6b606423ba37f4f54f51e..fc1f376c0de4ec1cabf8c70a1492b5f3911a4878 100644
+--- a/com/rpc/midl/inc/tokntbl.h
++++ b/com/rpc/midl/inc/tokntbl.h
+@@ -273,14 +273,14 @@ NDR64_TABLE_ENTRY(  0x50, FC64_ENCAPSULATED_UNION,
+                     Ndr64UnionBufferSize,          Ndr64UnionBufferSize,
+                     Ndr64UnionMemorySize,          Ndr64UnionMemorySize,
+                     Ndr64UnionFree,                Ndr64UnionFree,
+-                    _UNION_ | _BY_VALUE_, )                                   
++                    _UNION_ | _BY_VALUE_ )                                   
+ NDR64_TABLE_ENTRY(  0x51, FC64_NON_ENCAPSULATED_UNION,
+                     Ndr64UnionMarshall,            Ndr64UnionMarshall,
+                     Ndr64UnionUnmarshall,          Ndr64UnionUnmarshall,
+                     Ndr64UnionBufferSize,          Ndr64UnionBufferSize,
+                     Ndr64UnionMemorySize,          Ndr64UnionMemorySize,
+                     Ndr64UnionFree,                Ndr64UnionFree,
+-                    _UNION_ | _BY_VALUE_, )
++                    _UNION_ | _BY_VALUE_ )
+ NDR64_UNUSED_TABLE_ENTRY_NOSYM( 0x52 )
+ NDR64_UNUSED_TABLE_ENTRY_NOSYM( 0x53 )
+ NDR64_UNUSED_TABLE_ENTRY_NOSYM( 0x54 )
+@@ -452,7 +452,7 @@ NDR64_TABLE_ENTRY( 0xA2, FC64_USER_MARSHAL,
+                    Ndr64TopLevelUserMarshalMemorySize,  Ndr64EmbeddedUserMarshalMemorySize,
+                    Ndr64UserMarshalFree,                Ndr64UserMarshalFree,
+                    _XMIT_AS_ | _BY_VALUE_ )
+-NDR64_UNUSED_TABLE_ENTRY( 0xA3, FC64_PIPE, )
++NDR64_UNUSED_TABLE_ENTRY( 0xA3, FC64_PIPE )
+ NDR64_TABLE_ENTRY( 0xA4, FC64_RANGE,
+                    Ndr64pRangeMarshall,            Ndr64pRangeMarshall,
+                    Ndr64RangeUnmarshall,           Ndr64RangeUnmarshall,
+diff --git a/com/rpc/ndr20/async.cxx b/com/rpc/ndr20/async.cxx
+index f47ace5da425ef12a533d8b29ee2ceff08559c39..19a051c2d74825a159a8d8a617455f768399bd4c 100644
+--- a/com/rpc/ndr20/async.cxx
++++ b/com/rpc/ndr20/async.cxx
+@@ -39,7 +39,7 @@ Revision History :
+ #pragma code_seg(".orpc")
+ 
+ #ifdef _PPC_
+-#error PPC code has been removed
++// PPC supported
+ #endif
+ 
+ 
+diff --git a/com/rpc/ndr20/hndl.cxx b/com/rpc/ndr20/hndl.cxx
+index 88fde866e3947c1b35e6be62dc1c0fd68a3805df..04c18384c28f9977635930ee1e820bfe006e2e00 100644
+--- a/com/rpc/ndr20/hndl.cxx
++++ b/com/rpc/ndr20/hndl.cxx
+@@ -596,7 +596,7 @@ Return :
+ }
+ 
+ 
+-void 
++extern "C" void 
+ NdrSaveContextHandle (
+     PMIDL_STUB_MESSAGE  pStubMsg,
+     NDR_SCONTEXT        CtxtHandle,
+diff --git a/com/rpc/ndr20/hndl.h b/com/rpc/ndr20/hndl.h
+index b9eb3e2c270dff40c418e0041888f0493d69240d..ef4f316df5ff3717b6ce786589ef6604be01aec9 100644
+--- a/com/rpc/ndr20/hndl.h
++++ b/com/rpc/ndr20/hndl.h
+@@ -101,7 +101,7 @@ NdrUnmarshallHandle(
+ 	uchar				    fIgnored
+     );
+ 
+-void
++extern "C" void
+ NdrSaveContextHandle (
+     PMIDL_STUB_MESSAGE      pStubMsg,
+     NDR_SCONTEXT            CtxtHandle,
+diff --git a/com/rpc/ndr20/ndrpall.h b/com/rpc/ndr20/ndrpall.h
+index 74ca109bb4bff656fbf8486b72173a4d53abfc94..2212daab9da76969355bc7fec7f6d24fb75b1a28 100644
+--- a/com/rpc/ndr20/ndrpall.h
++++ b/com/rpc/ndr20/ndrpall.h
+@@ -79,7 +79,7 @@ NdrpGetIIDFromBuffer(
+     IID **              ppIID
+     );
+ 
+-void
++extern "C" void
+ NDRSContextEmergencyCleanup (
+     IN RPC_BINDING_HANDLE   BindingHandle,
+     IN OUT NDR_SCONTEXT     hContext,
+@@ -145,7 +145,7 @@ NdrIsLowStack(MIDL_STUB_MESSAGE *pStubMsg ) {
+     //return false;
+     }
+ 
+-#elif defined(_AMD64_)
++#elif defined(_AMD64_) || defined(_PPC_)
+ 
+ __forceinline
+ void*
+diff --git a/com/rpc/ndr20/pointerq.h b/com/rpc/ndr20/pointerq.h
+index fcc51d6e410a41de8fa8f7ff9c7979f544b90f2e..88513ba65434c1351f2d99c0c4852db37bd35c31 100644
+--- a/com/rpc/ndr20/pointerq.h
++++ b/com/rpc/ndr20/pointerq.h
+@@ -610,7 +610,7 @@ class NDR32_POINTER_QUEUE_STATE : public NDR_POINTER_QUEUE_STATE
+ {    
+ public:
+    // Make this private for a C compiler bug.
+-   static const ItemsToAllocate = 100;
++   static const int ItemsToAllocate = 100;
+ 
+ private:
+ 
+diff --git a/com/rpc/ndrlib/scontext.cxx b/com/rpc/ndrlib/scontext.cxx
+index de0f3784e3455a4262804981ea5e5c352b6071be..0962ad29c3092bbaee557db1a8531fc55acc1112 100644
+--- a/com/rpc/ndrlib/scontext.cxx
++++ b/com/rpc/ndrlib/scontext.cxx
+@@ -547,7 +547,7 @@ Arguments:
+ }
+ 
+ 
+-void
++extern "C" void
+ NDRSContextEmergencyCleanup (
+     IN RPC_BINDING_HANDLE BindingHandle,
+     IN OUT NDR_SCONTEXT hContext,

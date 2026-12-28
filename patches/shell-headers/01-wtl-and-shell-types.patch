@@ -1,0 +1,68 @@
+Keep WTL loop counters visible after their loops. Use explicit pointers
+to class factory methods and declare the default argument at namespace
+scope for the drag and drop helper.
+
+diff --git a/public/sdk/inc/wtl10/atlmisc.h b/public/sdk/inc/wtl10/atlmisc.h
+index 363005ca69fa083002b9dbc052fea6f5d2c79521..76928065be2e9f476ea76f75219b67673194f170 100644
+--- a/public/sdk/inc/wtl10/atlmisc.h
++++ b/public/sdk/inc/wtl10/atlmisc.h
+@@ -3155,7 +3155,8 @@ inline HPALETTE AtlGetStockPalette(int nPalette)
+ inline bool _IsDBCSTrailByte(LPCTSTR lpstr, int nChar)
+ {
+ #ifndef _UNICODE
+-	for(int i = nChar; i > 0; i--)
++	int i;
++	for(i = nChar; i > 0; i--)
+ 	{
+ 		if(!::IsDBCSLeadByte(lpstr[i - 1]))
+ 			break;
+@@ -3216,7 +3217,8 @@ inline bool AtlCompactPath(LPTSTR lpstrOut, LPCTSTR lpstrIn, int cchLen)
+ 	// handle just ellipsis
+ 	if((cchLen < (cchMidEllipsis + cchEndEllipsis)))
+ 	{
+-		for(int i = 0; i < cchLen - 1; i++)
++		int i;
++		for(i = 0; i < cchLen - 1; i++)
+ 			lpstrOut[i] = ((i + 1) == cchMidEllipsis) ? chSlash : _T('.');
+ 		lpstrOut[i] = 0;
+ 		return true;
+diff --git a/shell/inc/cfdefs.h b/shell/inc/cfdefs.h
+index 0b9f5e38a431f3d807c88a7240b88e42f2d21a97..0ed25c12958853de08f1506d1f53da3f05eb5b38 100644
+--- a/shell/inc/cfdefs.h
++++ b/shell/inc/cfdefs.h
+@@ -96,11 +96,11 @@ public:
+ };
+ #ifndef NO_CFVTBL
+ const IClassFactoryVtbl c_CFVtbl = {
+-    CClassFactory::QueryInterface,  
+-    CClassFactory::AddRef, 
+-    CClassFactory::Release,
+-    CClassFactory::CreateInstance,
+-    CClassFactory::LockServer
++    &CClassFactory::QueryInterface,  
++    &CClassFactory::AddRef, 
++    &CClassFactory::Release,
++    &CClassFactory::CreateInstance,
++    &CClassFactory::LockServer
+ };
+ #endif
+ //
+diff --git a/shell/inc/droptgt.h b/shell/inc/droptgt.h
+index b101dd83ca7133bb91edb5b0f36a9f3cddbea0bf..12260839379278e9835c968852b6e0ee88006602 100644
+--- a/shell/inc/droptgt.h
++++ b/shell/inc/droptgt.h
+@@ -40,7 +40,7 @@ public:
+ 
+     friend IDropTarget* DropTargetWrap_CreateInstance(IDropTarget* pdtPrimary, 
+                                            IDropTarget* pdtSecondary,
+-                                           HWND hwnd, IDropTarget* pdt3 = NULL);
++                                           HWND hwnd, IDropTarget* pdt3);
+ protected:
+     CDelegateDropTarget();
+     virtual ~CDelegateDropTarget();
+@@ -108,4 +108,5 @@ private:
+ };
+ 
+ 
++IDropTarget* DropTargetWrap_CreateInstance(IDropTarget* pdtPrimary, IDropTarget* pdtSecondary, HWND hwnd, IDropTarget* pdt3 = NULL);
+ #endif // _DROPTGT_H_

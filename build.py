@@ -15,7 +15,7 @@ HARNESS_DIR = Path(__file__).resolve().parent
 # Keep the repository root off sys.path (-P) so msvcrt/ cannot mask the stdlib.
 sys.path.insert(0, str(HARNESS_DIR / "tools"))
 from edit_patch import edit_patch
-from sources import prepare_sources
+from sources import LAYERS, check_component_layers, prepare_sources, stage_component
 
 XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
 NT4_ROOT = Path("/home/lucy/Code/sources/misc/winnt4")
@@ -910,6 +910,7 @@ _Static_assert(sizeof(KLDR_DATA_TABLE_ENTRY) == 76, "KLDR_DATA_TABLE_ENTRY size"
 def compile_support_dll_objs(layer_headers: list[Path]) -> None:
 	"""Recompile hal_mac99, bootvid, and kdcom objects whenever sources are newer."""
 	mac_inc = Path("/home/lucy/Code/random-bs/maciNTosh/inc")
+	ddk = stage_component(HARNESS_DIR, XP_ROOT, "driver-headers") / "public/ddk/inc"
 	dll_flags = [
 		*[f for f in COMMON_C_FLAGS if f != "-D_NTSYSTEM_"],
 		"-D_NTHAL_",
@@ -917,6 +918,7 @@ def compile_support_dll_objs(layer_headers: list[Path]) -> None:
 		f"-I{mac_inc}",
 		*kernel_include_flags([
 			HARNESS_DIR / "hal_mac99",
+			ddk,
 			HARNESS_DIR / "drivers/inc",
 			SRC_DIR / "base/boot/bootvid",
 			SRC_DIR / "base/hals/halx86/i386",
@@ -933,7 +935,7 @@ def compile_support_dll_objs(layer_headers: list[Path]) -> None:
 
 	for src, obj in units:
 		obj.parent.mkdir(parents=True, exist_ok=True)
-		if not is_stale([obj], [src, *layer_headers]):
+		if not is_stale([obj], [src, *ddk.glob("*.h"), *layer_headers]):
 			continue
 		print(f"[dll] CC {src.relative_to(HARNESS_DIR) if src.is_relative_to(HARNESS_DIR) else src.name}")
 		res = subprocess.run([str(CLANG), *dll_flags, "-c", str(src), "-o", str(obj)], text=True, capture_output=True)
@@ -1051,6 +1053,7 @@ def main() -> int:
 	parser = argparse.ArgumentParser(description="XP SP1 PowerPC kernel build harness")
 	parser.add_argument("--clean", action="store_true", help="Rebuild out/src symlink forest")
 	edit = parser.add_mutually_exclusive_group()
+	edit.add_argument("--check-patches", action="store_true", help="Replay every patch series and check overlay collisions")
 	edit.add_argument("--edit-patch", type=Path, metavar="FILE", help="Check out patch sources into out/edit/ for editing")
 	edit.add_argument("--refresh-patch", type=Path, metavar="FILE", help="Regenerate a patch from out/edit/ and validate the series")
 	parser.add_argument("--probe", action="store_true", help="Compile Step 1 probe files and layout asserts")
@@ -1065,9 +1068,15 @@ def main() -> int:
 		if args.edit_patch or args.refresh_patch:
 			if args.clean or args.probe or args.gen or args.build_libs or args.link:
 				parser.error("Run patch editing and building separately")
-			edit_patch(HARNESS_DIR, XP_ROOT, args.edit_patch or args.refresh_patch, args.targets, bool(args.refresh_patch))
+			patch = args.edit_patch or args.refresh_patch
+			# Component edits can target @prepared headers produced by the kernel series.
+			if patch.parent.name not in LAYERS:
+				prepare_sources(HARNESS_DIR, XP_ROOT, SRC_DIR, XP_SYMLINK_SUBTREES, CASE_ALIASES)
+			edit_patch(HARNESS_DIR, XP_ROOT, patch, args.targets, bool(args.refresh_patch))
 			return 0
 		layer_headers = prepare_sources(HARNESS_DIR, XP_ROOT, SRC_DIR, XP_SYMLINK_SUBTREES, CASE_ALIASES, args.clean)
+		if args.check_patches:
+			check_component_layers(HARNESS_DIR, XP_ROOT)
 	except (OSError, RuntimeError) as exc:
 		print(f"[prepare] {exc}", file=sys.stderr)
 		return 1

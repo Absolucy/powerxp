@@ -1,0 +1,384 @@
+diff --git a/shell/shell32/bbckfldr.cpp b/shell/shell32/bbckfldr.cpp
+index 6f7558fc94bcf8f0d5ebe9dcaee17b29fd4d71c9..4051bb833d59ecdada5314df761e65b2c5078ef4 100644
+--- a/shell/shell32/bbckfldr.cpp
++++ b/shell/shell32/bbckfldr.cpp
+@@ -683,7 +683,8 @@ HGLOBAL CBitBucket::BuildDestSpecs(LPIDA pida)
+     TCHAR szTemp[MAX_PATH];
+     UINT cbAlloc = sizeof(TCHAR);    // for double NULL termination
+ 
+-    for (UINT i = 0; pidl = IDA_GetIDListPtr(pida, i); i++)
++    UINT i;
++    for (i = 0; pidl = IDA_GetIDListPtr(pida, i); i++)
+     {
+         _OriginalPath(pidl, szTemp, ARRAYSIZE(szTemp));
+ 
+diff --git a/shell/shell32/contextmenu.cpp b/shell/shell32/contextmenu.cpp
+index c08abeed54f3b4125092f3f1c418bca16259ba86..ab69fdbf197678a11aea11d42700460924255ed3 100644
+--- a/shell/shell32/contextmenu.cpp
++++ b/shell/shell32/contextmenu.cpp
+@@ -740,7 +740,7 @@ HRESULT CContextMenuOnHMENU::HandleMenuMsg2(UINT uMsg, WPARAM wParam, LPARAM lPa
+ // but remove menu items with the canonical verbs
+ // given in the semicolon-separated list of canonical verbs
+ //
+-class CContextMenuWithoutVerbs : CContextMenuForwarder
++class CContextMenuWithoutVerbs : public CContextMenuForwarder
+ {
+ public:
+     STDMETHODIMP QueryContextMenu(HMENU hmenu, UINT indexMenu,UINT idCmdFirst,UINT idCmdLast,UINT uFlags);
+diff --git a/shell/shell32/contextmenu.h b/shell/shell32/contextmenu.h
+index 773ff5f10b03dc383309ca3054c0a61e3a196431..bac2956bf5d451966e6a407196cc220648fae578 100644
+--- a/shell/shell32/contextmenu.h
++++ b/shell/shell32/contextmenu.h
+@@ -18,7 +18,7 @@ HRESULT Create_ContextMenuWithoutVerbs(IUnknown* punk, LPCWSTR pszVerbList, REFI
+ // whatever functions you want to modify.  (Like QueryContextMenu - delegate then modify the results)
+ // For example, CContextMenuWithoutVerbs inherits from this class.
+ //
+-class CContextMenuForwarder : IContextMenu3, IObjectWithSite
++class CContextMenuForwarder : public IContextMenu3, public IObjectWithSite
+ {
+ public:
+     // IUnknown
+diff --git a/shell/shell32/ctrlfldr.cpp b/shell/shell32/ctrlfldr.cpp
+index a565f720c2688fead81166af793a34ed8186cde3..0b8788a0ad0ba67a33c04f75f02f520695c8e76c 100644
+--- a/shell/shell32/ctrlfldr.cpp
++++ b/shell/shell32/ctrlfldr.cpp
+@@ -2690,7 +2690,8 @@ STDMETHODIMP CControlPanelEnum::Next(ULONG celt, LPITEMIDLIST* ppidlOut, ULONG*
+ 
+         // find this module in the hamiModule list
+ 
+-        for (int i = 0; i < _cplData.cModules; i++)
++        int i;
++    for (i = 0; i < _cplData.cModules; i++)
+         {
+             pmi = (PMODULEINFO) DSA_GetItemPtr(_cplData.hamiModule, i);
+ 
+diff --git a/shell/shell32/defview.cpp b/shell/shell32/defview.cpp
+index f1d850b6b0acf614d5e4972aeda0b23112a07cbc..254f61ae6f0d09b7d1886700185f46e5fdd26872 100644
+--- a/shell/shell32/defview.cpp
++++ b/shell/shell32/defview.cpp
+@@ -5568,7 +5568,7 @@ BOOL CDefView::_IsListviewVisible()
+     return _fListViewShown;
+ }
+ 
+-inline BOOL CDefView::_IsOwnerData()
++BOOL CDefView::_IsOwnerData()
+ {
+     return _fs.fFlags & FWF_OWNERDATA;
+ }
+@@ -5636,7 +5636,8 @@ EXTERN_C TCHAR const c_szHtmlWindowsHlp[] = TEXT("windows.chm");
+ void CDefView::_UpdateListviewColors()
+ {
+     // First clear out our state
+-    for (int i = 0; i < ARRAYSIZE(_crCustomColors); i++)
++    int i;
++    for (i = 0; i < ARRAYSIZE(_crCustomColors); i++)
+         _crCustomColors[i] = CLR_MYINVALID;
+ 
+     // Then read the registry/desktop.ini
+@@ -10450,7 +10451,8 @@ BOOL CDefView::_MergeIExplorerToolbar(UINT cExtButtons)
+ 
+ int _FirstHiddenButton(TBBUTTON* ptbn, int cButtons)
+ {
+-    for (int i = 0; i < cButtons; i++)
++    int i;
++    for (i = 0; i < cButtons; i++)
+     {
+         if (ptbn[i].fsState & TBSTATE_HIDDEN)
+             break;
+@@ -10569,7 +10571,8 @@ int CDefView::_GetButtons(PTBBUTTON* ppbtn, LPINT pcButtons, LPINT pcTotalButton
+         }
+ 
+         // Fill in visible defview buttons
+-        for (int i = 0; i < cVisibleDefViewBtns; i++)
++        int i;
++    for (i = 0; i < cVisibleDefViewBtns; i++)
+         {
+             // Visible defview button block gets added at iStart
+             _CopyDefViewButton(&pbtn[i + iStart], &tbDefView[i]);
+@@ -11069,7 +11072,8 @@ STDMETHODIMP CDefView::GetView(SHELLVIEWID* pvid, ULONG uView)
+             fvm++;
+ 
+         // find fvm associated with index uView
+-        for (ULONG i = 0; fvm <= FVM_LAST && i < uView; fvm++, i++)
++        ULONG i;
++        for (i = 0; fvm <= FVM_LAST && i < uView; fvm++, i++)
+         {
+             // skip unsupported views
+             while (fvm <= FVM_LAST && !_ViewSupported(fvm))
+@@ -13652,7 +13656,8 @@ CDefView::CDefView(IShellFolder *psf, IShellFolderViewCB *psfvcb,
+     // so set it REALLY early on in the creation process
+     IUnknown_SetSite(_cCallback.GetSFVCB(), SAFECAST(this, IShellFolderView*));
+ 
+-    for (int i = 0; i < ARRAYSIZE(_crCustomColors); i++)
++    int i;
++    for (i = 0; i < ARRAYSIZE(_crCustomColors); i++)
+         _crCustomColors[i] = CLR_MYINVALID;
+ 
+     _UpdateRegFlags();
+diff --git a/shell/shell32/defviewcoldlg.cpp b/shell/shell32/defviewcoldlg.cpp
+index 9709a48f1b0c88bef176d32ef06a04ab515f3505..89688069695b528900f7a4a97bc38aa8e7f302e7 100644
+--- a/shell/shell32/defviewcoldlg.cpp
++++ b/shell/shell32/defviewcoldlg.cpp
+@@ -47,7 +47,8 @@ void CColumnDlg::_OnInitDlg()
+     UINT *pOrderInverse = (UINT *)LocalAlloc(LPTR, sizeof(*pOrderInverse) * cVisible);
+     if (pOrderInverse)
+     {
+-        for (UINT i = 0; i < cVisible; i++)
++        UINT i;
++    for (i = 0; i < cVisible; i++)
+             pOrderInverse[_pdwOrder[i]] = i;
+ 
+         _hwndLVAll = GetDlgItem(_hdlg, IDC_COL_LVALL);
+@@ -183,7 +184,8 @@ BOOL CColumnDlg::_SaveState()
+         lvi.mask = LVIF_PARAM | LVIF_STATE;
+ 
+         int cItems = ListView_GetItemCount(_hwndLVAll); 
+-        for (int i = 0; i < cItems; i++)
++        int i;
++        for (i = 0; i < cItems; i++)
+         {
+             lvi.iItem = i;
+             ListView_GetItem(_hwndLVAll, &lvi);
+diff --git a/shell/shell32/defviewlegacy.cpp b/shell/shell32/defviewlegacy.cpp
+index b59dcf6fd3b41b2a3c46e1fbf7461fa10158b261..8783330843f60c11fd05cb4c9f0f5fcd7fb480db 100644
+--- a/shell/shell32/defviewlegacy.cpp
++++ b/shell/shell32/defviewlegacy.cpp
+@@ -389,7 +389,8 @@ void CViewsList::AddIni(LPCTSTR szIniFile, LPCTSTR szPath)
+         iCurOffset = 0;
+ 
+         // Read the custom colors
+-        for (int i = 0; i < CRID_COLORCOUNT; i++)
++        int i;
++    for (i = 0; i < CRID_COLORCOUNT; i++)
+             sCustomData.crCustomColors[i] = GetPrivateProfileInt(pNextID, c_szExtViewUIRegKeys[ID_EXTVIEWCOLORSFIRST + i], CLR_MYINVALID, szIniFile);
+         
+         // Read the extended view strings
+@@ -498,7 +499,8 @@ int CViewsList::NextUnique(int nLast)
+             break;
+         }
+ 
+-        for (int nPrev=nNext-1; nPrev>=0; --nPrev)
++        int nPrev;
++    for (nPrev=nNext-1; nPrev>=0; --nPrev)
+         {
+             SFVVIEWSDATA*pPrev = GetPtr(nPrev);
+             if (pItem->idView == pPrev->idView)
+@@ -520,7 +522,8 @@ int CViewsList::NextUnique(int nLast)
+ // Note this is 1-based
+ int CViewsList::NthUnique(int nUnique)
+ {
+-    for (int nNext = -1; nUnique > 0; --nUnique)
++    int nNext;
++    for (nNext = -1; nUnique > 0; --nUnique)
+     {
+         nNext = NextUnique(nNext);
+         if (nNext < 0)
+diff --git a/shell/shell32/defviewp.h b/shell/shell32/defviewp.h
+index 6acf894474a124cf081aab6cbeb32ea34e29dee6..782b449bf25f9e2a71ba85e30b69d2e2b6253436 100644
+--- a/shell/shell32/defviewp.h
++++ b/shell/shell32/defviewp.h
+@@ -899,7 +899,7 @@ public:
+     HRESULT _SelectAndPosition(int iItem, UINT uFlags, POINT *ppt);
+     HRESULT _Exec(const GUID *pguidCmdGroup, DWORD nCmdID, DWORD nCmdexecopt, VARIANTARG *pvarargIn, VARIANTARG *pvarargOut);
+     
+-    inline BOOL _IsOwnerData();
++    BOOL _IsOwnerData();
+     BOOL _IsDesktop();
+     inline BOOL _IsCommonDialog();
+     BOOL _IsListviewVisible();
+@@ -1520,7 +1520,7 @@ public:
+     }
+ 
+     operator HKEY() const { return(_hk); }
+-    operator !() const { return(_hk==NULL); }
++    BOOL operator !() const { return(_hk==NULL); }
+ 
+     HRESULT QueryValue(LPCTSTR szSub, LPTSTR pszVal, LONG cb)
+         { return(SHRegQueryValue(_hk, szSub, pszVal, &cb)); }
+diff --git a/shell/shell32/duiinfo.h b/shell/shell32/duiinfo.h
+index 5f74572419e4f0840446bd78b28c5d4e4c6f9149..055f17640f82b4170bfc44347b67ed06b16ab9b7 100644
+--- a/shell/shell32/duiinfo.h
++++ b/shell/shell32/duiinfo.h
+@@ -35,6 +35,7 @@ public:
+     static HRESULT Register();
+ 
+     static STDMETHODIMP Create(Element** ppElement) { return Create(NULL, NULL, NULL, ppElement); }
++    ~CNameSpaceItemInfoList();
+     static STDMETHODIMP Create(CDUIView* pDUIView, Value* pvDetailsSheet,IShellItemArray *psiItemArray,
+             Element** ppElement);
+ 
+diff --git a/shell/shell32/duiview.h b/shell/shell32/duiview.h
+index de3407923f2cc312e6967c7fa4cc7f7e07890805..8f73fa04e826a089733ac71d381c40262b8ec7a6 100644
+--- a/shell/shell32/duiview.h
++++ b/shell/shell32/duiview.h
+@@ -256,3 +256,5 @@ private:
+ 
+ 
+ #endif
++
++CDUIView* Create_CDUIView(CDefView * pDefView);
+diff --git a/shell/shell32/filefldr.cpp b/shell/shell32/filefldr.cpp
+index 76741cbe6f0dd06b5b282ed2125870c4c6be2604..10d8cddffb9e4c66588f4c6db22c56275616d7f0 100644
+--- a/shell/shell32/filefldr.cpp
++++ b/shell/shell32/filefldr.cpp
+@@ -1177,7 +1177,7 @@ STDAPI_(BOOL) IsMemberOfCategory(IAssociationArray *paa, REFCATID rcatid)
+         // Construct the registry key that detects if
+         // a CLSID is a member of a CATID.
+         SHStringFromGUID(rcatid, szCATID, ARRAYSIZE(szCATID));
+-        wnsprintf(szKey, ARRAYSIZE(szKey), TEXT("CLSID\\%s\\Implemented Categories\\%s"), spsz, szCATID);
++        wnsprintf(szKey, ARRAYSIZE(szKey), TEXT("CLSID\\%s\\Implemented Categories\\%s"), (LPCTSTR)spsz, szCATID);
+ 
+         // See if it's there.
+         fRet = SHRegQueryValue(HKEY_CLASSES_ROOT, szKey, NULL, NULL) == ERROR_SUCCESS;
+@@ -3675,7 +3675,8 @@ HMENU FindMenuBySubMenuID(HMENU hmenu, UINT id, LPINT pIndex)
+     mii.fMask = MIIM_ID;
+     mii.cch = 0;        // just in case...
+ 
+-    for (int cMax = GetMenuItemCount(hmenu) - 1 ; cMax >= 0 ; cMax--)
++    int cMax;
++    for (cMax = GetMenuItemCount(hmenu) - 1 ; cMax >= 0 ; cMax--)
+     {
+         HMENU hmenuSub = GetSubMenu(hmenu, cMax);
+         if (hmenuSub && GetMenuItemInfo(hmenuSub, 0, TRUE, &mii))
+diff --git a/shell/shell32/fileicon.cpp b/shell/shell32/fileicon.cpp
+index 0ad3fd3a50581a3bf636f8ab3c7f70b5b0e4a154..3b1b60775253cf75c2fea4e791b041180b1f796e 100644
+--- a/shell/shell32/fileicon.cpp
++++ b/shell/shell32/fileicon.cpp
+@@ -92,7 +92,8 @@ EXTERN_C SHIMAGELIST g_rgshil[SHIL_COUNT] = {0};
+ BOOL _IsSHILInited()
+ {
+ #ifdef DEBUG
+-    for (int i = 0; i < ARRAYSIZE(g_rgshil); i++)
++    int i;
++    for (i = 0; i < ARRAYSIZE(g_rgshil); i++)
+     {
+         // If allocation of any one image list failed, all should be NULL.  So
+         // make sure they're either all NULL or all non-NULL.
+@@ -106,7 +107,8 @@ BOOL _IsSHILInited()
+ int _GetSHILImageCount()
+ {
+ #ifdef DEBUG
+-    for (int i = 0; i < ARRAYSIZE(g_rgshil); i++)
++    int i;
++    for (i = 0; i < ARRAYSIZE(g_rgshil); i++)
+     {
+         // If insertion of an image into one image list failed, insertion of an
+         // image into all image lists should have failed.  So make sure the image
+@@ -211,7 +213,8 @@ STDAPI_(BOOL) FileIconInit(BOOL fRestoreCache)
+ 
+     SIZE rgsize[ARRAYSIZE(g_rgshil)];
+ 
+-    for (int i = 0; i < ARRAYSIZE(g_rgshil); i++)
++    int i;
++    for (i = 0; i < ARRAYSIZE(g_rgshil); i++)
+     {
+         c_rgSizeCB[i](&rgsize[i]);
+     }
+@@ -269,7 +272,8 @@ STDAPI_(BOOL) FileIconInit(BOOL fRestoreCache)
+             fRestoreCache = TRUE;
+         }
+ 
+-        for (int i = 0; i < ARRAYSIZE(g_rgshil); i++)
++        int i;
++    for (i = 0; i < ARRAYSIZE(g_rgshil); i++)
+         {
+             g_rgshil[i].size.cx = rgsize[i].cx;
+             g_rgshil[i].size.cy = rgsize[i].cy;
+@@ -322,7 +326,8 @@ void _ShellImageListTerm()
+ {
+     ASSERTCRITICAL;
+ 
+-    for (int i = 0; i < ARRAYSIZE(g_rgshil); i++)
++    int i;
++    for (i = 0; i < ARRAYSIZE(g_rgshil); i++)
+     {
+         if (g_rgshil[i].himl)
+         {
+@@ -366,7 +371,8 @@ BOOL _ShellImageListInit(UINT flags, BOOL fRestore)
+     }
+ 
+     BOOL fFailedAlloc = FALSE;
+-    for (int i = 0; i < ARRAYSIZE(g_rgshil); i++)
++    int i;
++    for (i = 0; i < ARRAYSIZE(g_rgshil); i++)
+     {
+         if (g_rgshil[i].himl == NULL)
+         {
+@@ -550,7 +556,8 @@ void WINAPI Shell_SysColorChange(void)
+     COLORREF clrWindow = GetSysColor(COLOR_WINDOW);
+ 
+     ENTERCRITICAL;
+-    for (int i = 0; i < ARRAYSIZE(g_rgshil); i++)
++    int i;
++    for (i = 0; i < ARRAYSIZE(g_rgshil); i++)
+     {
+         ImageList_SetBkColor(g_rgshil[i].himl, clrWindow);
+     }
+@@ -1113,7 +1120,8 @@ STDAPI_(void) FixPlusIcons()
+         { &CLSID_Briefcase,         NULL },
+     };
+ 
+-    for (int i = 0; i < ARRAYSIZE(c_rgCLSID); i++)
++    int i;
++    for (i = 0; i < ARRAYSIZE(c_rgCLSID); i++)
+     {
+         TCHAR szCLSID[64], szRegPath[128], szBuf[MAX_PATH];
+         LONG cb = sizeof(szBuf);
+diff --git a/shell/shell32/filetbl.cpp b/shell/shell32/filetbl.cpp
+index c38d195d91b5df0594b02b98f7b2dd851f968a06..f1adb1e96869e752b8b924974c3251263b8fd475 100644
+--- a/shell/shell32/filetbl.cpp
++++ b/shell/shell32/filetbl.cpp
+@@ -770,7 +770,8 @@ STDAPI_(BOOL) IconCacheSave()
+                         ich.dwFreeEntryCount = g_dwFreeEntryCount;
+                         ich.cImageLists = ARRAYSIZE(g_rgshil);
+ 
+-                        for (int i = 0; i < ARRAYSIZE(g_rgshil); i++)
++                        int i;
++    for (i = 0; i < ARRAYSIZE(g_rgshil); i++)
+                         {
+                             ImageList_GetIconSize(g_rgshil[i].himl, (int*)&ich.rgsize[i].cx, (int*)&ich.rgsize[i].cy);
+                         }
+@@ -927,7 +928,8 @@ BOOL _IconIndexInOverlayManager(int iILIndex)
+ BOOL _ReadImageLists(IStream *pstrm, HIMAGELIST rghiml[SHIL_COUNT], SIZE rgsize[SHIL_COUNT])
+ {
+     BOOL fSuccess = TRUE;
+-    for (int i = 0; fSuccess && i < ARRAYSIZE(g_rgshil); i++)
++    int i;
++    for (i = 0; fSuccess && i < ARRAYSIZE(g_rgshil); i++)
+     {
+         rghiml[i] = ImageList_Read(pstrm);
+         if (rghiml[i])
+@@ -1041,7 +1043,8 @@ void _SetNewGlobals(const IC_HEAD *pich, CDSA<LOCATION_ENTRY> *pdsaTemp, HIMAGEL
+     }
+     g_pdsaLocationEntries = pdsaTemp;
+ 
+-    for (int i = 0; i < ARRAYSIZE(g_rgshil); i++)
++    int i;
++    for (i = 0; i < ARRAYSIZE(g_rgshil); i++)
+     {
+         if (g_rgshil[i].himl)
+             ImageList_Destroy(g_rgshil[i].himl);
+diff --git a/shell/shell32/viewstate.cpp b/shell/shell32/viewstate.cpp
+index e0e6d3a2c2d1c7ba5f15a6c637ea0448256b84c2..d577f54718f91dba73bb8dcc12d5d874db82e79c 100644
+--- a/shell/shell32/viewstate.cpp
++++ b/shell/shell32/viewstate.cpp
+@@ -145,7 +145,8 @@ BOOL CViewState::SyncPositions(CDefView* pdv)
+ 
+         HDSA hdsaPositionlessItems = NULL;
+         int iCount = ListView_GetItemCount(pdv->_hwndListview);
+-        for (int i = 0; i < iCount; i++)
++        int i;
++    for (i = 0; i < iCount; i++)
+         {
+             LPCITEMIDLIST pidl = pdv->_GetPIDL(i);
+ 
+@@ -409,7 +410,8 @@ HRESULT CViewState::InitializeColumns(CDefView* pdv)
+     if (!_hdsaColumns)
+         return E_OUTOFMEMORY;
+ 
+-    for (UINT iReal = 0; ; iReal++)
++    UINT iReal;
++    for (iReal = 0; ; iReal++)
+     {
+         DETAILSINFO di = {0};
+         di.fmt  = LVCFMT_LEFT;

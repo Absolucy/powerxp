@@ -9,7 +9,7 @@ PowerXP boots directly from a hybrid APM+MBR USB stick image (`out/xp_usb.img`, 
 - [Current Status](#current-status)
 - [Prerequisites](#prerequisites)
 - [Repository Layout](#repository-layout)
-- [Kernel Sources](#kernel-sources)
+- [Patches and Overlays](#patches-and-overlays)
 - [Build Order](#build-order)
 - [Booting and Testing](#booting-and-testing)
 - [Known Limitations](#known-limitations)
@@ -41,8 +41,10 @@ The build scripts currently reference local paths at the top of each script (`XP
 | :--- | :--- |
 | Custom LLVM/Clang/LLD for `powerpcle-pc-windows-msvc` | Compiles C, C++, and PowerPC NT assembly, archives native PowerPC long-form COFF import libraries, and links PE/COFF binaries (expected under `/opt/llvm-ppc-nt/bin`) |
 | Windows XP SP1 (`nt5src`) source tree | Upstream NT 5.1 sources compiled out-of-tree (`XP_ROOT`) |
-| Git | Apply kernel patches and prepare isolated copies for editing. The XP source tree can be a plain directory. |
+| Git | Apply source patches and prepare isolated copies for editing. The XP source tree can be a plain directory. |
 | Windows NT 4.0 (`winnt4`) source tree | Reference PowerPC NT4 sources used for PowerPC-specific kernel/user-mode ports (`NT4_ROOT`) |
+| ReactOS sources and Wine development tools | Selected user-mode DLLs and applications use ReactOS sources, headers and `widl`. Set the external source roots in `tools/sources.py` to match the builders. |
+| mbedTLS 3.6.8 | The TLS builder expects its source tree under `ie/tls/third_party/mbedtls-3.6.8/`. |
 | Mac99 ARC firmware ISO and driver sources (`maciNTosh`) | Provides `arcloader_unin`/`arcunin` boot ISO for USB image assembly and Mac99 driver sources (`macfb`, `r128`, `macusb`, `macide`, `macsnd`) |
 | Python 3, Ninja, Wine, `mtools`, `xorriso`, `hfsutils` (`hformat`/`hmount`/`hcopy`/`humount`), `dosfstools` (`mkfs.fat`) | Build orchestration, resource/IDL compilation (`rc.exe` / `midl.exe` under Wine), and hybrid HFS+FAT16 image creation |
 | `qemu-system-ppc-nt` | Little-endian PowerPC Mac99 QEMU build for local testing |
@@ -55,8 +57,8 @@ The build scripts currently reference local paths at the top of each script (`XP
 | Directory | Contents |
 | :--- | :--- |
 | `build.py`, `tools/` | Prepare the XP source tree, generate offsets and syscall stubs, and build the kernel, HAL, bootvid and kdcom |
-| `overlays/common/`, `overlays/kernel/` | PowerPC SDK headers and kernel/RTL sources, laid out relative to `XP_ROOT` |
-| `patches/common/`, `patches/kernel/` | Ordered Git diffs for shared XP headers and kernel sources |
+| `overlays/<layer>/` | New sources, headers, resources and templates for the kernel and individual components |
+| `patches/<layer>/` | Ordered Git diffs against the original source trees or prepared SDK headers |
 | `hal_mac99/`, `bootvid/`, `kdcom/` | Mac99 HAL, linear framebuffer boot video driver, and serial kernel debugger transport |
 | `crt/`, `osloader/`, `drivers/`, `video/` | Kernel CRT (`libcntpr.lib`), ARC `osloader.exe`, boot/USB/IDE drivers, and display drivers |
 | `usermode/`, `win32/`, `win32k/`, `win32gui/` | `ntdll.dll`, `smss.exe`, `csrsrv`/`csrss`/`basesrv`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll` |
@@ -69,14 +71,25 @@ The build scripts currently reference local paths at the top of each script (`XP
 | `ie/` | Internet Explorer 6 (`iexplore`, `mshtml`, `mshtmled`, `wininet`, `urlmon`, `mlang`, `msls31`, `version`, `schannel`/`wintrust`, `imgutil`/`pngfilt`, `inetcpl`), `jscript.dll`, `vbscript.dll`, `msxml3.dll`, and `usp10.dll` |
 | `assets/`, `qemu_boot/` | Fonts, NLS tables, registry hive generator (`mk_system_hive.py`), disk/USB image builders, and QEMU runner |
 
-## Kernel Sources
+## Patches and Overlays
 
 Run `python3 -P build.py` to prepare `out/src/` without compiling. The kernel build also runs this step automatically. The reference tree for the patches is `nt5src` at `edefc1a0082f675565585321c58da562387f760d`, under `Source/XPSP1/NT`.
 
-The harness starts with links to the XP subtrees. It applies `overlays/common/`, then `patches/common/*.patch`, then `overlays/kernel/` and `patches/kernel/*.patch`. Patch filenames sort lexically within each layer. Git checks the context against private copies before the harness updates `out/src/`. Unchanged patched files keep their timestamps. Adding or removing a path rebuilds the links and invalidates the kernel objects.
+The harness starts with links to the XP subtrees. It applies `overlays/common/`, then `patches/common/*.patch`, then `overlays/kernel/` and `patches/kernel/*.patch`. Patch filenames sort lexically within each layer. Git checks the context against private copies before the harness updates `out/src/`. If the entire input of a patch already matches its full Git result hashes, the helper reverses it in scratch before replay. This accommodates XP trees that already have the Theme UI type fixes. Unchanged patched files keep their timestamps on incremental runs. Adding or removing a path rebuilds the links and invalidates the kernel objects.
 
-- For a new file, edit the corresponding path in `overlays/` directly. For example, [ctxswap.s](overlays/kernel/base/ntos/ke/ppc/ctxswap.s) appears at `out/src/base/ntos/ke/ppc/ctxswap.s`. Add new compilation units to the appropriate `sources` list.
-- For a full replacement of an existing XP or earlier layer file, list its XP-relative path in `overlays/common.replacements` or `overlays/kernel.replacements`, one path per line. The harness rejects unlisted collisions and unused entries.
+Each component builder stages the layers it uses. For example, `rpcrt4` and `ole32` share the SDK changes in `com-headers`. The `win32k` and `win32gui` builds share the `win32-gdi` changes without modifying the kernel's copy of `ntdef.h`. Build outputs under `out/components/` and component-local `overlay/`, `gen/`, `inc/` and `patched/` directories can include symlinks. Edit the source overlays or use the patch editor below.
+
+| Path in a patch | Input |
+| :--- | :--- |
+| `base/...`, `public/...`, `shell/...` and other unprefixed paths | Original file under `XP_ROOT` |
+| `@prepared/...` | File in `out/src/` after the common and kernel layers |
+| `@reactos/...` | File in the ReactOS source checkout |
+| `@macintosh/...` | Driver source in the maciNTosh checkout |
+
+Run `python3 -P build.py --check-patches` to prepare the kernel inputs and replay every other layer in temporary directories. This checks Git patch context and overlay collisions without compiling or changing component outputs.
+
+- For a new file, edit the corresponding path in `overlays/` directly. For example, [ctxswap.s](overlays/kernel/base/ntos/ke/ppc/ctxswap.s) appears at `out/src/base/ntos/ke/ppc/ctxswap.s`. Add new compilation units to the appropriate `sources` list or component builder. For component-specific files, use the paths that the builder passes to Clang, MIDL or the resource compiler.
+- For a full replacement of an existing XP or earlier layer file, list its XP-relative path in `overlays/<layer>.replacements`, one path per line. The harness rejects unlisted collisions and unused entries.
 - For changes to existing sources, edit a patch as shown below. Treat `out/src/` as read-only because many entries are links to the original tree.
 
 ### Edit a patch
@@ -93,13 +106,24 @@ python3 -P build.py --link
 
 For a new patch, give `--edit-patch` a new filename and the XP-relative paths to include, for example `python3 -P build.py --edit-patch patches/kernel/11-scheduler.patch base/ntos/ke/thredsup.c`. Use the same filename with `--refresh-patch` after editing.
 
-Refresh preserves the patch description and checks the entire series before replacing the diff. Continue editing in the same directory and refresh again as needed. Move the edit directory aside for a fresh checkout. The normal build reads the saved patches. `--clean` rebuilds `out/src/` and leaves `out/edit/` alone.
+Use the same commands on component patches. The following example edits only the RichEdit layer.
+
+```bash
+python3 -P build.py --edit-patch patches/richedit/01-clang-cxx.patch
+git -C out/edit/richedit/01-clang-cxx diff
+python3 -P build.py --refresh-patch patches/richedit/01-clang-cxx.patch
+python3 -P richedit/build_richedit.py
+```
+
+Refresh preserves the patch description and checks the selected series before replacing the diff. Continue editing in the same directory and refresh again as needed. Move the edit directory aside for a fresh checkout. The normal build reads the saved patches. `--clean` rebuilds `out/src/` and leaves `out/edit/` alone.
+
+Keep sources generated from IDL, PDL, message tables and lists of ABI entry points in the build pipeline. For example, the RPC builder uses the assembly templates in [overlays/rpcrt4/ppc](overlays/rpcrt4/ppc) to emit the forwarding and stubless thunks. Generated MIDL C stubs and MSHTML PDL output still need compiler-specific processing after generation.
 
 Run `python3 -P -m unittest discover -s tests` to test source preparation and patch editing with temporary fixtures.
 
 ## Build Order
 
-Run the component builders in dependency order from the repository root. Every script writes its final binaries into `out/` and import libraries into `out/lib/`.
+Run the component builders in dependency order from the repository root. Final binaries go into `out/` and import libraries into `out/lib/`. Component builds use generated headers and import libraries from the earlier steps.
 
 ### 1. Kernel, CRT, Bootloader, and Drivers
 
@@ -131,33 +155,25 @@ python3 -P oleaut32/build_oleaut32.py
 python3 -P sxs/build_sxs.py
 ```
 
-### 3. Theming, Common Controls, and Explorer Shell
+### 3. Common Controls, Shell and Browser Dependencies
+
+Stage shared ATL headers before building their consumers. BrowseUI and SHDOCVW import Shell32, which in turn needs their private import libraries. Generate the libraries first and link the two DLLs after WinINet, URLMON and MSHTML are available.
 
 ```bash
+python3 -P shell32/build_shell32.py --stage-only
 python3 -P uxtheme/build_uxtheme.py
 python3 -P luna/build_luna.py
 python3 -P comctl32/build_comctl32.py
-python3 -P comctl32_v6/build_comctl32_v6.py
-python3 -P shlwapi/build_shlwapi.py
 python3 -P comdlg32/build_comdlg32.py
+python3 -P shlwapi/build_shlwapi.py
+python3 -P comctl32_v6/build_comctl32_v6.py
+python3 -P browseui/build_browseui.py --implibs-only
 python3 -P shell32/build_shell32.py
-python3 -P shdocvw/build_shdocvw.py
-python3 -P browseui/build_browseui.py
-python3 -P explorer/build_explorer.py
 python3 -P winlogon/build_winlogon.py
-```
-
-### 4. Applications and Control Panel Applets
-
-```bash
-python3 -P apps/build_apps.py
-python3 -P apps/build_regedit.py
-python3 -P apps/build_taskmgr.py
-python3 -P apps/build_classic_pack.py
-python3 -P apps/build_cpls.py
 python3 -P net/build_net_drivers.py
 python3 -P net/build_net_usermode.py
 python3 -P net/build_net_tools.py
+python3 -P net/build_w32time.py
 python3 -P ie/build_ie_base.py
 python3 -P ie/build_usp10.py
 python3 -P ie/build_mlang.py
@@ -166,6 +182,14 @@ python3 -P ie/build_wininet.py
 python3 -P ie/build_urlmon.py
 python3 -P ie/build_imgfilt.py
 python3 -P ie/build_mshtml.py
+python3 -P browseui/build_browseui.py
+python3 -P shdocvw/build_shdocvw.py
+python3 -P explorer/build_explorer.py
+```
+
+### 4. Applications and Control Panel Applets
+
+```bash
 python3 -P ie/build_mshtmled.py
 python3 -P ie/build_jscript.py
 python3 -P ie/build_vbscript.py
@@ -175,6 +199,11 @@ python3 -P ie/build_iexplore.py
 python3 -P richedit/build_richedit.py
 python3 -P gdiplus/build_gdiplus.py
 python3 -P shimgvw/build_shimgvw.py
+python3 -P apps/build_apps.py
+python3 -P apps/build_regedit.py
+python3 -P apps/build_taskmgr.py
+python3 -P apps/build_classic_pack.py
+python3 -P apps/build_cpls.py
 python3 -P apps/build_wordpad.py
 python3 -P apps/build_mspaint.py
 ```
@@ -192,6 +221,14 @@ python3 -P qemu_boot/build_disk.py --profile gui out/xp_disk.img
 ## Booting and Testing
 
 ### QEMU (Mac99)
+
+For a Win32 smoke test, build the `win32-base` disk and check the serial log for the probe's memory, thread and timer results. The runner uses `out/arc_boot.img` by default.
+
+```bash
+python3 -P qemu_boot/build_disk.py --profile win32-base out/win32-test.img
+python3 -P qemu_boot/boot_qemu.py out/win32-test.img --no-net --seconds 45 --case-dir /tmp/powerxp-win32
+grep win32probe /tmp/powerxp-win32/serial.log
+```
 
 Rebuild the USB image after linking the kernel. With `out/arc_boot.img` available and no saved ARC boot entries, the headless runner can select `Start Windows NT Setup` at the six-second mark. ARC finds `\xp\osloader.exe` on the USB volume. The loader defaults to a RAM disk when there is enough memory. Allow time to copy the volume before checking the screenshots in `/tmp/nt5_qemu/`.
 

@@ -10,7 +10,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from ie_common import (
+	stage_support,
+	publish,
 	BASE_DEFINES,
 	C_ONLY_FLAGS,
 	CLANG,
@@ -29,15 +33,13 @@ from ie_common import (
 	stage_ci_headers,
 	standard_sdk_includes,
 	verify_imports,
-	win_path,
 	write_if_changed,
 )
 
 MOD_DIR = IE_DIR / "inetcpl"
 OBJ_DIR = MOD_DIR / "obj"
 GEN_DIR = MOD_DIR / "gen"
-INC_DIR = MOD_DIR / "inc"
-PATCHED_DIR = MOD_DIR / "patched"
+INC_DIR = GEN_DIR / "inc"
 
 SHELL_ROOT = XP_ROOT / "shell"
 INETCPL_SRC = SHELL_ROOT / "cpls/inetcpl"
@@ -69,53 +71,9 @@ CPP_SOURCES = [
 	"util.cpp",
 ]
 
-MANIFEST_XML = (
-	'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
-	'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\r\n'
-	'<assemblyIdentity\r\n'
-	'    name="Microsoft.Windows.Shell.inetcpl"\r\n'
-	'    processorArchitecture="ppc"\r\n'
-	'    version="5.1.0.0"\r\n'
-	'    type="win32"/>\r\n'
-	'<description>Internet Options</description>\r\n'
-	'<dependency>\r\n'
-	'    <dependentAssembly>\r\n'
-	'        <assemblyIdentity\r\n'
-	'            type="win32"\r\n'
-	'            name="Microsoft.Windows.Common-Controls"\r\n'
-	'            version="6.0.0.0"\r\n'
-	'            processorArchitecture="ppc"\r\n'
-	'            publicKeyToken="6595b64144ccf1df"\r\n'
-	'            language="*"\r\n'
-	'        />\r\n'
-	'    </dependentAssembly>\r\n'
-	'</dependency>\r\n'
-	'</assembly>\r\n'
-)
-
-STUBS_C = """\
-#include <windows.h>
-
-/* advpack.dll is delay-loaded in inetcpl only for DllInstall (RegInstall). */
-HRESULT WINAPI RegInstall(HMODULE hm, LPCSTR pszSection, const void *pstTable) {
-	(void)hm;
-	(void)pszSection;
-	(void)pstTable;
-	return E_NOTIMPL;
-}
-"""
-
-GUIDS_C = """\
-#include <windows.h>
-#include <initguid.h>
-#include "pdlgguid.h"
-"""
-
-
 def stage_sources() -> dict[str, Path]:
 	INC_DIR.mkdir(parents=True, exist_ok=True)
 	GEN_DIR.mkdir(parents=True, exist_ok=True)
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
 
 	stage_ci_headers(
 		[INETCPL_SRC],
@@ -134,43 +92,15 @@ def stage_sources() -> dict[str, Path]:
 	if not inf_dst.exists():
 		shutil.copy2(INETCPL_SRC / "selfreg.inx", inf_dst)
 
-	write_if_changed(GEN_DIR / "inetcpl.manifest", MANIFEST_XML)
-	write_if_changed(GEN_DIR / "inetcpl_stubs.c", STUBS_C)
-	write_if_changed(GEN_DIR / "inetcpl_guids.c", GUIDS_C)
-
-	# Strip MSVC6 default arguments on function-pointer typedefs in cleanoc.h.
-	cleanoc = (XP_ROOT / "public/internal/shell/inc/cleanoc.h").read_text(errors="replace")
-	for old, new in [
-		("typedef LONG (WINAPI *FINDFIRSTCONTROL)(\n                     HANDLE& hFindHandle,\n                     HANDLE& hControlHandle, \n                     LPCTSTR lpszCachePath = NULL\n                     );",
-		 "typedef LONG (WINAPI *FINDFIRSTCONTROL)(\n                     HANDLE& hFindHandle,\n                     HANDLE& hControlHandle, \n                     LPCTSTR lpszCachePath\n                     );"),
-		("typedef LONG (WINAPI *GETCONTROLDEPENDENTFILE)(\n             int iFile,\n             HANDLE hControlHandle,\n             LPTSTR lpszFile,\n             LPDWORD lpdwSize,\n             BOOL bToUpper = FALSE\n             );",
-		 "typedef LONG (WINAPI *GETCONTROLDEPENDENTFILE)(\n             int iFile,\n             HANDLE hControlHandle,\n             LPTSTR lpszFile,\n             LPDWORD lpdwSize,\n             BOOL bToUpper\n             );"),
-		("typedef HRESULT (WINAPI *REMOVECONTROLBYHANDLE)(\n             HANDLE hControlHandle,\n             BOOL bForceRemove = FALSE\n             );",
-		 "typedef HRESULT (WINAPI *REMOVECONTROLBYHANDLE)(\n             HANDLE hControlHandle,\n             BOOL bForceRemove\n             );"),
-		("typedef HRESULT (WINAPI *REMOVECONTROLBYNAME)(\n             LPCTSTR lpszFile,\n             LPCTSTR lpszCLSID,\n             LPCTSTR lpszTypeLibID,\n             BOOL bForceRemove = FALSE,\n             DWORD dwIsDistUnit = FALSE\n             );",
-		 "typedef HRESULT (WINAPI *REMOVECONTROLBYNAME)(\n             LPCTSTR lpszFile,\n             LPCTSTR lpszCLSID,\n             LPCTSTR lpszTypeLibID,\n             BOOL bForceRemove,\n             DWORD dwIsDistUnit\n             );"),
-		("typedef HRESULT (WINAPI *SWEEPCONTROLSBYLASTACCESSDATE)(\n                              SYSTEMTIME *pLastAccessTime = NULL,\n                              PFNDOBEFOREREMOVAL pfnDoBefore = NULL,\n                              PFNDOAFTERREMOVAL pfnDoAfter = NULL,\n                              DWORD dwSizeLimit = 0\n                              );",
-		 "typedef HRESULT (WINAPI *SWEEPCONTROLSBYLASTACCESSDATE)(\n                              SYSTEMTIME *pLastAccessTime,\n                              PFNDOBEFOREREMOVAL pfnDoBefore,\n                              PFNDOAFTERREMOVAL pfnDoAfter,\n                              DWORD dwSizeLimit\n                              );"),
-	]:
-		cleanoc = cleanoc.replace("\r\n", "\n")
-		assert old in cleanoc, f"cleanoc.h patch target not found: {old[:60]!r}"
-		cleanoc = cleanoc.replace(old, new)
-	write_if_changed(INC_DIR / "cleanoc.h", cleanoc)
-
-	# connectn.cpp guards WS_EX_LAYOUTRTL with an #error when winuser.h already defines it.
-	connectn = (INETCPL_SRC / "connectn.cpp").read_text(errors="replace").replace("\r\n", "\n")
-	old_err = '#error "WS_EX_LAYOUTRTL is already defined in winuser.h"'
-	assert old_err in connectn
-	connectn = connectn.replace(old_err, "/* already defined in winuser.h */")
-	connectn_out = PATCHED_DIR / "connectn.cpp"
-	write_if_changed(connectn_out, connectn)
-
-	return {"connectn.cpp": connectn_out}
+	sources = stage_support("inetcpl", GEN_DIR)
+	publish(sources / "public/internal/shell/inc/cleanoc.h", INC_DIR / "cleanoc.h")
+	publish(sources / "shell/cpls/inetcpl/inetcpl.rc", GEN_DIR / "inetcpl.rc")
+	return {"connectn.cpp": sources / "shell/cpls/inetcpl/connectn.cpp"}
 
 
 def build(clean: bool = False, jobs: int = 8) -> None:
 	if clean:
-		for d in (OBJ_DIR, GEN_DIR, INC_DIR, PATCHED_DIR):
+		for d in (OBJ_DIR, GEN_DIR):
 			if d.exists():
 				shutil.rmtree(d)
 
@@ -282,20 +212,13 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 	]
 
 	res_cpl = OBJ_DIR / "inetcpl.res"
-	if not res_cpl.exists():
-		rc_lines = []
-		for line in (INETCPL_SRC / "inetcpl.rc").read_text(errors="replace").splitlines():
-			s = line.strip()
-			if s.lower().startswith("rcinclude "):
-				rc_lines.append(f'#include "{s.split(None, 1)[1].strip()}"')
-			else:
-				rc_lines.append(line)
-		mpath = win_path(GEN_DIR / "inetcpl.manifest").replace("\\", "\\\\")
-		rc_lines.append(f'123 24 "{mpath}"')
-		wrap_rc = GEN_DIR / "inetcpl_wrap.rc"
-		write_if_changed(wrap_rc, "\n".join(rc_lines) + "\n")
+	rc_src = GEN_DIR / "inetcpl.rc"
+	if not res_cpl.exists() or any(
+		src.stat().st_mtime_ns > res_cpl.stat().st_mtime_ns
+		for src in (rc_src, GEN_DIR / "inetcpl.manifest")
+	):
 		print("[rc] inetcpl.rc -> inetcpl.res")
-		compile_rc(wrap_rc, res_cpl, rc_incs, rc_defs, cwd=INETCPL_SRC)
+		compile_rc(rc_src, res_cpl, rc_incs, rc_defs, cwd=INETCPL_SRC)
 
 	res_lc = OBJ_DIR / "inetcplc.res"
 	if not res_lc.exists():

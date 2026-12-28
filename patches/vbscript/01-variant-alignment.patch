@@ -1,0 +1,47 @@
+Use eight-byte alignment when allocating and growing the VBScript pool. Allow CreateObject when the host lacks IServiceProvider.
+
+diff --git a/@reactos/dll/win32/vbscript/global.c b/@reactos/dll/win32/vbscript/global.c
+index ba8f4f23490e931fbbdfe986bf31cc40c69156ef..efed2049f79ff1f176453bbaed34f25ef0c0e71c 100644
+--- a/@reactos/dll/win32/vbscript/global.c
++++ b/@reactos/dll/win32/vbscript/global.c
+@@ -501,7 +501,7 @@ static HRESULT set_object_site(script_ctx_t *ctx, IUnknown *obj)
+         IUnknown_Release(ax_site);
+     }
+     else
+-        hres = E_OUTOFMEMORY;
++        hres = S_OK;
+     IObjectWithSite_Release(obj_site);
+     return hres;
+ }
+diff --git a/@reactos/dll/win32/vbscript/vbscript_main.c b/@reactos/dll/win32/vbscript/vbscript_main.c
+index fe63c7660a72797215a8adee5b3f13b0f7e9eace..5f54b82047e60eed94113fdc742852bc6976eede 100644
+--- a/@reactos/dll/win32/vbscript/vbscript_main.c
++++ b/@reactos/dll/win32/vbscript/vbscript_main.c
+@@ -62,7 +62,7 @@ void *heap_pool_alloc(heap_pool_t *heap, size_t size)
+     struct list *list;
+     void *tmp;
+ 
+-    size = (size+3)&~3;
++    size = (size+7)&~7;
+ 
+     if(!heap->block_cnt) {
+         if(!heap->blocks) {
+@@ -116,10 +116,14 @@ void *heap_pool_grow(heap_pool_t *heap, void *mem, DWORD size, DWORD inc)
+ {
+     void *ret;
+ 
+-    if(mem == (BYTE*)heap->blocks[heap->last_block] + heap->offset-size
+-            && heap->offset+inc < block_size(heap->last_block)) {
+-        heap->offset += inc;
+-        return mem;
++    {
++        DWORD aligned_size = (size + 7) & ~7u;
++        DWORD aligned_inc = ((size + inc + 7) & ~7u) - aligned_size;
++        if(mem == (BYTE*)heap->blocks[heap->last_block] + heap->offset - aligned_size
++                && heap->offset + aligned_inc <= block_size(heap->last_block)) {
++            heap->offset += aligned_inc;
++            return mem;
++        }
+     }
+ 
+     ret = heap_pool_alloc(heap, size+inc);

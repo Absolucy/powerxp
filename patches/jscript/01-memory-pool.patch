@@ -1,0 +1,24 @@
+Align JScript pool allocations to eight bytes for PowerPC.
+
+diff --git a/@reactos/dll/win32/jscript/jsutils.c b/@reactos/dll/win32/jscript/jsutils.c
+index 74ffe44c7543624eb0b8f793e39fef8f784f2967..3cf1a542c3667dcf364fc6361e32d89a19cf8122 100644
+--- a/@reactos/dll/win32/jscript/jsutils.c
++++ b/@reactos/dll/win32/jscript/jsutils.c
+@@ -89,10 +89,13 @@ void *heap_pool_alloc(heap_pool_t *heap, DWORD size)
+         heap->block_cnt = 1;
+     }
+ 
+-    if(heap->offset + size <= block_size(heap->last_block)) {
+-        tmp = ((BYTE*)heap->blocks[heap->last_block])+heap->offset;
+-        heap->offset += size;
+-        return tmp;
++    {
++        DWORD aligned_off = (heap->offset + 7) & ~7u;
++        if(aligned_off + size <= block_size(heap->last_block)) {
++            tmp = ((BYTE*)heap->blocks[heap->last_block]) + aligned_off;
++            heap->offset = aligned_off + size;
++            return tmp;
++        }
+     }
+ 
+     if(size <= block_size(heap->last_block+1)) {

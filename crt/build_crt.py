@@ -11,6 +11,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import stage_component
+
 CRT_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = CRT_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -19,7 +22,8 @@ GEN_DIR = OUT_DIR / "gen"
 OBJ_DIR = CRT_DIR / "obj"
 OUT_LIB = OUT_DIR / "lib" / "libcntpr.lib"
 
-NT5_CRTS = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT/base/crts")
+XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
+NT5_CRTS = XP_ROOT / "base/crts"
 CRTW32 = NT5_CRTS / "crtw32"
 FPW32 = NT5_CRTS / "fpw32"
 
@@ -342,41 +346,6 @@ def inc_flags(dirs: list[Path]) -> list[str]:
 	return [f"-I{d}" for d in dirs]
 
 
-def stage_patched(src: Path, replacements: list[tuple[str, str]]) -> Path:
-	"""Write a minimally Clang-adapted copy under crt/obj/patched/ without touching nt5src."""
-	dst = OBJ_DIR / "patched" / src.parent.name / src.name
-	text = src.read_text(errors="replace")
-	for old, new in replacements:
-		if old not in text:
-			raise RuntimeError(f"Expected snippet not found in {src}: {old!r}")
-		text = text.replace(old, new)
-	dst.parent.mkdir(parents=True, exist_ok=True)
-	if not dst.exists() or dst.read_text(errors="replace") != text:
-		dst.write_text(text)
-	return dst
-
-
-PATCHED_FILES: dict[tuple[str, str], list[tuple[str, str]]] = {
-	("stdio", "fgetwc.c"): [
-		(
-			"return *((wchar_t *)(stream->_ptr))++;",
-			"{ wchar_t _wc = *(wchar_t *)stream->_ptr; stream->_ptr += sizeof(wchar_t); return _wc; }",
-		),
-	],
-	("stdio", "fputwc.c"): [
-		(
-			"return (wint_t) (0xffff & (*((wchar_t *)(str->_ptr))++ = (wchar_t)ch));",
-			"{ *(wchar_t *)str->_ptr = (wchar_t)ch; str->_ptr += sizeof(wchar_t); return (wint_t)(0xffff & ch); }",
-		),
-	],
-	("misc", "makepath.c"): [
-		("_TSCHAR", "char"),
-	],
-	("misc", "splitpat.c"): [
-		("_TSCHAR", "char"),
-	],
-}
-
 NO_MS_BUILTIN_FILES = {
 	("misc", "rotl.c"),
 	("misc", "rotr.c"),
@@ -385,6 +354,7 @@ NO_MS_BUILTIN_FILES = {
 
 def build_jobs() -> list[tuple[Path, Path, list[str]]]:
 	jobs: list[tuple[Path, Path, list[str]]] = []
+	patched = stage_component(BUILD_ROOT, XP_ROOT, "crt") / "base/crts/crtw32"
 
 	crtw32_incs = [CRT_DIR / "inc", CRTW32 / "h"] + KERNEL_INCLUDES
 	fpw32_incs = [CRT_DIR / "inc", FPW32 / "include", FPW32 / "inc", CRTW32 / "h"] + KERNEL_INCLUDES
@@ -393,10 +363,10 @@ def build_jobs() -> list[tuple[Path, Path, list[str]]]:
 	def add_crtw32(group: str, files: list[str], extra: list[str] | None = None) -> None:
 		base_flags = COMMON_C_FLAGS + CRTW32_DEFINES + (extra or []) + inc_flags(crtw32_incs + [CRTW32 / group])
 		for fname in files:
-			src = CRTW32 / group / fname
+			src = patched / group / fname
+			if not src.is_file():
+				src = CRTW32 / group / fname
 			flags = base_flags
-			if (group, fname) in PATCHED_FILES:
-				src = stage_patched(src, PATCHED_FILES[(group, fname)])
 			if (group, fname) in NO_MS_BUILTIN_FILES:
 				flags = base_flags + ["-fno-ms-extensions", "-fno-ms-compatibility", "-D__int64=long long"]
 			obj = OBJ_DIR / group / f"{Path(fname).stem}.obj"

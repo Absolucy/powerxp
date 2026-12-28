@@ -12,6 +12,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shell32"))
+from shell_inputs import stage_shell_inputs
+
 MOD_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = MOD_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -103,6 +107,8 @@ def qflags(flags: list[str]) -> str:
 
 def write_if_changed(path: Path, text: str) -> None:
 	path.parent.mkdir(parents=True, exist_ok=True)
+	if path.is_symlink():
+		path.unlink()
 	if path.exists() and path.read_text(errors="replace") == text:
 		return
 	path.write_text(text)
@@ -205,7 +211,7 @@ def preprocess_def(src: Path, dst: Path, extra_defs: list[str]) -> None:
 	write_if_changed(dst, "\n".join(lines) + "\n")
 
 
-def stage_headers() -> None:
+def stage_headers() -> dict[Path, Path]:
 	INC_DIR.mkdir(parents=True, exist_ok=True)
 	STUBS_DIR.mkdir(parents=True, exist_ok=True)
 	header_index: dict[str, Path] = {}
@@ -234,108 +240,10 @@ def stage_headers() -> None:
 					if "/" in ref:
 						continue
 					target = header_index.get(ref.lower())
-					if target and target.name != ref:
+					if target and target.name != ref and ref != "AtlMisc.h":
 						write_if_changed(INC_DIR / ref, f'#include "{target}"\n')
 
-	atlmisc = (XP_ROOT / "public/sdk/inc/wtl10/atlmisc.h").read_text(errors="replace")
-	atlmisc = atlmisc.replace(
-		"\tfor(int i = nChar; i > 0; i--)",
-		"\tint i;\n\tfor(i = nChar; i > 0; i--)",
-	)
-	atlmisc = atlmisc.replace(
-		"\t\tfor(int i = 0; i < cchLen - 1; i++)",
-		"\t\tint i;\n\t\tfor(i = 0; i < cchLen - 1; i++)",
-	)
-	write_if_changed(INC_DIR / "atlmisc.h", atlmisc)
-	write_if_changed(INC_DIR / "AtlMisc.h", f'#include "{(INC_DIR / "atlmisc.h").resolve()}"\n')
-
-	cfdefs = (SHELL_ROOT / "inc/cfdefs.h").read_text(errors="replace")
-	for fn in ("QueryInterface", "AddRef", "Release", "CreateInstance", "LockServer"):
-		cfdefs = cfdefs.replace(f"    CClassFactory::{fn}", f"    &CClassFactory::{fn}")
-	write_if_changed(INC_DIR / "cfdefs.h", cfdefs)
-
-	droptgt = (SHELL_ROOT / "inc/droptgt.h").read_text(errors="replace")
-	droptgt = droptgt.replace("IDropTarget* pdt3 = NULL);", "IDropTarget* pdt3);")
-	droptgt = droptgt.replace(
-		"#endif // _DROPTGT_H_",
-		"IDropTarget* DropTargetWrap_CreateInstance(IDropTarget* pdtPrimary, IDropTarget* pdtSecondary, HWND hwnd, IDropTarget* pdt3 = NULL);\n#endif // _DROPTGT_H_",
-	)
-	write_if_changed(INC_DIR / "droptgt.h", droptgt)
-
-	write_if_changed(
-		INC_DIR / "shobjidlp.h",
-		"#include <shobjidl.h>\n"
-		"#ifndef FCW_VIEW\n"
-		"#define FCW_VIEW        0x0004\n"
-		"#define FCW_BROWSER     0x0005\n"
-		"#define FCW_MENUBAR     0x0007\n"
-		"#define FCW_ADDRESSBAR  0x0009\n"
-		"#define FCW_TOOLBAND    0x000a\n"
-		"#define FCW_LINKSBAR    0x000b\n"
-		"#endif\n",
-	)
-	write_if_changed(INC_DIR / "intshctp.h", "#include <intshcut.h>\n")
-
-	# Patch runonce.h so g_fCleanBoot/g_fEndSession match priv.h's linkage
-	runonce = (SHELL_ROOT / "inc/runonce.h").read_text(errors="replace")
-	runonce = runonce.replace("extern BOOL g_fCleanBoot;", "// declared in priv.h")
-	runonce = runonce.replace("extern BOOL g_fEndSession;", "// declared in priv.h")
-	write_if_changed(INC_DIR / "runonce.h", runonce)
-
-	# Patch shdocvw/htmlstr.h (use standard struct BSTR layout instead of MSVC WORD array init with L"...")
-	htmlstr_h = (SHDOC_SRC / "htmlstr.h").read_text(errors="replace").replace("\r\n", "\n")
-	htmlstr_h = htmlstr_h.replace("#ifndef UNIX", "#if 0")
-	htmlstr_h = htmlstr_h.replace(
-		"struct UNIX_BSTR_FORMAT {\n        DWORD cbCount;                                         \\\n        WCHAR data[] ;                                         \\\n};",
-		"#define DEFINE_BSTR_STRUCT(name, count, strdata) static const struct { DWORD cbCount; WCHAR data[count + 1]; } STRUCT_##name = { (count * sizeof(OLECHAR)), L##strdata };",
-	)
-	htmlstr_h = htmlstr_h.replace(
-		"#define MAKEBSTR(name, count, strdata)                         \\\n    const struct UNIX_BSTR_FORMAT STRUCT_##name = {(count * sizeof(OLECHAR)), L##strdata};  \\\n    extern \"C\" CDECL BSTR name = (BSTR) &STRUCT_##name.data;",
-		"#define MAKEBSTR(name, count, strdata) \\\n    DEFINE_BSTR_STRUCT(name, count, strdata) \\\n    extern \"C\" CDECL BSTR name = (BSTR) STRUCT_##name.data;",
-	)
-	write_if_changed(INC_DIR / "htmlstr.h", htmlstr_h)
-
-	# Patch shdocvw/shvocx.h (friend default args)
-	shvocx_h = (SHDOC_SRC / "shvocx.h").read_text(errors="replace").replace("\r\n", "\n")
-	shvocx_h = shvocx_h.replace(
-		"    friend HRESULT CWebBrowserOC_SavePersistData(IStream *pstm, SIZE* psizeObj,\n"
-		"        FOLDERSETTINGS* pfs, IShellLinkA* plink, SHELLVIEWID* pvid,\n"
-		"        BOOL fOffline = FALSE, BOOL fSilent = FALSE,\n"
-		"        BOOL fRegisterAsBrowser = FALSE, BOOL fRegisterAsDropTarget = TRUE,\n"
-		"        BOOL fEmulateOldStream = FALSE, DWORD * pdwExtra = NULL);",
-		"    friend HRESULT CWebBrowserOC_SavePersistData(IStream *pstm, SIZE* psizeObj,\n"
-		"        FOLDERSETTINGS* pfs, IShellLinkA* plink, SHELLVIEWID* pvid,\n"
-		"        BOOL fOffline, BOOL fSilent,\n"
-		"        BOOL fRegisterAsBrowser, BOOL fRegisterAsDropTarget,\n"
-		"        BOOL fEmulateOldStream, DWORD * pdwExtra);",
-	)
-	shvocx_h += (
-		"\nHRESULT CWebBrowserOC_SavePersistData(IStream *pstm, SIZE* psizeObj,\n"
-		"    FOLDERSETTINGS* pfs, IShellLinkA* plink, SHELLVIEWID* pvid,\n"
-		"    BOOL fOffline = FALSE, BOOL fSilent = FALSE,\n"
-		"    BOOL fRegisterAsBrowser = FALSE, BOOL fRegisterAsDropTarget = TRUE,\n"
-		"    BOOL fEmulateOldStream = FALSE, DWORD * pdwExtra = NULL);\n"
-	)
-	write_if_changed(INC_DIR / "shvocx.h", shvocx_h)
-
-	# Patch shdocvw/iformsp.h (friend static + default arg)
-	iformsp_h = (SHDOC_SRC / "iformsp.h").read_text(errors="replace").replace("\r\n", "\n")
-	iformsp_h = iformsp_h.replace(
-		"    friend static HRESULT CStringList_New(CStringList **ppNew, BOOL fAutoDelete=TRUE);",
-		"    friend HRESULT CStringList_New(CStringList **ppNew, BOOL fAutoDelete);",
-	) + "\nHRESULT CStringList_New(CStringList **ppNew, BOOL fAutoDelete=TRUE);\n"
-	write_if_changed(INC_DIR / "iformsp.h", iformsp_h)
-
-	# Patch shdocvw/hlframe.h (make COpsProfile public for ResetProfileSharing)
-	hlframe_h = (SHDOC_SRC / "hlframe.h").read_text(errors="replace").replace("\r\n", "\n")
-	hlframe_h = hlframe_h.replace("    class COpsProfile :", "public:\n    class COpsProfile :")
-	write_if_changed(INC_DIR / "hlframe.h", hlframe_h)
-
-	# Patch shdocvw/util.h
-	util_h = (SHDOC_SRC / "util.h").read_text(errors="replace").replace("\r\n", "\n")
-	util_h = util_h.replace("#define g_dispparamsNoArgs ((DISPPARAMS)c_dispparamsNoArgs)", "#define g_dispparamsNoArgs c_dispparamsNoArgs")
-	util_h = util_h.replace("STDAPI GetHTMLDoc2(IUnknown *punk, IHTMLDocument2 **ppHtmlDoc);", "")
-	write_if_changed(INC_DIR / "util.h", util_h)
+	patched = stage_shell_inputs(BUILD_ROOT, XP_ROOT, MOD_DIR.name, INC_DIR, PATCHED_DIR, GEN_LOCAL_DIR)
 
 	# Generate opsprof.h via midl
 	opsprof_h = GEN_LOCAL_DIR / "opsprof.h"
@@ -360,100 +268,7 @@ def stage_headers() -> None:
 		if r.returncode != 0:
 			sys.stderr.write(r.stdout + "\n" + r.stderr + "\n")
 			raise SystemExit("midl failed for opsprof.idl")
-
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
-	for rel, reps in [
-		("basesb.cpp", [
-			("if (SUCCEEDED(CBrowserExtension_CreateInstance(NULL, &punk, NULL)))",
-			 "extern HRESULT CBrowserExtension_CreateInstance(IUnknown*, IUnknown**, LPCOBJECTINFO); if (SUCCEEDED(CBrowserExtension_CreateInstance(NULL, &punk, NULL)))"),
-			("const static HTTPEQUIVHANDLER HandlerList[] = {",
-			 "extern HRESULT _HandlePICS(HWND, LPWSTR, LPWSTR, CBaseBrowser2 *, BOOL, LPARAM); const static HTTPEQUIVHANDLER HandlerList[] = {"),
-		]),
-		("cdfview/copyhook.cpp", [("CCDFCopyHook::IsSubscriptionFolder(", "BOOL CCDFCopyHook::IsSubscriptionFolder(")]),
-		("dhuihand.cpp", [
-			("typedef struct tagPRINTPAGERANGE {", "#if 0\ntypedef struct tagPRINTPAGERANGE {"),
-			("} PRINTDLGEXW, *LPPRINTDLGEXW;", "} PRINTDLGEXW, *LPPRINTDLGEXW;\n#endif"),
-			("return (helpid < 50000) ? TEXT(\"windows.hlp\") : TEXT(\"iexplore.hlp\");",
-			 "return (LPTSTR)((helpid < 50000) ? TEXT(\"windows.hlp\") : TEXT(\"iexplore.hlp\"));"),
-			("return TEXT(\"windows.hlp\");", "return (LPTSTR)TEXT(\"windows.hlp\");"),
-			("\nGetInterfaceFromClientSite(", "\nHRESULT GetInterfaceFromClientSite("),
-			("(DISPPARAMS *)&g_dispparamsNoArgs,", "(DISPPARAMS *)&c_dispparamsNoArgs,"),
-			("MLBuildResURLWrap(TEXT(\"shdoclc.dll\"),", "MLBuildResURLWrap((LPTSTR)TEXT(\"shdoclc.dll\"),"),
-			("(dwflags ? TEXT(\"bidifind.dlg\") : TEXT(\"find.dlg\")),", "(LPTSTR)(dwflags ? TEXT(\"bidifind.dlg\") : TEXT(\"find.dlg\")),"),
-			("    for (i=0; i<cExpandos; i++)", "    for (int i=0; i<cExpandos; i++)"),
-		]),
-		("dochostbsc.cpp", [
-			("const static c_aidRes[]", "const static UINT c_aidRes[]"),
-			("    for (int i = 0; i < ARRAYSIZE(c_aErrorUrls); i++)", "    int i;\n    for (i = 0; i < ARRAYSIZE(c_aErrorUrls); i++)"),
-		]),
-		("dochost.cpp", [
-			("EXTERN_C const GUID IID_IMimeInfo       = {0xF77459A0L, 0xBF9A, 0x11cf, 0xBA, 0x4E, 0x00, 0xC0, 0x4F, 0xD7, 0x08, 0x16};",
-			 "EXTERN_C const GUID IID_IMimeInfo;"),
-			("    for (i = 6; i <= 10; i++)", "    for (int i = 6; i <= 10; i++)"),
-			("(DISPPARAMS *)&g_dispparamsNoArgs,", "(DISPPARAMS *)&c_dispparamsNoArgs,"),
-			("    const static c_ahres[] = {", "    const static HRESULT c_ahres[] = {"),
-			("    for (int i=0; i<ARRAYSIZE(c_ahres); i++) {", "    int i;\n    for (i=0; i<ARRAYSIZE(c_ahres); i++) {"),
-		]),
-		("download.cpp", [("static fInBrowseDir = FALSE;", "static BOOL fInBrowseDir = FALSE;")]),
-		("droptgt.cpp", [
-			('#include "..\\inc\\droptgt.h"', '#include "droptgt.h"'),
-			('#include "..\\inc\\droptgt.cpp"', f'#include "{(SHELL_ROOT / "inc/droptgt.cpp").resolve()}"'),
-		]),
-		("hist/chcommon.cpp", [("            for (i = 0; i < cidl && SUCCEEDED(hr); i++)", "            for (UINT i = 0; i < cidl && SUCCEEDED(hr); i++)")]),
-		("hlframe.cpp", [
-			('StrCmpI(szFrameName, TEXT("_blank")) ? szFrameName : TEXT(""),',
-			 '(LPTSTR)(StrCmpI(szFrameName, TEXT("_blank")) ? szFrameName : TEXT("")),'),
-		]),
-		("iedde.cpp", [
-			("#define ENTERPROC()", "#define ENTERPROC(...)"),
-			("#define EXITPROC()", "#define EXITPROC(...)"),
-		]),
-		("iedisp.cpp", [
-			("(DISPPARAMS *)&g_dispparamsNoArgs,", "(DISPPARAMS *)&c_dispparamsNoArgs,"),
-			("VT_BSTR, strPath )", "VT_BSTR, (BSTR)strPath )"),
-			("VT_BSTR, strPath,", "VT_BSTR, (BSTR)strPath,"),
-			("VT_BSTR, strText )", "VT_BSTR, (BSTR)strText )"),
-		]),
-		("iforms.cpp", [
-			('#include "iformsp.h"', f'#include "{(INC_DIR / "iformsp.h").resolve()}"'),
-			("            for (int i=0; i<ARRAYSIZE(bBuf); i++)", "            int i;\n            for (i=0; i<ARRAYSIZE(bBuf); i++)"),
-			("        for (int i=DPA_GetPtrCount(m_hdpaElements)-1; i>=0; i--)", "        int i;\n        for (i=DPA_GetPtrCount(m_hdpaElements)-1; i>=0; i--)"),
-			("        for (int i=DPA_GetPtrCount(m_hdpaForms)-1; i>=0; i--)", "        int i;\n        for (i=DPA_GetPtrCount(m_hdpaForms)-1; i>=0; i--)"),
-		]),
-		("nsc.cpp", [
-			("const DEFAULTORDERPOSITION = 32000;", "const int DEFAULTORDERPOSITION = 32000;"),
-			("        for (int i = 0; i < ARRAYSIZE(s_Columns); i++)", "        int i;\n        for (i = 0; i < ARRAYSIZE(s_Columns); i++)"),
-		]),
-		("opsprof.cpp", [('#include "hlframe.h"', f'#include "{(INC_DIR / "hlframe.h").resolve()}"')]),
-		("packager.cpp", [('#include "htmlstr.h"', f'#include "{(INC_DIR / "htmlstr.h").resolve()}"')]),
-		("ratings.cpp", [("        for (UINT i=0; i<cQueries; i++) {", "        UINT i;\n        for (i=0; i<cQueries; i++) {")]),
-		("shembed.cpp", [("    for (HWND hwndFocus = GetFocus();", "    HWND hwndFocus;\n    for (hwndFocus = GetFocus();")]),
-		("shuioc.cpp", [("LPWSTR pszTarget = (pvarTargetFrame && pvarTargetFrame->vt == VT_BSTR && pvarTargetFrame->bstrVal) ?\n                                    pvarTargetFrame->bstrVal : L\"_main\";",
-			"LPWSTR pszTarget = (pvarTargetFrame && pvarTargetFrame->vt == VT_BSTR && pvarTargetFrame->bstrVal) ?\n                                    pvarTargetFrame->bstrVal : (LPWSTR)L\"_main\";")]),
-		("shvocx.cpp", [
-			('#include "shvocx.h"', f'#include "{(INC_DIR / "shvocx.h").resolve()}"'),
-			("    for (i = 0; i < ARRAYSIZE(g_boolprops); i++)", "    for (int i = 0; i < ARRAYSIZE(g_boolprops); i++)"),
-			("SHPropertyBag_WriteGUID(pBag, L\"ViewID\", &(GUID)vid);", "SHPropertyBag_WriteGUID(pBag, L\"ViewID\", &vid);"),
-		]),
-		("swindows.cpp", [("    for (int i = DPA_GetPtrCount(m_hdpa) - 1; i >= 0; i--)", "    int i;\n    for (i = DPA_GetPtrCount(m_hdpa) - 1; i >= 0; i--)")]),
-		("urlhist.cpp", [
-			("\nGetUrlCacheEntryInfoBinary(", "\nBOOL GetUrlCacheEntryInfoBinary("),
-			("    for (LPCTSTR psz=pszz; *psz; psz += lstrlen(psz) + 1) ;", "    LPCTSTR psz;\n    for (psz=pszz; *psz; psz += lstrlen(psz) + 1) ;"),
-		]),
-		("propstg.c", [('#include "priv.h"', f'#include "{(INC_DIR / "util_fix_c.h").resolve()}"\n#include "priv.h"')]),
-	]:
-		src_p = resolve_ci(SHDOC_SRC / Path(rel).parent, Path(rel).name)
-		if not src_p:
-			raise FileNotFoundError(rel)
-		txt = src_p.read_text(errors="replace").replace("\r\n", "\n")
-		for old, new in reps:
-			if old not in txt:
-				raise AssertionError(f"Patch target not found in {rel}: {old!r}")
-			txt = txt.replace(old, new)
-		out_p = PATCHED_DIR / rel.replace("/", "_")
-		write_if_changed(out_p, txt)
-	# Also ensure C files don't choke on util.h's GetHTMLDoc2 vs ccstock.h
-	write_if_changed(INC_DIR / "util_fix_c.h", "struct IHTMLDocument2;\n")
+	return patched
 
 
 def build(clean: bool = False, jobs: int = 8) -> None:
@@ -464,7 +279,7 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 
 	GEN_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
-	stage_headers()
+	patched = stage_headers()
 
 	pub_def = GEN_LOCAL_DIR / "shdocvw.def"
 	priv_def = GEN_LOCAL_DIR / "shdocvwp.def"
@@ -572,6 +387,11 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 		"",
 	]
 
+	# A changed header set can expose older files on the XP include path.
+	layout = esc(str(GEN_LOCAL_DIR / "shell-inputs.list"))
+	shell_layout = OUT_DIR / "components/shell32.layers"
+	if shell_layout.is_file():
+		layout += " " + esc(str(shell_layout))
 	direct_objs: list[Path] = []
 	archive_groups: dict[str, list[Path]] = {}
 
@@ -581,7 +401,7 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 			archive_groups.setdefault(archive, []).append(obj)
 		else:
 			direct_objs.append(obj)
-		ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(src))}")
+		ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(src))} | {layout}")
 		ninja.append(f"  extra = {extra}")
 
 	for group, sfile, bdir, xtra in [
@@ -593,11 +413,7 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 		("cdfview", SHDOC_SRC / "cdfview/sources", SHDOC_SRC / "cdfview", ""),
 	]:
 		for src in parse_sources(sfile, bdir):
-			rel_from_shd = str(src.relative_to(SHDOC_SRC)).replace("/", "_").lower()
-			for pf in PATCHED_DIR.iterdir():
-				if pf.name.lower() == rel_from_shd:
-					src = pf
-					break
+			src = patched.get(src.relative_to(SHDOC_SRC), src)
 			rule = "cc" if src.suffix.lower() == ".c" else "cxx"
 			add_obj(src, f"{group}_{src.stem.lower()}", rule, xtra, archive=None if group == "dll" else group)
 
@@ -616,16 +432,8 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 		(SHDOC_SRC / "shdocvw.rc", res_shd, "shdocvw_wrap.rc"),
 		(SHDOC_SRC / "shdoclc.rc", res_lc, "shdoclc_wrap.rc"),
 	]:
-		if not res_out.exists():
-			rc_wrap = GEN_LOCAL_DIR / rc_wrap_name
-			write_if_changed(
-				rc_wrap,
-				'#define SXS_ASSEMBLY_VERSION "5.1.0.0"\n'
-				'#define SXS_ASSEMBLY_NAME "Microsoft.Windows.Shell.shdocvw"\n'
-				'#include <shlobj.h>\n'
-				'#include <shlobjp.h>\n'
-				f'#include "{rc_src.name}"\n',
-			)
+		rc_wrap = GEN_LOCAL_DIR / rc_wrap_name
+		if not res_out.exists() or rc_wrap.stat().st_mtime_ns > res_out.stat().st_mtime_ns:
 			rc_cmd = [
 				"wine", str(XP_ROOT / "tools/x86/rc.exe"), "/r",
 				"/dWINNT=1", "/d_M_PPC", "/d_PPC_=1", "/dWIN32=100", "/dUNICODE", "/d_UNICODE",

@@ -1,0 +1,28 @@
+Enable the PowerPC NDR64 declarations and close the smart pointer guard in comdef.h.
+
+diff --git a/public/sdk/inc/comdef.h b/public/sdk/inc/comdef.h
+index abb98617f03628680a85b6c708ac51489f77accc..483460b7bcebfd2759463435c031b27e9f4e1305 100644
+--- a/public/sdk/inc/comdef.h
++++ b/public/sdk/inc/comdef.h
+@@ -263,7 +263,7 @@ inline WORD _com_error::HRESULTToWCode(HRESULT hr) throw()
+ #endif
+ #if defined(_COM_SMARTPTR)
+  #if !defined(_COM_SMARTPTR_TYPEDEF)
+-  #if defined(_COM_SMARTPTR_LEVEL2
++  #if defined(_COM_SMARTPTR_LEVEL2)
+    #define _COM_SMARTPTR_TYPEDEF(Interface, IID) \
+     typedef _COM_SMARTPTR<_COM_SMARTPTR_LEVEL2<Interface, &IID> > \
+             Interface ## Ptr
+diff --git a/public/sdk/inc/ndr64types.h b/public/sdk/inc/ndr64types.h
+index 03fdac807151aedbdc16c0c87e9feefb76f579bb..b5823e7c31d7a491e2d26f0025f16dd377a2c719 100644
+--- a/public/sdk/inc/ndr64types.h
++++ b/public/sdk/inc/ndr64types.h
+@@ -52,7 +52,7 @@ typedef NDR64_UINT32        NDR64_FORMAT_UINT32;
+ // Remove after midl 6.0.330+ propagates around.
+ #if defined(_M_IA64)
+ #define Ia64Axp(a, b)       (a)
+-#elif defined(_M_IX86)
++#elif defined(_M_IX86) || defined(_M_PPC)
+ #define Ia64Axp(a, b)       (a)
+ #elif defined(_M_AMD64)
+ #define Ia64Axp(a, b)       (a)

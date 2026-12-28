@@ -12,6 +12,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shell32"))
+from shell_inputs import stage_shell_inputs
+
 MOD_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = MOD_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -134,6 +138,8 @@ def qflags(flags: list[str]) -> str:
 
 def write_if_changed(path: Path, text: str) -> None:
 	path.parent.mkdir(parents=True, exist_ok=True)
+	if path.is_symlink():
+		path.unlink()
 	if path.exists() and path.read_text(errors="replace") == text:
 		return
 	path.write_text(text)
@@ -154,7 +160,7 @@ def resolve_ci(directory: Path, name: str) -> Path:
 	raise FileNotFoundError(f"{name} not found in {directory}")
 
 
-def stage_headers() -> None:
+def stage_headers() -> dict[Path, Path]:
 	INC_DIR.mkdir(parents=True, exist_ok=True)
 	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
 	STUBS_DIR.mkdir(parents=True, exist_ok=True)
@@ -184,104 +190,10 @@ def stage_headers() -> None:
 					if "/" in ref:
 						continue
 					target = header_index.get(ref.lower())
-					if target and target.name != ref:
+					if target and target.name != ref and ref != "AtlMisc.h":
 						write_if_changed(INC_DIR / ref, f'#include "{target}"\n')
 
-	# Share patched atlmisc.h / cfdefs.h / droptgt.h / shobjidlp.h from browseui
-	for fname in ("atlmisc.h", "AtlMisc.h", "cfdefs.h", "droptgt.h", "shobjidlp.h"):
-		src = BUI_DIR / "inc" / fname
-		if src.exists():
-			shutil.copy2(src, INC_DIR / fname)
-
-	# Patch runonce.h so g_fCleanBoot / g_fEndSession match extern "C" in cabinet.h
-	runonce = (SHELL_ROOT / "inc/runonce.h").read_text(errors="replace")
-	runonce = runonce.replace("extern BOOL g_fCleanBoot;", "EXTERN_C BOOL g_fCleanBoot;")
-	runonce = runonce.replace("extern BOOL g_fEndSession;", "EXTERN_C BOOL g_fEndSession;")
-	write_if_changed(INC_DIR / "runonce.h", runonce)
-
-	# Patch WTL10 repeated default template arguments (strip defaults from class definitions that were already forward-declared with defaults)
-	for wtl_name in ("atlctrlx.h", "atldlgs.h", "atlframe.h"):
-		txt = (XP_ROOT / "public/sdk/inc/wtl10" / wtl_name).read_text(errors="replace").replace("\r\n", "\n")
-		for old, new in [
-			("template <class T, class TBase = CButton, class TWinTraits = CControlWinTraits>\nclass ATL_NO_VTABLE CBitmapButtonImpl",
-			 "template <class T, class TBase, class TWinTraits>\nclass ATL_NO_VTABLE CBitmapButtonImpl"),
-			("CPaintDC dc(m_hWnd);", "CPaintDC dc(this->m_hWnd);"),
-			("template <class T, class TBase = CListViewCtrl, class TWinTraits = CCheckListViewCtrlTraits>\nclass ATL_NO_VTABLE CCheckListViewCtrlImpl",
-			 "template <class T, class TBase, class TWinTraits>\nclass ATL_NO_VTABLE CCheckListViewCtrlImpl"),
-			("template <class T, class TBase = CWindow, class TWinTraits = CControlWinTraits>\nclass ATL_NO_VTABLE CHyperLinkImpl",
-			 "template <class T, class TBase, class TWinTraits>\nclass ATL_NO_VTABLE CHyperLinkImpl"),
-			("template <class T, class TBase = CStatusBarCtrl>\nclass ATL_NO_VTABLE CMultiPaneStatusBarCtrlImpl",
-			 "template <class T, class TBase>\nclass ATL_NO_VTABLE CMultiPaneStatusBarCtrlImpl"),
-			("template <class T, class TBase = CWindow, class TWinTraits = CControlWinTraits>\nclass ATL_NO_VTABLE CPaneContainerImpl",
-			 "template <class T, class TBase, class TWinTraits>\nclass ATL_NO_VTABLE CPaneContainerImpl"),
-			("template <class T, class TBase = CPropertySheetWindow>\nclass ATL_NO_VTABLE CPropertySheetImpl",
-			 "template <class T, class TBase>\nclass ATL_NO_VTABLE CPropertySheetImpl"),
-			("template <class T, class TBase = CPropertyPageWindow>\nclass ATL_NO_VTABLE CPropertyPageImpl",
-			 "template <class T, class TBase>\nclass ATL_NO_VTABLE CPropertyPageImpl"),
-			("template <class T, class TBase = CWindow, class TWinTraits = CFrameWinTraits>\nclass ATL_NO_VTABLE CFrameWindowImpl",
-			 "template <class T, class TBase, class TWinTraits>\nclass ATL_NO_VTABLE CFrameWindowImpl"),
-			("template <class T, class TBase = CMDIWindow, class TWinTraits = CFrameWinTraits>\nclass ATL_NO_VTABLE CMDIFrameWindowImpl",
-			 "template <class T, class TBase, class TWinTraits>\nclass ATL_NO_VTABLE CMDIFrameWindowImpl"),
-			("template <class T, class TBase = CMDIWindow, class TWinTraits = CMDIChildWinTraits>\nclass ATL_NO_VTABLE CMDIChildWindowImpl",
-			 "template <class T, class TBase, class TWinTraits>\nclass ATL_NO_VTABLE CMDIChildWindowImpl"),
-		]:
-			txt = txt.replace(old, new)
-		write_if_changed(INC_DIR / wtl_name, txt)
-
-	traycmn_h = resolve_ci(EXP_SRC, "traycmn.h").read_text(errors="replace").replace("\r\n", "\n")
-	traycmn_h = traycmn_h.replace("inline void SetExeName(", "void SetExeName(").replace("inline void SetIconText(", "void SetIconText(")
-	write_if_changed(INC_DIR / "traycmn.h", traycmn_h)
-
-	for rel, reps in [
-		("taskband.cpp", [
-			("        for (int i = 0; i < iItem; i++)", "        int i;\n        for (i = 0; i < iItem; i++)"),
-			("    for (i = _tb.GetButtonCount() - 1; i >= 0; i--)", "    for (int i = _tb.GetButtonCount() - 1; i >= 0; i--)"),
-		]),
-		("traycmn.cpp", [
-			('#include "traycmn.h"', f'#include "{(INC_DIR / "traycmn.h").resolve()}"'),
-			("inline void CNotificationItem::SetExeName(", "void CNotificationItem::SetExeName("),
-			("inline void CNotificationItem::SetIconText(", "void CNotificationItem::SetIconText("),
-		]),
-		("util.cpp", [("    for (i = 0; i < iCount; i++)", "    for (int i = 0; i < iCount; i++)")]),
-		("classfac.cpp", [
-			("        return CoRegisterClassObject(*_pclsid, this, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER,\n                            REGCLS_MULTIPLEUSE, &_dwClassObject);",
-			 "        HRESULT hr = CoRegisterClassObject(*_pclsid, this, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER,\n                            REGCLS_MULTIPLEUSE, &_dwClassObject);\n"
-			 "        if (FAILED(hr)) hr = CoRegisterClassObject(*_pclsid, this, CLSCTX_INPROC_SERVER, REGCLS_MULTIPLEUSE, &_dwClassObject);\n"
-			 "        return hr;"),
-		]),
-	]:
-		src_p = resolve_ci(EXP_SRC, rel)
-		txt = src_p.read_text(errors="replace").replace("\r\n", "\n")
-		for old, new in reps:
-			assert old in txt, f"Patch not found in {rel}: {old!r}"
-			txt = txt.replace(old, new)
-		write_if_changed(PATCHED_DIR / rel, txt)
-	tray_patched = PATCHED_DIR / "tray.cpp"
-	if tray_patched.exists():
-		tray_patched.unlink()
-
-	for hname, old, new in [
-		("sfthost.h", "    inline IsInsertMarkPointless(", "    inline BOOL IsInsertMarkPointless("),
-		("proglist.h", "    static FolderEnumCallback(", "    static BOOL FolderEnumCallback("),
-		("specfldr.h", '#include "sfthost.h"', f'#include "{(INC_DIR / "sfthost.h").resolve()}"'),
-	]:
-		txt = resolve_ci(DV2_SRC, hname).read_text(errors="replace").replace("\r\n", "\n")
-		assert old in txt
-		txt = txt.replace(old, new)
-		if hname == "proglist.h":
-			txt = txt.replace('#include "sfthost.h"', f'#include "{(INC_DIR / "sfthost.h").resolve()}"')
-		if hname == "specfldr.h":
-			txt = txt.replace("    friend SFTBarHost *SpecList_CreateInstance()", "public:\n    static SFTBarHost *SpecList_CreateInstance_Cpp()")
-		write_if_changed(INC_DIR / hname, txt)
-
-	for rel in DV2_SOURCES:
-		txt = resolve_ci(DV2_SRC, rel).read_text(errors="replace").replace("\r\n", "\n")
-		txt = txt.replace('#include "proglist.h"', f'#include "{(INC_DIR / "proglist.h").resolve()}"')
-		txt = txt.replace('#include "sfthost.h"', f'#include "{(INC_DIR / "sfthost.h").resolve()}"')
-		txt = txt.replace('#include "specfldr.h"', f'#include "{(INC_DIR / "specfldr.h").resolve()}"')
-		if rel == "specfldr.cpp":
-			txt += "\nSTDAPI_(SFTBarHost *) SpecList_CreateInstance() { return new SpecialFolderList(); }\n"
-		write_if_changed(PATCHED_DIR / f"dv2_{rel}", txt)
+	return stage_shell_inputs(BUILD_ROOT, XP_ROOT, MOD_DIR.name, INC_DIR, PATCHED_DIR, GEN_LOCAL_DIR)
 
 
 def build(clean: bool = False, jobs: int = 8) -> None:
@@ -292,7 +204,7 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 
 	GEN_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
-	stage_headers()
+	patched = stage_headers()
 
 	base_inc = [
 		f"-I{INC_DIR}",
@@ -371,24 +283,27 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 		"",
 	]
 
+	# A changed header set can expose older files on the XP include path.
+	layout = esc(str(GEN_LOCAL_DIR / "shell-inputs.list"))
+	shell_layout = OUT_DIR / "components/shell32.layers"
+	if shell_layout.is_file():
+		layout += " " + esc(str(shell_layout))
 	direct_objs: list[Path] = []
 	dv2_objs: list[Path] = []
 
 	for name in EXP_SOURCES:
-		patched_p = PATCHED_DIR / name
-		src = patched_p if patched_p.exists() else resolve_ci(EXP_SRC, name)
+		src = patched.get(Path(name)) or resolve_ci(EXP_SRC, name)
 		rule = "cc" if src.suffix.lower() == ".c" else "cxx"
 		obj = OBJ_DIR / f"exp_{Path(name).stem.lower()}.obj"
 		direct_objs.append(obj)
-		ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(src))}")
+		ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(src))} | {layout}")
 		ninja.append(f"  extra = -I{EXP_SRC}")
 
 	for name in DV2_SOURCES:
-		patched_p = PATCHED_DIR / f"dv2_{name}"
-		src = patched_p if patched_p.exists() else resolve_ci(DV2_SRC, name)
+		src = patched.get(Path("desktop2") / name) or resolve_ci(DV2_SRC, name)
 		obj = OBJ_DIR / f"dv2_{Path(name).stem.lower()}.obj"
 		dv2_objs.append(obj)
-		ninja.append(f"build {esc(str(obj))}: cxx {esc(str(src))}")
+		ninja.append(f"build {esc(str(obj))}: cxx {esc(str(src))} | {layout}")
 		ninja.append(f"  extra = -I{DV2_SRC} -I{EXP_SRC}")
 
 	atl_obj = OBJ_DIR / "stub_atl_ppc.obj"
@@ -397,52 +312,19 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 
 	new_arr_obj = OBJ_DIR / "stub_new_array.obj"
 	direct_objs.append(new_arr_obj)
-	ninja.append(f"build {esc(str(new_arr_obj))}: cxx {esc(str(SH32_DIR / 'stubs/new_array.cpp'))}")
+	ninja.append(f"build {esc(str(new_arr_obj))}: cxx {esc(str(SH32_DIR / 'stubs/new_array.cpp'))} | {layout}")
 	ninja.append("  extra = ")
 
 	delay_obj = OBJ_DIR / "stub_delay.obj"
 	direct_objs.append(delay_obj)
-	ninja.append(f"build {esc(str(delay_obj))}: cc {esc(str(STUBS_DIR / 'explorer_delay_stubs.c'))}")
+	ninja.append(f"build {esc(str(delay_obj))}: cc {esc(str(STUBS_DIR / 'explorer_delay_stubs.c'))} | {layout}")
 	ninja.append("  extra = ")
 
 	# Compile explorer.rc via XP rc.exe (including WinSxS manifest IDs 1 and 123)
 	exp_manifest = GEN_LOCAL_DIR / "explorer.manifest"
-	write_if_changed(
-		exp_manifest,
-		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
-		'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\r\n'
-		'<assemblyIdentity\r\n'
-		'    name="Microsoft.Windows.Shell.explorer"\r\n'
-		'    processorArchitecture="ppc"\r\n'
-		'    version="5.1.0.0"\r\n'
-		'    type="win32"/>\r\n'
-		'<description>Windows Shell</description>\r\n'
-		'<dependency>\r\n'
-		'    <dependentAssembly>\r\n'
-		'        <assemblyIdentity\r\n'
-		'            type="win32"\r\n'
-		'            name="Microsoft.Windows.Common-Controls"\r\n'
-		'            version="6.0.0.0"\r\n'
-		'            processorArchitecture="ppc"\r\n'
-		'            publicKeyToken="6595b64144ccf1df"\r\n'
-		'            language="*"\r\n'
-		'        />\r\n'
-		'    </dependentAssembly>\r\n'
-		'</dependency>\r\n'
-		'</assembly>\r\n',
-	)
 	res_exp = OBJ_DIR / "explorer.res"
-	if not res_exp.exists():
-		rc_wrap = GEN_LOCAL_DIR / "explorer_wrap.rc"
-		write_if_changed(
-			rc_wrap,
-			'#define SXS_ASSEMBLY_VERSION "5.1.0.0"\n'
-			'#define SXS_ASSEMBLY_NAME "Microsoft.Windows.Shell.explorer"\n'
-			'#include <shlwapip.h>\n'
-			'#include "explorer.rc"\n'
-			'1 24 "explorer.manifest"\n'
-			'123 24 "explorer.manifest"\n',
-		)
+	rc_wrap = GEN_LOCAL_DIR / "explorer_wrap.rc"
+	if not res_exp.exists() or any(p.stat().st_mtime_ns > res_exp.stat().st_mtime_ns for p in (rc_wrap, exp_manifest)):
 		env = os.environ.copy()
 		env["DISPLAY"] = ""
 		env["WINEDEBUG"] = "-all"
@@ -504,13 +386,15 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 		str(res_exp),
 		str(dv2_lib),
 		str(SH32_DIR / "obj/lib_stock.lib"),
+		# Resolve common controls before shfusion pulls in delaycc.obj.
+		# Explorer already defines DelayLoadCC in its delay-load stubs.
+		str(LIB_DIR / "comctlp.lib"),
 		str(SH32_DIR / "obj/lib_shfusion.lib"),
 		str(SH32_DIR / "obj/lib_guids.lib"),
 		str(LIB_DIR / "shlwapip.lib"),
 		str(LIB_DIR / "shell32p.lib"),
 		str(LIB_DIR / "shdocvwp.lib"),
 		str(LIB_DIR / "browseuip.lib"),
-		str(LIB_DIR / "comctlp.lib"),
 		str(LIB_DIR / "comdlg32.lib"),
 		str(LIB_DIR / "ole32.lib"),
 		str(LIB_DIR / "oleaut32.lib"),

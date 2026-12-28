@@ -1,1 +1,0 @@
-bidianalysis.hpp

@@ -10,6 +10,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import publish, stage_component
+
 GDIP_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = GDIP_DIR.parent
 sys.path.insert(0, str(BUILD_ROOT / "ie"))
@@ -37,10 +40,10 @@ from ie_common import (
 
 OBJ_DIR = GDIP_DIR / "obj"
 GEN_DIR = GDIP_DIR / "gen"
-INC_DIR = GDIP_DIR / "inc"
+INC_DIR = GEN_DIR / "include"
 COMPAT_DIR = GDIP_DIR / "compat"
 SHIMS_DIR = GDIP_DIR / "shims"
-TREE_DIR = GDIP_DIR / "tree"
+TREE_DIR = GEN_DIR / "tree"
 
 GDIP_ROOT = XP_ROOT / "windows/advcore/gdiplus"
 TREE_GDIP = TREE_DIR / "windows/advcore/gdiplus"
@@ -335,6 +338,7 @@ def ensure_symlink(dst: Path, target: Path) -> None:
 
 def stage_tree() -> None:
 	"""Mirror gdiplus source tree with symlinks + mixed-case aliases + small Clang patches."""
+	layer = stage_component(BUILD_ROOT, XP_ROOT, "gdiplus")
 	# 1. Mirror windows/advcore/gdiplus/{engine,sdkinc,ddkinc,privinc} as directories of file symlinks
 	for sub in ("engine", "sdkinc", "ddkinc", "privinc"):
 		src_root = GDIP_ROOT / sub
@@ -344,7 +348,9 @@ def stage_tree() -> None:
 			out_d = dst_root / rel
 			out_d.mkdir(parents=True, exist_ok=True)
 			for fn in filenames:
-				ensure_symlink(out_d / fn, Path(dirpath) / fn)
+				src = Path(dirpath) / fn
+				patched = layer / src.relative_to(XP_ROOT)
+				ensure_symlink(out_d / fn, patched if patched.is_file() else src)
 
 	# 2. Link windows/core (and windows/Core) so gpmf3216's ..\..\..\..\Core\ntgdi\client\mf16.h resolves
 	ensure_symlink(TREE_DIR / "windows/core", XP_ROOT / "windows/core")
@@ -435,400 +441,8 @@ def stage_tree() -> None:
 	}.items():
 		write_if_changed(INC_DIR / alias, f"#include <{target}>\n")
 
-	# Patch cliumpd.h & local.h in INC_DIR for missing C++ return types when included by gpmf3216/metafile.cpp
-	for rel_h, old, new in [
-		(
-			"cliumpd.h",
-			"\nUnloadUserModePrinterDriver(",
-			"\nBOOL UnloadUserModePrinterDriver(",
-		),
-		(
-			"local.h",
-			"extern WINAPI NamedEscape(",
-			"extern int WINAPI NamedEscape(",
-		),
-	]:
-		src_h = XP_ROOT / "windows/core/ntgdi/client" / rel_h
-		txt_h = src_h.read_text(errors="replace")
-		if old not in txt_h:
-			raise RuntimeError(f"gdiplus header patch mismatch in {rel_h}")
-		write_if_changed(INC_DIR / rel_h, txt_h.replace(old, new, 1))
-
-	# 6. Apply targeted Clang/C++ compatibility patches to files inside TREE_GDIP
-	def patch_file(rel_path: str, edits: list[tuple[str, str]]) -> None:
-		src = GDIP_ROOT / rel_path
-		dst = TREE_GDIP / rel_path
-		txt = src.read_text(errors="replace")
-		for old, new in edits:
-			if old not in txt:
-				raise RuntimeError(f"gdiplus patch mismatch in {rel_path}: {old!r}")
-			txt = txt.replace(old, new, 1)
-		if dst.is_symlink():
-			dst.unlink()
-		write_if_changed(dst, txt)
-
-	# runtime/mem.h + runtime/mem.cpp: non-static global operator new/delete
-	patch_file("engine/runtime/mem.h", [
-		(
-			"static inline void* __cdecl operator new(size_t size)\n"
-			"{\n"
-			"    return GpMalloc(size);\n"
-			"}\n"
-			"\n"
-			"static inline void __cdecl operator delete(void* p)\n"
-			"{\n"
-			"    GpFree(p);\n"
-			"}\n"
-			"\n"
-			"static inline void* __cdecl operator new[](size_t size)\n"
-			"{\n"
-			"    return GpMalloc(size);\n"
-			"}\n"
-			"\n"
-			"static inline void __cdecl operator delete[](void* p)\n"
-			"{\n"
-			"    GpFree(p);\n"
-			"}\n"
-			"\n"
-			"static inline void* __cdecl operator new(size_t size, GpTag tag, int bApi)",
-			"void* __cdecl operator new(size_t size);\n"
-			"void __cdecl operator delete(void* p);\n"
-			"void* __cdecl operator new[](size_t size);\n"
-			"void __cdecl operator delete[](void* p);\n"
-			"\n"
-			"inline void* __cdecl operator new(size_t size, GpTag tag, int bApi)",
-		),
-		(
-			"static inline void* __cdecl operator new[](size_t size, GpTag tag, int bApi)",
-			"inline void* __cdecl operator new[](size_t size, GpTag tag, int bApi)",
-		),
-	])
-	mem_cpp_src = (GDIP_ROOT / "engine/runtime/mem.cpp").read_text(errors="replace")
-	mem_cpp_dst = TREE_GDIP / "engine/runtime/mem.cpp"
-	if mem_cpp_dst.is_symlink():
-		mem_cpp_dst.unlink()
-	write_if_changed(
-		mem_cpp_dst,
-		mem_cpp_src
-		+ "\nvoid* __cdecl operator new(size_t size) { return GpMalloc(size); }\n"
-		+ "void __cdecl operator delete(void* p) { GpFree(p); }\n"
-		+ "void* __cdecl operator new[](size_t size) { return GpMalloc(size); }\n"
-		+ "void __cdecl operator delete[](void* p) { GpFree(p); }\n",
-	)
-
-	# fondrv/tt/ttfd/fdfon.c: avoid lvalue cast
-	patch_file("engine/fondrv/tt/ttfd/fdfon.c", [
-		("((PBYTE)pdire) += SIZE_DIR_ENTRY", "pdire = (void *)((PBYTE)pdire + SIZE_DIR_ENTRY)"),
-		("((PBYTE)pdire) += SIZE_DIR_ENTRY", "pdire = (void *)((PBYTE)pdire + SIZE_DIR_ENTRY)"),
-	])
-
-	# imaging/png/libpng/spngwritetrns.cpp: for-loop scope
-	patch_file("engine/imaging/png/libpng/spngwritetrns.cpp", [
-		("for (int i=0; i<cIndex; ++i)", "int i;\n\t\tfor (i=0; i<cIndex; ++i)"),
-	])
-
-	# imaging/wmf/wmfdecoder.cpp: fix stray leading comment lines ending in backslash
-	patch_file("engine/imaging/wmf/wmfdecoder.cpp", [
-		(
-			"/**************************************************************************\\\n"
-			"/**************************************************************************\\\n"
-			"/**************************************************************************\\\n"
-			"/**************************************************************************\\\n"
-			"/**************************************************************************\\\n"
-			"/**************************************************************************\\",
-			"/**************************************************************************",
-		),
-	])
-
-	# imaging/api/codecmgr.cpp: omit stripped off_tiff codec
-	patch_file("engine/imaging/api/codecmgr.cpp", [
-		('#include "off_tiff\\tiffcodec.hpp"', '// off_tiff stripped from nt5src'),
-		(
-			"HRESULT CreateTiffCodecInstance(REFIID iid, VOID** codec)\n"
-			"{\n"
-			"    HRESULT hr;\n"
-			"    GpTiffCodec *tiffCodec = new GpTiffCodec();\n"
-			"\n"
-			"    if ( tiffCodec != NULL )\n"
-			"    {\n"
-			"        hr = tiffCodec->QueryInterface(iid, codec);\n"
-			"        tiffCodec->Release();\n"
-			"    }\n"
-			"    else\n"
-			"    {\n"
-			"        hr = E_OUTOFMEMORY;\n"
-			"        *codec = NULL;\n"
-			"    }\n"
-			"\n"
-			"    return hr;\n"
-			"}",
-			"HRESULT CreateTiffCodecInstance(REFIID iid, VOID** codec)\n"
-			"{\n"
-			"    (void)iid;\n"
-			"    if (codec) *codec = NULL;\n"
-			"    return CLASS_E_CLASSNOTAVAILABLE;\n"
-			"}",
-		),
-	])
-
-	# flat/gdiplus.rc: drop stripped Thai wordbreak binary resources
-	patch_file("engine/flat/gdiplus.rc", [
-		('SIAMMAIN    SIAMDB      "..\\\\Text\\\\Uniscribe\\\\siammain.bin"', '// SIAMMAIN omitted'),
-		('SIAMSPL     SIAMDB      "..\\\\Text\\\\Uniscribe\\\\siamspl.bin"', '// SIAMSPL omitted'),
-	])
-
-	# entry/precomp.hpp: define DrawGlyphData before graphics.hpp uses it by value
-	patch_file("engine/entry/precomp.hpp", [
-		(
-			'#include "graphics.hpp"\n\n#include "TextImager.hpp"\n#include "DrawGlyphData.hpp"',
-			'#include "DrawGlyphData.hpp"\n#include "graphics.hpp"\n\n#include "TextImager.hpp"',
-		),
-	])
-
-	# text/imager/imager.hpp: drop qualified forward decl inside class
-	patch_file("engine/text/imager/imager.hpp", [
-		("    struct lsrun::Adjustment;", "    // struct lsrun::Adjustment already declared in run.hpp"),
-	])
-
-	# imaging/png/pngcodec.hpp: missing int specifier
-	patch_file("engine/imaging/png/pngcodec.hpp", [
-		("const   k_ChromaticityTableLength = 8;", "const int k_ChromaticityTableLength = 8;"),
-	])
-
-	# ddi/dpregion.cpp: missing BOOL return type
-	patch_file("engine/ddi/dpregion.cpp", [
-		("\nDpRegion::GetOutlinePoints(DynPointArray& points,", "\nBOOL DpRegion::GetOutlinePoints(DynPointArray& points,"),
-	])
-
-	# runtime/unicode.cpp: for-loop scope
-	patch_file("engine/runtime/unicode.cpp", [
-		("for (UINT i = 0; (i < count) && (*src != NULL); i++)", "UINT i;\n    for (i = 0; (i < count) && (*src != NULL); i++)"),
-	])
-
-	# flat/flatapi.cpp: missing return type + for-loop scope
-	patch_file("engine/flat/flatapi.cpp", [
-		("static inline\nEmptyString(const WCHAR * string, INT length)", "static inline BOOL\nEmptyString(const WCHAR * string, INT length)"),
-		(
-			"   if(!pointsF) return OutOfMemory;\n\n   for (INT i=0; i<count; i++)\n   {\n       pointsF[i].X = TOREAL(points[i].X);\n       pointsF[i].Y = TOREAL(points[i].Y);\n   }\n\n   matrix->VectorTransform(pointsF, count);",
-			"   if(!pointsF) return OutOfMemory;\n\n   INT i;\n   for (i=0; i<count; i++)\n   {\n       pointsF[i].X = TOREAL(points[i].X);\n       pointsF[i].Y = TOREAL(points[i].Y);\n   }\n\n   matrix->VectorTransform(pointsF, count);",
-		),
-	])
-
-	# entry/brush.cpp: lvalue cast, temp ref, for-loop scope
-	patch_file("engine/entry/brush.cpp", [
-		(
-			"const_cast<GpColor*>(DeviceBrush.ColorsPtr) = (GpColor*) GpRealloc((VOID*)DeviceBrush.ColorsPtr,",
-			"*const_cast<GpColor**>(&DeviceBrush.ColorsPtr) = (GpColor*) GpRealloc((VOID*)DeviceBrush.ColorsPtr,",
-		),
-		(
-			"for (UINT32 i = 0; i < brushData->SurroundingColorCount; i++)\n"
-			"        {\n"
-			"            SetSurroundColor(GpColor(surroundingColors[i]), i);\n"
-			"        }",
-			"UINT32 i;\n"
-			"        for (i = 0; i < brushData->SurroundingColorCount; i++)\n"
-			"        {\n"
-			"            GpColor tmpColor(surroundingColors[i]);\n"
-			"            SetSurroundColor(tmpColor, i);\n"
-			"        }",
-		),
-	])
-
-	# entry/cachedbitmap.cpp, facerealization.cpp, graphicsfill.cpp, metaplay.cpp, path*.cpp, graphicstext.cpp
-	patch_file("engine/entry/cachedbitmap.cpp", [
-		("for(INT x = 0; x < DeviceCachedBitmap.Width; x++)", "INT x;\n        for(x = 0; x < DeviceCachedBitmap.Width; x++)"),
-	])
-	patch_file("engine/entry/facerealization.cpp", [
-		("\nGpFaceRealization::ReuseRealizedFace()", "\nBOOL GpFaceRealization::ReuseRealizedFace()"),
-		("\nGpFaceRealization::DeleteRealizedFace()", "\nBOOL GpFaceRealization::DeleteRealizedFace()"),
-		("for (GpGlyphAABits * cur = glyphData->GlyphAABits; cur != 0; cur = cur->Next)", "GpGlyphAABits * cur;\n    for (cur = glyphData->GlyphAABits; cur != 0; cur = cur->Next)"),
-	])
-	patch_file("engine/entry/initialize.cpp", [
-		("for (UINT c = 0; c < systemSubstrLength && c < MAX_PATH; c++)", "UINT c;\n                for (c = 0; c < systemSubstrLength && c < MAX_PATH; c++)"),
-	])
-	patch_file("engine/text/otls/apply.cpp", [
-		("const lookupTypeGSUBExtension=7;", "const int lookupTypeGSUBExtension=7;"),
-		("const lookupTypeGPOSExtension=9;", "const int lookupTypeGPOSExtension=9;"),
-	])
-	patch_file("engine/text/otls/pairpos.h", [
-		("static size(USHORT grfFormat1, USHORT grfFormat2)", "static int size(USHORT grfFormat1, USHORT grfFormat2)"),
-		("static size(USHORT grfFormat1, USHORT grfFormat2)", "static int size(USHORT grfFormat1, USHORT grfFormat2)"),
-	])
-	patch_file("engine/entry/graphicsfill.cpp", [
-		("const stackCount = 30;", "const INT stackCount = 30;"),
-		("const stackCount = 30;", "const INT stackCount = 30;"),
-	])
-	patch_file("engine/entry/metaplay.cpp", [
-		("PLAYRECORDFUNC RecordPlayFuncs[];", "extern PLAYRECORDFUNC RecordPlayFuncs[];"),
-	])
-	patch_file("engine/entry/path.cpp", [
-		(
-			"status = imager->AddToPath(this, &PointF(layoutRect->X, layoutRect->Y));",
-			"PointF tmpOrigin(layoutRect->X, layoutRect->Y);\n    status = imager->AddToPath(this, &tmpOrigin);",
-		),
-	])
-	patch_file("engine/entry/pathselfintersectremover.cpp", [
-		("for(int i = 0; i < count-1; i++)", "int i;\n    for(i = 0; i < count-1; i++)"),
-		("for(int i = 0; i < count-1; i++)", "for(i = 0; i < count-1; i++)"),
-	])
-	patch_file("engine/entry/pathwidener.cpp", [
-		("for(INT i = 0; i < count - 1; i++)", "INT i;\n        for(i = 0; i < count - 1; i++)"),
-	])
-	patch_file("engine/entry/graphicstext.cpp", [
-		(
-			"status = imager->Draw(this, &PointF(layoutRect->X, layoutRect->Y));",
-			"PointF tmpOrigin(layoutRect->X, layoutRect->Y);\n    status = imager->Draw(this, &tmpOrigin);",
-		),
-		(
-			"        status = DrawLine(\n"
-			"            &GpPen(\n"
-			"                brush,\n"
-			"                drawingParams[i].Y,\n"
-			"                UnitPixel\n"
-			"            ),\n"
-			"            points[0],\n"
-			"            points[1]\n"
-			"        );",
-			"        GpPen tmpPen(brush, drawingParams[i].Y, UnitPixel);\n"
-			"        status = DrawLine(&tmpPen, points[0], points[1]);",
-		),
-	])
-	patch_file("engine/text/imager/driverstringimager.cpp", [
-		(
-			"        status = Graphics->DrawFontStyleLine(\n"
-			"            &PointF(\n"
-			"                baseline.X,\n"
-			"                baseline.Y\n"
-			"            ),",
-			"        PointF tmpBaseline(baseline.X, baseline.Y);\n"
-			"        status = Graphics->DrawFontStyleLine(\n"
-			"            &tmpBaseline,",
-		),
-	])
-	patch_file("engine/text/imager/lineservicescallbacks.cpp", [
-		(
-			"        status = imager->Graphics->DrawLines(\n"
-			"            &GpPen(brush, penWidth, UnitPixel),\n"
-			"            origins,\n"
-			"            2\n"
-			"        );",
-			"        GpPen tmpPen(brush, penWidth, UnitPixel);\n"
-			"        status = imager->Graphics->DrawLines(&tmpPen, origins, 2);",
-		),
-	])
-
-	# render/: explicit &Class::Method member function pointers + template<>
-	patch_file("engine/render/line.cpp", [
-		(
-			"    OnePixelLineDDAAliased::DrawXMajor, \n"
-			"    OnePixelLineDDAAliased::DrawYMajor, \n"
-			"    OnePixelLineDDAAliased::DrawXMajorClip, \n"
-			"    OnePixelLineDDAAliased::DrawYMajorClip, ",
-			"    &OnePixelLineDDAAliased::DrawXMajor, \n"
-			"    &OnePixelLineDDAAliased::DrawYMajor, \n"
-			"    &OnePixelLineDDAAliased::DrawXMajorClip, \n"
-			"    &OnePixelLineDDAAliased::DrawYMajorClip, ",
-		),
-	])
-	patch_file("engine/render/aarasterizer.cpp", [
-		("(EpFillerFunction) (EpAntialiasedFiller::FillEdgesAlternate)", "(EpFillerFunction) (&EpAntialiasedFiller::FillEdgesAlternate)"),
-		("(EpFillerFunction) (EpAntialiasedFiller::FillEdgesWinding)", "(EpFillerFunction) (&EpAntialiasedFiller::FillEdgesWinding)"),
-		("(EpFillerFunction) (EpAliasedFiller::FillEdgesAlternate)", "(EpFillerFunction) (&EpAliasedFiller::FillEdgesAlternate)"),
-		("(EpFillerFunction) (EpAliasedFiller::FillEdgesWinding)", "(EpFillerFunction) (&EpAliasedFiller::FillEdgesWinding)"),
-	])
-	patch_file("engine/render/scan.cpp", [
-		("(NEXTBUFFERFUNCTION) EpScanEngine::NextBuffer;", "(NEXTBUFFERFUNCTION) &EpScanEngine::NextBuffer;"),
-		("(NEXTBUFFERFUNCTION) EpScanBitmap::NextBufferNative;", "(NEXTBUFFERFUNCTION) &EpScanBitmap::NextBufferNative;"),
-		("(SCANENDFUNCTION) EpScanBitmap::EndNative;", "(SCANENDFUNCTION) &EpScanBitmap::EndNative;"),
-		("(NEXTBUFFERFUNCTION) EpScanBitmap::NextBuffer32ARGB;", "(NEXTBUFFERFUNCTION) &EpScanBitmap::NextBuffer32ARGB;"),
-		("(SCANENDFUNCTION) EpScanBitmap::End32ARGB;", "(SCANENDFUNCTION) &EpScanBitmap::End32ARGB;"),
-	])
-	patch_file("engine/render/scandib.cpp", [
-		("for (INT xPos = startX; xPos < endX; xPos++)", "INT xPos;\n        for (xPos = startX; xPos < endX; xPos++)"),
-		("for (INT xPos = startX; xPos < endX; xPos++)", "INT xPos;\n        for (xPos = startX; xPos < endX; xPos++)"),
-		("(NEXTBUFFERFUNCTION) EpScanDIB::NextBufferFuncAlpha;", "(NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFuncAlpha;"),
-		("(NEXTBUFFERFUNCTION) EpScanDIB::NextBufferFuncOpaque;", "(NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFuncOpaque;"),
-		("(NEXTBUFFERFUNCTION) EpScanDIB::NextBufferFuncZeroOut;", "(NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFuncZeroOut;"),
-		("(NEXTBUFFERFUNCTION) NextBufferFunc32bpp;", "(NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFunc32bpp;"),
-		("(NEXTBUFFERFUNCTION) NextBufferFunc32bppOver;", "(NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFunc32bppOver;"),
-		("(NEXTBUFFERFUNCTION) NextBufferFunc24bppOver;", "(NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFunc24bppOver;"),
-		("(NEXTBUFFERFUNCTION) NextBufferFunc24bppBleed;", "(NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFunc24bppBleed;"),
-		("(NEXTBUFFERFUNCTION) NextBufferFunc24bpp;", "(NEXTBUFFERFUNCTION) &EpScanDIB::NextBufferFunc24bpp;"),
-	])
-	patch_file("engine/render/scandci.cpp", [
-		("(NEXTBUFFERFUNCTION) EpScanGdiDci::NextBuffer;", "(NEXTBUFFERFUNCTION) &EpScanGdiDci::NextBuffer;"),
-	])
-	patch_file("engine/render/stretch.inc", [
-		("void DpOutputSpanStretch<HighQualityBilinear>::StretchMiddleScanline2_MMX(", "template<>\nvoid DpOutputSpanStretch<HighQualityBilinear>::StretchMiddleScanline2_MMX("),
-		("void DpOutputSpanStretch<HighQualityBicubic>::StretchMiddleScanline2_MMX(", "template<>\nvoid DpOutputSpanStretch<HighQualityBicubic>::StretchMiddleScanline2_MMX("),
-	])
-
-	# imaging/api/resample.cpp: member fn ptr + for-loop scope
-	patch_file("engine/imaging/api/resample.cpp", [
-		("xscaleProc = ScaleLineBilinear;", "xscaleProc = &GpBitmapScaler::ScaleLineBilinear;"),
-		("xscaleProc = ScaleLineBilinear;", "xscaleProc = &GpBitmapScaler::ScaleLineBilinear;"),
-		("xscaleProc = ScaleLineAveraging;", "xscaleProc = &GpBitmapScaler::ScaleLineAveraging;"),
-		("xscaleProc = ScaleLineBicubic;", "xscaleProc = &GpBitmapScaler::ScaleLineBicubic;"),
-		("xscaleProc = ScaleLineNearestNeighbor;", "xscaleProc = &GpBitmapScaler::ScaleLineNearestNeighbor;"),
-		("pushSrcLineProc = PushSrcLineAveraging;", "pushSrcLineProc = &GpBitmapScaler::PushSrcLineAveraging;"),
-		("pushSrcLineProc = PushSrcLineBicubic;", "pushSrcLineProc = &GpBitmapScaler::PushSrcLineBicubic;"),
-		("pushSrcLineProc = PushSrcLineNearestNeighbor;", "pushSrcLineProc = &GpBitmapScaler::PushSrcLineNearestNeighbor;"),
-		("pushSrcLineProc = PushSrcLineBilinear;", "pushSrcLineProc = &GpBitmapScaler::PushSrcLineBilinear;"),
-		("for (INT j=i+1; j < 4; j++)", "INT j;\n            for (j=i+1; j < 4; j++)"),
-	])
-
-	# text/imager/: lvalue casts + for-loop scopes + temp addr
-	patch_file("engine/text/imager/bidianalysis.cpp", [
-		("#define SET_BIT(x,y)            (((UINT64)(x)) |= LSHIFTU64(1,y))", "#define SET_BIT(x,y)            ((x) |= LSHIFTU64(1,y))"),
-		("#define RESET_BIT(x,y)          (((UINT64)(x)) &= ~LSHIFTU64(1,y))", "#define RESET_BIT(x,y)          ((x) &= ~LSHIFTU64(1,y))"),
-		("for(INT counter = 0; counter < runLength; counter++)", "INT counter;\n    for(counter = 0; counter < runLength; counter++)"),
-	])
-	patch_file("engine/text/imager/fulltextimager.cpp", [
-		("for (INT i = 0; i < codepageCount; i++)", "INT i;\n        for (i = 0; i < codepageCount; i++)"),
-		("for (INT i = 0; i < spanCount; i++)", "INT i;\n    for (i = 0; i < spanCount; i++)"),
-		("for (INT i = 0; i < count; i++)\n            {\n                advance += tabAdvance[i];", "INT i;\n            for (i = 0; i < count; i++)\n            {\n                advance += tabAdvance[i];"),
-		(
-			"                    status = glyphImager.GetAdjustedGlyphAdvances(\n"
-			"                        &PointF(\n"
-			"                            ImagerOrigin.X + pointOrigin->x / WorldToIdeal,\n"
-			"                            ImagerOrigin.Y + pointOrigin->y / WorldToIdeal\n"
-			"                        ),",
-			"                    PointF tmpPt(ImagerOrigin.X + pointOrigin->x / WorldToIdeal, ImagerOrigin.Y + pointOrigin->y / WorldToIdeal);\n"
-			"                    status = glyphImager.GetAdjustedGlyphAdvances(\n"
-			"                        &tmpPt,",
-		),
-		(
-			"                status = Graphics->DrawLine(\n"
-			"                    &GpPen(brushRider.GetCurrentElement(), penWidth, UnitPixel),\n"
-			"                    lineStart.X,",
-			"                GpPen tmpPen(brushRider.GetCurrentElement(), penWidth, UnitPixel);\n"
-			"                status = Graphics->DrawLine(\n"
-			"                    &tmpPen,\n"
-			"                    lineStart.X,",
-		),
-		(
-			"    ScriptAnalysis uspAnalysis(&GpTextItem((ItemScript)ScriptThaiUsp, 0), 0, 0);",
-			"    GpTextItem tmpThaiItem((ItemScript)ScriptThaiUsp, 0);\n    ScriptAnalysis uspAnalysis(&tmpThaiItem, 0, 0);",
-		),
-		(
-			"    ScriptAnalysis analysis(&GpTextItem(script, 0), 0, 0);",
-			"    GpTextItem tmpScriptItem(script, 0);\n    ScriptAnalysis analysis(&tmpScriptItem, 0, 0);",
-		),
-		(
-			"        for (INT i = 0; i < MAX_ELLIPSIS; i++)",
-			"        INT i;\n        for (i = 0; i < MAX_ELLIPSIS; i++)",
-		),
-		(
-			"            status = newFace->GetShapingCache()->GetGlyphs(\n"
-			"                newFace == face ? &GpTextItem(0) : &item,",
-			"            GpTextItem tmpZeroItem(0);\n"
-			"            status = newFace->GetShapingCache()->GetGlyphs(\n"
-			"                newFace == face ? &tmpZeroItem : &item,",
-		),
-	])
-	patch_file("engine/text/imager/glyphplacement.cpp", [
-		("    i=0;\n    INT blankRuns = 0;", "    INT i=0;\n    INT blankRuns = 0;"),
-	])
+	for name in ("cliumpd.h", "local.h"):
+		publish(layer / "windows/core/ntgdi/client" / name, INC_DIR / name)
 
 
 def build(jobs: int, regen_rc: bool = False) -> None:
@@ -861,6 +475,7 @@ def build(jobs: int, regen_rc: bool = False) -> None:
 		*standard_sdk_includes(),
 	]
 
+	layout = esc(str(OUT_DIR / "components/gdiplus.layers"))
 	ninja = [
 		"ninja_required_version = 1.5",
 		f"cc = {CLANG}",
@@ -900,7 +515,7 @@ def build(jobs: int, regen_rc: bool = False) -> None:
 			obj = gobj_dir / f"{Path(fn).stem}.obj"
 			all_objs.append(obj)
 			rule = f"cc_{gname}" if src.suffix.lower() == ".c" else f"cxx_{gname}"
-			ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(src))}")
+			ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(src))} | {layout}")
 
 	# Separate gdiplusguids object (embedded in gdiplus.lib)
 	guids_src = ENGINE / "gdiplusguids/imagingguds.cpp"
@@ -916,7 +531,7 @@ def build(jobs: int, regen_rc: bool = False) -> None:
 	ninja.append("  depfile = $out.d")
 	ninja.append("  deps = gcc")
 	ninja.append("  description = CXX(gdiplusguids) $out")
-	ninja.append(f"build {esc(str(guids_obj))}: cxx_guids {esc(str(guids_src))}")
+	ninja.append(f"build {esc(str(guids_obj))}: cxx_guids {esc(str(guids_src))} | {layout}")
 
 	ninja_path = GDIP_DIR / "build.ninja"
 	write_if_changed(ninja_path, "\n".join(ninja) + "\n")
@@ -924,7 +539,7 @@ def build(jobs: int, regen_rc: bool = False) -> None:
 
 	# Compile resources
 	gdip_res = OBJ_DIR / "gdiplus.res"
-	if regen_rc or not gdip_res.exists():
+	if regen_rc or not gdip_res.exists() or (ENGINE / "flat/gdiplus.rc").stat().st_mtime_ns > gdip_res.stat().st_mtime_ns:
 		compile_rc(
 			ENGINE / "flat/gdiplus.rc",
 			gdip_res,

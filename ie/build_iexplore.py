@@ -4,9 +4,13 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from ie_common import (
+	stage_support,
 	BASE_DEFINES,
 	C_ONLY_FLAGS,
 	CLANG,
@@ -67,37 +71,8 @@ def build() -> None:
 	subprocess.run([str(CLANG), *common, *C_ONLY_FLAGS, "-c", str(IEXPLORE_SRC / "debug.c"), "-o", str(obj_debug)], check=True)
 	subprocess.run([str(CLANGXX), *common, *CXX_ONLY_FLAGS, "-c", str(IEXPLORE_SRC / "mainloop.cpp"), "-o", str(obj_main)], check=True)
 
-	manifest = GEN_DIR / "iexplore.manifest"
-	write_if_changed(
-		manifest,
-		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
-		'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\r\n'
-		'<assemblyIdentity\r\n'
-		'    name="Microsoft.Windows.InternetExplorer"\r\n'
-		'    processorArchitecture="ppc"\r\n'
-		'    version="6.0.0.0"\r\n'
-		'    type="win32"/>\r\n'
-		'<description>Internet Explorer</description>\r\n'
-		'<dependency>\r\n'
-		'    <dependentAssembly>\r\n'
-		'        <assemblyIdentity\r\n'
-		'            type="win32"\r\n'
-		'            name="Microsoft.Windows.Common-Controls"\r\n'
-		'            version="6.0.0.0"\r\n'
-		'            processorArchitecture="ppc"\r\n'
-		'            publicKeyToken="6595b64144ccf1df"\r\n'
-		'            language="*"\r\n'
-		'        />\r\n'
-		'    </dependentAssembly>\r\n'
-		'</dependency>\r\n'
-		'</assembly>\r\n',
-	)
+	stage_support("iexplore", GEN_DIR)
 	rc_wrap = GEN_DIR / "iexplore_wrap.rc"
-	write_if_changed(
-		rc_wrap,
-		'#include "iexplore.rc"\n'
-		'1 24 "iexplore.manifest"\n',
-	)
 	res_out = OBJ_DIR / "iexplore.res"
 	compile_rc(
 		rc_wrap,

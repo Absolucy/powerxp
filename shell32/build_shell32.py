@@ -13,6 +13,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import publish, stage_component
+
 SH32_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = SH32_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -441,115 +444,16 @@ def stage_overlays() -> tuple[Path, Path]:
 			write_if_changed(GEN_LOCAL_DIR / f"stock_{stem}a.cpp", "#undef UNICODE\n#undef _UNICODE\n" + txt)
 			write_if_changed(GEN_LOCAL_DIR / f"stock_{stem}w.cpp", "#ifndef UNICODE\n#define UNICODE\n#define _UNICODE\n#endif\n" + txt)
 
-	# Patch comdef.h + ndr64types.h
-	comdef = (SRC_DIR / "public/sdk/inc/comdef.h").read_text(errors="replace")
-	comdef = comdef.replace("#if defined(_COM_SMARTPTR_LEVEL2\n", "#if defined(_COM_SMARTPTR_LEVEL2)\n")
-	comdef = comdef.replace("#if defined(_COM_SMARTPTR_LEVEL2\r\n", "#if defined(_COM_SMARTPTR_LEVEL2)\r\n")
-	write_if_changed(INC_DIR / "comdef.h", comdef)
-
-	ndr64t = (SRC_DIR / "public/sdk/inc/ndr64types.h").read_text(errors="replace")
-	ndr64t = ndr64t.replace("#elif defined(_M_IX86)", "#elif defined(_M_IX86) || defined(_M_PPC)")
-	write_if_changed(INC_DIR / "ndr64types.h", ndr64t)
-
-	# Patch wowshlp.h (LPSZ -> LPSTR)
-	wowshlp = (XP_ROOT / "public/internal/base/inc/wowshlp.h").read_text(errors="replace")
-	wowshlp = wowshlp.replace("LPSZ", "LPSTR")
-	write_if_changed(INC_DIR / "wowshlp.h", wowshlp)
-
-	# Patch ATL 3.0 headers for PowerPC + Clang
-	atl30_dir = XP_ROOT / "public/sdk/inc/atl30"
-	atl_ppc_thunk = """#elif defined(_M_PPC)
-struct _stdcallthunk
-{
-    DWORD desc[2];
-    DWORD code[8];
-    void Init(DWORD_PTR proc, void *pThis)
-    {
-        DWORD p = (DWORD)(DWORD_PTR)pThis;
-        DWORD f = (DWORD)proc;
-        desc[0] = (DWORD)(DWORD_PTR)&code[0];
-        desc[1] = 0;
-        code[0] = 0x3C600000 | ((p >> 16) & 0xFFFF);
-        code[1] = 0x60630000 | (p & 0xFFFF);
-        code[2] = 0x3D800000 | ((f >> 16) & 0xFFFF);
-        code[3] = 0x618C0000 | (f & 0xFFFF);
-        code[4] = 0x804C0004;
-        code[5] = 0x818C0000;
-        code[6] = 0x7D8903A6;
-        code[7] = 0x4E800420;
-        FlushInstructionCache(GetCurrentProcess(), this, sizeof(*this));
-    }
-    void *GetCodeAddress() { return &desc[0]; }
-};
-#else
-#error Only AMD64, IA64, and X86 supported"""
-
-	atlbase = (atl30_dir / "atlbase.h").read_text(errors="replace")
-	atlbase = atlbase.replace("#else\n#error Only AMD64, IA64, and X86 supported", atl_ppc_thunk)
-	atlbase = atlbase.replace("#else\r\n#error Only AMD64, IA64, and X86 supported", atl_ppc_thunk)
-	# Only fix the CComQIPtr<IUnknown, &IID_IUnknown> specialization (not generic CComPtr<T>!)
-	marker = "class CComQIPtr<IUnknown, &IID_IUnknown>"
-	idx = atlbase.find(marker)
-	if idx != -1:
-		head, tail = atlbase[:idx], atlbase[idx:]
-		tail = tail.replace("_NoAddRefReleaseOnCComPtr<T>", "_NoAddRefReleaseOnCComPtr<IUnknown>", 2)
-		tail = tail.replace("HRESULT CopyTo(T** ppT)", "HRESULT CopyTo(IUnknown** ppT)", 1)
-		tail = tail.replace("__uuidof(T)", "__uuidof(IUnknown)", 2)
-		atlbase = head + tail
-
-	atlcom = (atl30_dir / "atlcom.h").read_text(errors="replace")
-	atlcom = atlcom.replace(
-		"#elif defined(_M_AMD64) || defined(_M_IX86)",
-		"#elif defined(_M_AMD64) || defined(_M_IX86) || defined(_M_PPC)",
-	)
-	atlcom = atlcom.replace(
-		"#if defined(_M_AMD64)\n#pragma comment(lib, \"atlamd64.lib\")\nextern \"C\" void CComStdCallThunkHelper(void);",
-		"#if defined(_M_AMD64) || defined(_M_PPC)\nextern \"C\" void CComStdCallThunkHelper(void);",
-	)
-	atlcom = atlcom.replace(
-		"#if defined(_M_AMD64)\r\n#pragma comment(lib, \"atlamd64.lib\")\r\nextern \"C\" void CComStdCallThunkHelper(void);",
-		"#if defined(_M_AMD64) || defined(_M_PPC)\r\nextern \"C\" void CComStdCallThunkHelper(void);",
-	)
-	atlcom = atlcom.replace(
-		"for (i = 0; pMap[i].pclsidPropPage != NULL; i++)",
-		"for (int i = 0; pMap[i].pclsidPropPage != NULL; i++)",
-	)
-
-	atlwin = (atl30_dir / "atlwin.h").read_text(errors="replace").replace("\r\n", "\n")
-	for old, new in [
-		("template <class TBase = CWindow>\nclass CAxWindowT : public TBase",
-		 "template <class TBase>\nclass CAxWindowT : public TBase"),
-		("template <class T, class TBase = CWindow, class TWinTraits = CControlWinTraits>\nclass ATL_NO_VTABLE CWindowImpl",
-		 "template <class T, class TBase, class TWinTraits>\nclass ATL_NO_VTABLE CWindowImpl"),
-		("template <class T, class TBase = CWindow>\nclass ATL_NO_VTABLE CDialogImpl",
-		 "template <class T, class TBase>\nclass ATL_NO_VTABLE CDialogImpl"),
-		("template <class T, class TBase = CWindow>\nclass ATL_NO_VTABLE CAxDialogImpl",
-		 "template <class T, class TBase>\nclass ATL_NO_VTABLE CAxDialogImpl"),
-		("template <WORD t_wDlgTemplateID, BOOL t_bCenter = TRUE>\nclass CSimpleDialog",
-		 "template <WORD t_wDlgTemplateID, BOOL t_bCenter>\nclass CSimpleDialog"),
-		("template <class TBase = CWindow, class TWinTraits = CControlWinTraits>\nclass CContainedWindowT",
-		 "template <class TBase, class TWinTraits>\nclass CContainedWindowT"),
-		("\t\tfor(i = 0; i < m_aChainEntry.GetSize(); i++)",
-		 "\t\tfor(int i = 0; i < m_aChainEntry.GetSize(); i++)"),
-	]:
-		atlwin = atlwin.replace(old, new)
-
-	# Symlink-stage atl30 so relative "..." includes inside ATL headers pick up our patched copies
-	atl_stage = PATCHED_DIR / "atl30"
-	atl_stage.mkdir(parents=True, exist_ok=True)
-	for f in atl30_dir.iterdir():
-		if f.is_file() and f.name.lower() not in {"atlbase.h", "atlcom.h", "atlwin.h"}:
-			dst = atl_stage / f.name
-			if not dst.exists() and not dst.is_symlink():
-				dst.symlink_to(f)
-	write_if_changed(atl_stage / "atlbase.h", atlbase)
-	write_if_changed(atl_stage / "atlcom.h", atlcom)
-	write_if_changed(atl_stage / "atlwin.h", atlwin)
-	# Remove stale copies in INC_DIR if any
-	for old_f in ["atlbase.h", "atlcom.h", "atlwin.h"]:
-		p_old = INC_DIR / old_f
-		if p_old.exists():
-			p_old.unlink()
+	stage = stage_component(BUILD_ROOT, XP_ROOT, "shell32")
+	com = stage_component(BUILD_ROOT, XP_ROOT, "com-headers")
+	for name in ("comdef.h", "ndr64types.h"):
+		publish(com / "public/sdk/inc" / name, INC_DIR / name)
+	publish(stage / "public/internal/base/inc/wowshlp.h", INC_DIR / "wowshlp.h")
+	publish(stage / "public/sdk/inc/linkdata.hxx", INC_DIR / "linkdata.hxx")
+	for ext in ("h", "cpp"):
+		publish(stage / f"shell/inc/droptgt.{ext}", INC_DIR / f"droptgt_inc.{ext}")
+	for src in (stage / "resources").iterdir():
+		publish(src, GEN_LOCAL_DIR / src.name)
 
 	# Forwarding headers for mixed-case includes on Linux
 	fwd = INC_DIR / "fwd"
@@ -612,435 +516,38 @@ struct _stdcallthunk
 	for mixed, lower in mixed_hdrs.items():
 		write_if_changed(fwd / mixed, f"#include <{lower}>\n")
 
-	def stage_dir(src_d: Path, dst_d: Path, overrides: dict[str, str]) -> None:
-		dst_d.mkdir(parents=True, exist_ok=True)
-		ov_l = {k.lower() for k in overrides}
-		for e in src_d.iterdir():
-			if e.is_file() and e.name.lower() not in ov_l:
-				dst = dst_d / e.name
-				if not dst.exists() and not dst.is_symlink():
-					dst.symlink_to(e)
-		for k, text in overrides.items():
-			write_if_changed(dst_d / k, text)
+	# Other DLLs consume patched/atl30 and patched/duser. Keep their
+	# include paths stable, including adjacent unmodified headers.
+	def stage_directory(original: Path, dest: Path) -> None:
+		dest.mkdir(parents=True, exist_ok=True)
+		changes = stage / original.relative_to(XP_ROOT)
+		for src in original.iterdir():
+			if not src.is_file():
+				continue
+			target = dest / src.name
+			if (changes / src.name).is_file():
+				publish(changes / src.name, target)
+			elif not target.is_symlink() or target.readlink() != src:
+				target.unlink(missing_ok=True)
+				target.symlink_to(src)
 
-	def apply_repls(path: Path, repls: list[tuple[str, str]]) -> str:
-		txt = path.read_text(errors="replace").replace("\r\n", "\n")
-		for old, new in repls:
-			txt = txt.replace(old, new)
-		return txt
+	stage_directory(XP_ROOT / "public/sdk/inc/atl30", PATCHED_DIR / "atl30")
+	stage_directory(XP_ROOT / "public/internal/windows/inc/duser", PATCHED_DIR / "duser")
+	stage_directory(SH32_SRC, PATCHED_DIR / "shell32")
+	for name in ("menuband", "unicpp"):
+		stage_directory(SH32_SRC / name, PATCHED_DIR / name)
+	publish(stage / "shell/shell32/unicpp/dutil.h", INC_DIR / "unicpp/dutil.h")
+	unicpp = PATCHED_DIR / "shell32/unicpp"
+	if not unicpp.exists() and not unicpp.is_symlink():
+		unicpp.symlink_to(PATCHED_DIR / "unicpp")
 
-	# Patch duser/duiconvert.h (inline BOOL IsOpaque / IsTransparent)
-	duiconv = apply_repls(XP_ROOT / "public/internal/windows/inc/duser/duiconvert.h", [
-		("inline IsOpaque(BYTE bAlphaLevel)", "inline BOOL IsOpaque(BYTE bAlphaLevel)"),
-		("inline IsTransparent(BYTE bAlphaLevel)", "inline BOOL IsTransparent(BYTE bAlphaLevel)"),
-	])
-	stage_dir(XP_ROOT / "public/internal/windows/inc/duser", PATCHED_DIR / "duser", {
-		"duiconvert.h": duiconv,
-	})
-
-	# Patch linkdata.hxx (missing BOOL return types on inline operator == / != / >)
-	linkdata = apply_repls(XP_ROOT / "public/sdk/inc/linkdata.hxx", [
-		("inline operator == ", "inline BOOL operator == "),
-		("inline operator != ", "inline BOOL operator != "),
-		("inline operator > ", "inline BOOL operator > "),
-		("inline\nCObjId::operator == ", "inline BOOL\nCObjId::operator == "),
-		("inline\nCObjId::operator != ", "inline BOOL\nCObjId::operator != "),
-		("inline CMachineId::operator == ", "inline BOOL CMachineId::operator == "),
-		("inline CMachineId::operator != ", "inline BOOL CMachineId::operator != "),
-		("inline CMachineId::operator > ", "inline BOOL CMachineId::operator > "),
-	])
-	write_if_changed(INC_DIR / "linkdata.hxx", linkdata)
-
-	# Patch unicpp headers + sources
-	unicpp_overrides = {
-		"dutil.h": apply_repls(SH32_SRC / "unicpp/dutil.h", [
-			("\nTCHAR g_szNone[];", "\nextern TCHAR g_szNone[];"),
-		]),
-		"deskstat.cpp": apply_repls(SH32_SRC / "unicpp/deskstat.cpp", [
-			("#define ENTERPROC()", "#define ENTERPROC(...)"),
-			("#define EXITPROC()", "#define EXITPROC(...)"),
-			("lpwstr = fSetSafeMode ? REG_DESKCOMP_SAFEMODE_SUFFIX_L : wszEdit;",
-			 "lpwstr = fSetSafeMode ? (LPWSTR)REG_DESKCOMP_SAFEMODE_SUFFIX_L : wszEdit;"),
-		]),
-		"dutil.cpp": apply_repls(SH32_SRC / "unicpp/dutil.cpp", [
-			("static fGlobalsInited = FALSE;", "static BOOL fGlobalsInited = FALSE;"),
-			("LPTSTR  lpValName = (fRestoredState ?", "LPCTSTR lpValName = (fRestoredState ?"),
-		]),
-		"dvoc.cpp": apply_repls(SH32_SRC / "unicpp/dvoc.cpp", [
-			("IProvideClassInfo2Impl<&CLSID_WebViewFolderContents, NULL,",
-			 "IProvideClassInfo2Impl<&CLSID_WebViewFolderContents, (const IID *)NULL,"),
-		]),
-		"shfvocx.cpp": apply_repls(SH32_SRC / "unicpp/shfvocx.cpp", [
-			("IProvideClassInfo2Impl<&CLSID_ShellFolderView, NULL,",
-			 "IProvideClassInfo2Impl<&CLSID_ShellFolderView, (const IID *)NULL,"),
-		]),
-		"startmnu.cpp": apply_repls(SH32_SRC / "unicpp/startmnu.cpp", [
-			("BOOL FeatureEnabled(LPTSTR pszFeature)", "BOOL FeatureEnabled(LPCTSTR pszFeature)"),
-		]),
-		"dcomp.cpp": apply_repls(SH32_SRC / "unicpp/dcomp.cpp", [
-			("for (int i=0; i<cComp; i++)", "int i;\n    for (i=0; i<cComp; i++)"),
-		]),
-		"desktop.cpp": apply_repls(SH32_SRC / "unicpp/desktop.cpp", [
-			("for (int i = 0; i < ARRAYSIZE(_rghChangeEvents); i++)",
-			 "int i;\n    for (i = 0; i < ARRAYSIZE(_rghChangeEvents); i++)"),
-			("for(int iPrimary = 0; iPrimary < nWorkAreas; iPrimary++)",
-			 "int iPrimary;\n    for(iPrimary = 0; iPrimary < nWorkAreas; iPrimary++)"),
-			("ATOMICRELEASE(const_cast<IExpDispSupport *>(_pbbd->_pautoEDS));",
-			 "ATOMICRELEASE(const_cast<IExpDispSupport *&>(_pbbd->_pautoEDS));"),
-		]),
-		"sendto.cpp": apply_repls(SH32_SRC / "unicpp/sendto.cpp", [
-			("for (int i = 0; i < c; i++)", "int i;\n    for (i = 0; i < c; i++)"),
-		]),
-	}
-	unicpp_stage = PATCHED_DIR / "unicpp"
-	stage_dir(SH32_SRC / "unicpp", unicpp_stage, unicpp_overrides)
-	write_if_changed(INC_DIR / "unicpp" / "dutil.h", unicpp_overrides["dutil.h"])
-
-	# Patch shell32 shared headers + individual C++ files
-	sh32_overrides = {
-		"defviewp.h": apply_repls(SH32_SRC / "defviewp.h", [
-			("operator !() const", "BOOL operator !() const"),
-			("inline BOOL _IsOwnerData();", "BOOL _IsOwnerData();"),
-		]),
-		"atldisp.h": apply_repls(SH32_SRC / "atldisp.h", [
-			("CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::",
-			 "CShell32AtlIDispatch<T, pclsid, piid, plibid, wMajor, wMinor, tihclass>::"),
-		]),
-		"findband.h": apply_repls(SH32_SRC / "findband.h", [
-			("IProvideClassInfo2Impl<&CLSID_FileSearchBand, NULL, &LIBID_Shell32>",
-			 "IProvideClassInfo2Impl<&CLSID_FileSearchBand, (const IID *)NULL, &LIBID_Shell32>"),
-		]),
-		"cpduihlp.h": apply_repls(SH32_SRC / "cpduihlp.h", [
-			("operator !() const", "bool operator !() const"),
-		]),
-		"prnfldr.h": apply_repls(SH32_SRC / "prnfldr.h", [
-			("static ReduceToLikeKinds(", "static BOOL ReduceToLikeKinds("),
-		]),
-		"enumidlist.h": apply_repls(SH32_SRC / "enumidlist.h", [
-			("class CEnumIDListBase : public CObjectWithSite, IEnumIDList",
-			 "class CEnumIDListBase : public CObjectWithSite, public IEnumIDList"),
-		]),
-		"contextmenu.h": apply_repls(SH32_SRC / "contextmenu.h", [
-			("class CContextMenuForwarder : IContextMenu3, IObjectWithSite",
-			 "class CContextMenuForwarder : public IContextMenu3, public IObjectWithSite"),
-		]),
-		"duiinfo.h": apply_repls(SH32_SRC / "duiinfo.h", [
-			("    static STDMETHODIMP Create(CDUIView* pDUIView, Value* pvDetailsSheet,IShellItemArray *psiItemArray,",
-			 "    ~CNameSpaceItemInfoList();\n    static STDMETHODIMP Create(CDUIView* pDUIView, Value* pvDetailsSheet,IShellItemArray *psiItemArray,"),
-		]),
-		"duiview.h": apply_repls(SH32_SRC / "duiview.h", [
-			("    friend CDUIView* Create_CDUIView(CDefView * pDefView);",
-			 "    friend CDUIView* Create_CDUIView(CDefView * pDefView);"),
-		]) + "\nCDUIView* Create_CDUIView(CDefView * pDefView);\n",
-		"assocarray.cpp": apply_repls(SH32_SRC / "assocarray.cpp", [
-			("MAKEAQX(ASSOCSTR_FRIENDLYDOCNAME, AQS_FRIENDLYTYPENAME, , NULL)",
-			 "MAKEAQX(ASSOCSTR_FRIENDLYDOCNAME, AQS_FRIENDLYTYPENAME, NULL)"),
-		]),
-		"contextmenu.cpp": apply_repls(SH32_SRC / "contextmenu.cpp", [
-			("class CContextMenuWithoutVerbs : CContextMenuForwarder",
-			 "class CContextMenuWithoutVerbs : public CContextMenuForwarder"),
-		]),
-		"findfilter.cpp": apply_repls(SH32_SRC / "findfilter.cpp", [
-			("bTextReg? L\"{regex}\" : L\"{phrase}\"", "const_cast<LPWSTR>(bTextReg? L\"{regex}\" : L\"{phrase}\")"),
-			("bTextReg? L\"{/regex}{/prop}\" : L\"{/phrase}{/prop}\"", "const_cast<LPWSTR>(bTextReg? L\"{/regex}{/prop}\" : L\"{/phrase}{/prop}\")"),
-			("iSizeType == 1? L\">\" : L\"<\"", "const_cast<LPWSTR>(iSizeType == 1? L\">\" : L\"<\")"),
-		]),
-		"filefldr.cpp": apply_repls(SH32_SRC / "filefldr.cpp", [
-			("TEXT(\"CLSID\\\\%s\\\\Implemented Categories\\\\%s\"), spsz, szCATID",
-			 "TEXT(\"CLSID\\\\%s\\\\Implemented Categories\\\\%s\"), (LPCTSTR)spsz, szCATID"),
-			("for (int cMax = GetMenuItemCount(hmenu) - 1 ; cMax >= 0 ; cMax--)",
-			 "int cMax;\n    for (cMax = GetMenuItemCount(hmenu) - 1 ; cMax >= 0 ; cMax--)"),
-		]),
-		"findfldr.cpp": apply_repls(SH32_SRC / "findfldr.cpp", [
-			("HRESULT DFWrapIContextMenu(HWND hwnd, IShellFolder *psf, LPCITEMIDLIST pidl,",
-			 "HRESULT DFWrapIContextMenus(IDataObject* pdo, IContextMenu* pcm1, IContextMenu* pcm2, REFIID riid, void** ppv);\nHRESULT DFWrapIContextMenu(HWND hwnd, IShellFolder *psf, LPCITEMIDLIST pidl,"),
-			("for (int iItem = 0; iItem < cItems; iItem++)",
-			 "int iItem;\n    for (iItem = 0; iItem < cItems; iItem++)"),
-			("for (int i = 0; i< cItems; i++)",
-			 "int i;\n    for (i = 0; i< cItems; i++)"),
-		]),
-		"fsassoc.cpp": apply_repls(SH32_SRC / "fsassoc.cpp", [
-			("class COpenAs\n",
-			 "BOOL_PTR CALLBACK OpenAsDlgProc(HWND hDlg, UINT wMsg, WPARAM wParam, LPARAM lParam);\n"
-			 "BOOL_PTR CALLBACK NoOpenDlgProc(HWND hDlg, UINT wMsg, WPARAM wParam, LPARAM lParam);\n"
-			 "class COpenAs\n"),
-		]),
-		"fsdrptgt.cpp": apply_repls(SH32_SRC / "fsdrptgt.cpp", [
-			("#define  FSDH(pfn, cf, dva, tymed) { {              0, NULL, dva, -1, tymed }, pfn, &cf  }",
-			 "#define  FSDH(pfn, cf, dva, tymed) { {              0, NULL, dva, -1, tymed }, &CFSDropTarget::pfn, &cf  }"),
-			("#define _FSDH(pfn, cf, dva, tymed) { { (CLIPFORMAT)cf, NULL, dva, -1, tymed }, pfn, NULL }",
-			 "#define _FSDH(pfn, cf, dva, tymed) { { (CLIPFORMAT)cf, NULL, dva, -1, tymed }, &CFSDropTarget::pfn, NULL }"),
-		]),
-		"regfldr.cpp": apply_repls(SH32_SRC / "regfldr.cpp", [
-			("    return (pidlr->idri.bFlags != _bFlagsLegacy) ?\n"
-			 "        // return the new padded clsid\n"
-			 "        ((UNALIGNED CLSID&)((LPIDREGITEMEX)&(pidlr->idri))->rgbPadding[_cbPadding]) :\n"
-			 "        // return the old non-padded clsid\n"
-			 "        (pidlr->idri.clsid);",
-			 "    if (pidlr->idri.bFlags != _bFlagsLegacy)\n"
-			 "        return ((UNALIGNED CLSID&)((LPIDREGITEMEX)&(pidlr->idri))->rgbPadding[_cbPadding]);\n"
-			 "    return const_cast<UNALIGNED CLSID&>(pidlr->idri.clsid);"),
-			("for (int i = _nRequiredItems - 1; i >= 0; i--)",
-			 "int i;\n    for (i = _nRequiredItems - 1; i >= 0; i--)"),
-			("for (UINT i = 0; i < pida->cidl; i++)",
-			 "UINT i;\n    for (i = 0; i < pida->cidl; i++)"),
-		]),
-		"regtreeitems.cpp": apply_repls(SH32_SRC / "regtreeitems.cpp", [
-			("(bCheck ? SZ_SSDEFAULVISUALSTYLEON : SZ_SSDEFAULVISUALSTYLEOFF)",
-			 "(BSTR)(bCheck ? SZ_SSDEFAULVISUALSTYLEON : SZ_SSDEFAULVISUALSTYLEOFF)"),
-		]),
-		"rundlg.cpp": apply_repls(SH32_SRC / "rundlg.cpp", [
-			("friend WINAPI RunFileDlg(", "friend int WINAPI RunFileDlg("),
-			("class CRunDlg", "DWORD CALLBACK CheckRunInSeparateThreadProc(void *pv);\nclass CRunDlg"),
-		]),
-		"scnotify.cpp": apply_repls(SH32_SRC / "scnotify.cpp", [
-			("\nCAnyAlias::_CustomTranslate()", "\nBOOL CAnyAlias::_CustomTranslate()"),
-		]),
-		"tracker.cpp": apply_repls(SH32_SRC / "tracker.cpp", [
-			("inline\nCDomainRelativeObjId::operator ==", "inline BOOL\nCDomainRelativeObjId::operator =="),
-			("inline\nCDomainRelativeObjId::operator !=", "inline BOOL\nCDomainRelativeObjId::operator !="),
-			("inline\nCVolumeId:: operator ==", "inline BOOL\nCVolumeId:: operator =="),
-			("inline\nCVolumeId:: operator !=", "inline BOOL\nCVolumeId:: operator !="),
-		]),
-		# MSVC for-loop scope hoists in shell32/
-		"bbckfldr.cpp": apply_repls(SH32_SRC / "bbckfldr.cpp", [
-			("for (UINT i = 0; pidl = IDA_GetIDListPtr(pida, i); i++)",
-			 "UINT i;\n    for (i = 0; pidl = IDA_GetIDListPtr(pida, i); i++)"),
-		]),
-		"colhndlr.cpp": apply_repls(SH32_SRC / "colhndlr.cpp", [
-			("for (int iProp = 0; iProp < _iCount; iProp++)",
-			 "int iProp;\n    for (iProp = 0; iProp < _iCount; iProp++)"),
-		]),
-		"ctrlfldr.cpp": apply_repls(SH32_SRC / "ctrlfldr.cpp", [
-			("for (int i = 0; i < _cplData.cModules; i++)",
-			 "int i;\n    for (i = 0; i < _cplData.cModules; i++)"),
-		]),
-		"defview.cpp": apply_repls(SH32_SRC / "defview.cpp", [
-			("inline BOOL CDefView::_IsOwnerData()", "BOOL CDefView::_IsOwnerData()"),
-			("for (int i = 0; i < ARRAYSIZE(_crCustomColors); i++)",
-			 "int i;\n    for (i = 0; i < ARRAYSIZE(_crCustomColors); i++)"),
-			("for (int i = 0; i < cButtons; i++)",
-			 "int i;\n    for (i = 0; i < cButtons; i++)"),
-			("for (int i = 0; i < cVisibleDefViewBtns; i++)",
-			 "int i;\n    for (i = 0; i < cVisibleDefViewBtns; i++)"),
-			("for (ULONG i = 0; fvm <= FVM_LAST && i < uView; fvm++, i++)",
-			 "ULONG i;\n        for (i = 0; fvm <= FVM_LAST && i < uView; fvm++, i++)"),
-		]),
-		"defviewcoldlg.cpp": apply_repls(SH32_SRC / "defviewcoldlg.cpp", [
-			("for (UINT i = 0; i < cVisible; i++)",
-			 "UINT i;\n    for (i = 0; i < cVisible; i++)"),
-			("for (int i = 0; i < cItems; i++)",
-			 "int i;\n        for (i = 0; i < cItems; i++)"),
-		]),
-		"defviewlegacy.cpp": apply_repls(SH32_SRC / "defviewlegacy.cpp", [
-			("for (int i = 0; i < CRID_COLORCOUNT; i++)",
-			 "int i;\n    for (i = 0; i < CRID_COLORCOUNT; i++)"),
-			("for (int nPrev=nNext-1; nPrev>=0; --nPrev)",
-			 "int nPrev;\n    for (nPrev=nNext-1; nPrev>=0; --nPrev)"),
-			("for (int nNext = -1; nUnique > 0; --nUnique)",
-			 "int nNext;\n    for (nNext = -1; nUnique > 0; --nUnique)"),
-		]),
-		"enumidlist.cpp": apply_repls(SH32_SRC / "enumidlist.cpp", [
-			("for (UINT i = 0; (i < ccsidls) && (cItems < ARRAYSIZE(rgItems)); i++)",
-			 "UINT i;\n    for (i = 0; (i < ccsidls) && (cItems < ARRAYSIZE(rgItems)); i++)"),
-		]),
-		"enumuicommand.cpp": apply_repls(SH32_SRC / "enumuicommand.cpp", [
-			("for (UINT i = 0 ; i < cuiCommand && rguiCommand[i]; i++)",
-			 "UINT i;\n    for (i = 0 ; i < cuiCommand && rguiCommand[i]; i++)"),
-		]),
-		"exedrop.cpp": apply_repls(SH32_SRC / "exedrop.cpp", [
-			("for (UINT i = 0; DragQueryFile((HDROP)medium.hGlobal, i, szPath, ARRAYSIZE(szPath)); i++)",
-			 "UINT i;\n    for (i = 0; DragQueryFile((HDROP)medium.hGlobal, i, szPath, ARRAYSIZE(szPath)); i++)"),
-		]),
-		"fileicon.cpp": apply_repls(SH32_SRC / "fileicon.cpp", [
-			("for (int i = 0; i < ARRAYSIZE(g_rgshil); i++)",
-			 "int i;\n    for (i = 0; i < ARRAYSIZE(g_rgshil); i++)"),
-			("for (int i = 0; i < ARRAYSIZE(c_rgCLSID); i++)",
-			 "int i;\n    for (i = 0; i < ARRAYSIZE(c_rgCLSID); i++)"),
-		]),
-		"filetbl.cpp": apply_repls(SH32_SRC / "filetbl.cpp", [
-			("for (int i = 0; i < ARRAYSIZE(g_rgshil); i++)",
-			 "int i;\n    for (i = 0; i < ARRAYSIZE(g_rgshil); i++)"),
-			("for (int i = 0; fSuccess && i < ARRAYSIZE(g_rgshil); i++)",
-			 "int i;\n    for (i = 0; fSuccess && i < ARRAYSIZE(g_rgshil); i++)"),
-		]),
-		"filtgrep.cpp": apply_repls(SH32_SRC / "filtgrep.cpp", [
-			("for (int i = 0; i < _cMatch; i++)",
-			 "int i;\n    for (i = 0; i < _cMatch; i++)"),
-		]),
-		"findcmd.cpp": apply_repls(SH32_SRC / "findcmd.cpp", [
-			("for (int j = cItems - 1; j >= 0; j--)",
-			 "int j;\n    for (j = cItems - 1; j >= 0; j--)"),
-		]),
-		"folderthumb.cpp": apply_repls(SH32_SRC / "folderthumb.cpp", [
-			("for (int i = 0; i < uNumPreviewsSoFar; i++)",
-			 "int i;\n    for (i = 0; i < uNumPreviewsSoFar; i++)"),
-		]),
-		"fsdata.cpp": apply_repls(SH32_SRC / "fsdata.cpp", [
-			("for (UINT i = 0; i < cFiles; i++)",
-			 "UINT i;\n    for (i = 0; i < cFiles; i++)"),
-		]),
-		"ftadv.cpp": apply_repls(SH32_SRC / "ftadv.cpp", [
-			("for (int i=0; (i < iCount) && !fSel; ++i)",
-			 "int i;\n    for (i=0; (i < iCount) && !fSel; ++i)"),
-		]),
-		"ftprop.cpp": apply_repls(SH32_SRC / "ftprop.cpp", [
-			("for (int i=0; (i < iCount) && !fSel; ++i)",
-			 "int i;\n    for (i=0; (i < iCount) && !fSel; ++i)"),
-		]),
-		"hwshlexc.cpp": apply_repls(SH32_SRC / "hwshlexc.cpp", [
-			("for (ULONG cb = 0; *pszCmdLine && (cb < sizeof(buf)); cb++)",
-			 "ULONG cb;\n    for (cb = 0; *pszCmdLine && (cb < sizeof(buf)); cb++)"),
-		]),
-		"idldata.cpp": apply_repls(SH32_SRC / "idldata.cpp", [
-			("for (int i = 0; i < MAX_FORMATS; i++)",
-			 "int i;\n    for (i = 0; i < MAX_FORMATS; i++)"),
-			("for (UINT cfmt = 0; cfmt < MAX_FORMATS; cfmt++)",
-			 "UINT cfmt;\n    for (cfmt = 0; cfmt < MAX_FORMATS; cfmt++)"),
-		]),
-		"idldrop.cpp": apply_repls(SH32_SRC / "idldrop.cpp", [
-			("for (int nItem = 0; nItem < ARRAYSIZE(c_IDEffects); ++nItem)",
-			 "int nItem;\n    for (nItem = 0; nItem < ARRAYSIZE(c_IDEffects); ++nItem)"),
-		]),
-		"mergfldr.cpp": apply_repls(SH32_SRC / "mergfldr.cpp", [
-			("for (UINT i = 0; i < cidl; i++)",
-			 "UINT i;\n    for (i = 0; i < cidl; i++)"),
-			("for (UINT i = 0; SUCCEEDED(hr) && i < cidl; i++)",
-			 "UINT i;\n        for (i = 0; SUCCEEDED(hr) && i < cidl; i++)"),
-			("for (CMergedFolder*pmf = this->_pmf; pmf && (NULL == *ppnsDstRoot); pmf = pmf->_Parent())",
-			 "CMergedFolder* pmf;\n    for (pmf = this->_pmf; pmf && (NULL == *ppnsDstRoot); pmf = pmf->_Parent())"),
-		]),
-		"prop.cpp": apply_repls(SH32_SRC / "prop.cpp", [
-			("for (ULONG i = 0; i < cFetched; i++)",
-			 "ULONG i;\n                    for (i = 0; i < cFetched; i++)"),
-		]),
-		"prnfldr.cpp": apply_repls(SH32_SRC / "prnfldr.cpp", [
-			("for (UINT i = 0; i < pida->cidl; i++)",
-			 "UINT i;\n    for (i = 0; i < pida->cidl; i++)"),
-		]),
-		"shlobjs.cpp": apply_repls(SH32_SRC / "shlobjs.cpp", [
-			("for (int idsa = 0; idsa < GetItemCount(); idsa++)",
-			 "int idsa;\n    for (idsa = 0; idsa < GetItemCount(); idsa++)"),
-		]),
-		"startpin.cpp": apply_repls(SH32_SRC / "startpin.cpp", [
-			("for (int i = 0; i < ARRAYSIZE(c_rgcsidlRelative); i++)",
-			 "int i;\n    for (i = 0; i < ARRAYSIZE(c_rgcsidlRelative); i++)"),
-		]),
-		"stgfldr.cpp": apply_repls(SH32_SRC / "stgfldr.cpp", [
-			("for (UINT cItems = 0; (cItems != celt) && SUCCEEDED(hr) && (hr != S_FALSE) ; )",
-			 "UINT cItems;\n    for (cItems = 0; (cItems != celt) && SUCCEEDED(hr) && (hr != S_FALSE) ; )"),
-		]),
-		"viewstate.cpp": apply_repls(SH32_SRC / "viewstate.cpp", [
-			("for (int i = 0; i < iCount; i++)",
-			 "int i;\n    for (i = 0; i < iCount; i++)"),
-			("for (UINT iReal = 0; ; iReal++)",
-			 "UINT iReal;\n    for (iReal = 0; ; iReal++)"),
-		]),
-	}
-
-	sh32_stage = PATCHED_DIR / "shell32"
-	stage_dir(SH32_SRC, sh32_stage, sh32_overrides)
-	# Symlink unicpp subdir inside sh32_stage -> unicpp_stage so #include "unicpp/dutil.h" hits patched dutil.h
-	u_link = sh32_stage / "unicpp"
-	if not u_link.exists() and not u_link.is_symlink():
-		u_link.symlink_to(unicpp_stage)
-
-	# Patch menuband headers + sources
-	droptgt_h = apply_repls(SHELL_ROOT / "inc/droptgt.h", [
-		("IDropTarget* pdt3 = NULL);", "IDropTarget* pdt3);"),
-	])
-	droptgt_cpp_inc = apply_repls(SHELL_ROOT / "inc/droptgt.cpp", [
-		('#include "droptgt.h"', '#include "droptgt_inc.h"'),
-	])
-	write_if_changed(INC_DIR / "droptgt_inc.h", droptgt_h)
-	write_if_changed(INC_DIR / "droptgt_inc.cpp", droptgt_cpp_inc)
-
-	mb_overrides = {
-		"menubar.h": apply_repls(SH32_SRC / "menuband/menubar.h", [
-			("HRESULT TrackShellMenu(HWND hwnd, LPRECT prc, IShellMenu* psm, DWORD dwFlags);",
-			 "// HRESULT TrackShellMenu(...) unused & conflicts with iepriv.h class TrackShellMenu"),
-		]),
-		"droptgt.cpp": apply_repls(SH32_SRC / "menuband/droptgt.cpp", [
-			('#include "..\\inc\\droptgt.h"', '#include "droptgt_inc.h"'),
-			('#include "..\\inc\\droptgt.cpp"', '#include "droptgt_inc.cpp"'),
-		]),
-		"menuband.cpp": apply_repls(SH32_SRC / "menuband/menuband.cpp", [
-			("CMenuToolbarBase *pmtb = ToolbarMenu_Create(hwnd);",
-			 "extern CMenuToolbarBase* ToolbarMenu_Create(HWND hwnd);\n    CMenuToolbarBase *pmtb = ToolbarMenu_Create(hwnd);"),
-		]),
-		"menubar.cpp": apply_repls(SH32_SRC / "menuband/menubar.cpp", [
-			("static const iPosition[] =", "static const UINT iPosition[] ="),
-			("pdb = CMenuBand_Create(psf, pidl, FALSE);",
-			 "extern CMenuBand * CMenuBand_Create(IShellFolder* psf, LPCITEMIDLIST pidl, BOOL fEditable);\n            pdb = CMenuBand_Create(psf, pidl, FALSE);"),
-		]),
-		"mnfolder.cpp": apply_repls(SH32_SRC / "menuband/mnfolder.cpp", [
-			("for (int i = 0; i < iCount; i++)", "int i;\n    for (i = 0; i < iCount; i++)"),
-		]),
-		"mnstatic.cpp": apply_repls(SH32_SRC / "menuband/mnstatic.cpp", [
-			("for (int i = 0; CallCB(i, SMC_GETIMAGELISTS, (WPARAM)&himlLarge, (LPARAM)&himlSmall) == S_OK; i++)",
-			 "int i;\n    for (i = 0; CallCB(i, SMC_GETIMAGELISTS, (WPARAM)&himlLarge, (LPARAM)&himlSmall) == S_OK; i++)"),
-		]),
-	}
-	mb_stage = PATCHED_DIR / "menuband"
-	stage_dir(SH32_SRC / "menuband", mb_stage, mb_overrides)
-
-	# RC-only empty stubs for C-only COM/RPC headers pulled in by shlobj.h
-	rc_inc = INC_DIR / "rc_inc"
-	rc_inc.mkdir(parents=True, exist_ok=True)
-	for h in ["ole2.h", "objbase.h", "rpc.h", "prsht.h", "shlwapi.h", "shlwapip.h", "wincrui.h", "shobjidl.h", "shlobjp.h", "comctrlp.h", "shellapi.h", "commctrl.h"]:
-		# Only stub pure-IDL/C-declaration headers; keep commctrl/prsht/shlwapip/wincrui/shellapi/shlobj!
-		pass
-	for h in ["ole2.h", "objbase.h", "rpc.h", "shobjidl.h", "oleidl.h", "oaidl.h", "ocidl.h", "docobj.h", "urlmon.h"]:
-		write_if_changed(rc_inc / h, "/* skipped during RC_INVOKED */\n")
-
-	# Small C/C++ overlays for shell32 + shell/lib
-	def patch_src(src_p: Path, tag: str, repls: list[tuple[str, str]]) -> Path:
-		txt = src_p.read_text(errors="replace")
-		for old, new in repls:
-			txt = txt.replace(old, new)
-		dst = PATCHED_DIR / tag
-		write_if_changed(dst, txt)
-		return dst
-
-	patch_src(SH32_SRC / "about.c", "about.c", [
-		("    ap.hIcon = hIcon;",
-		 "    {\n"
-		 "        WNDCLASSW wc;\n"
-		 "        if (!GetClassInfoW(NULL, WC_LINK, &wc) && GetClassInfoW(NULL, L\"Static\", &wc)) {\n"
-		 "            wc.style |= CS_GLOBALCLASS;\n"
-		 "            wc.lpszClassName = WC_LINK;\n"
-		 "            RegisterClassW(&wc);\n"
-		 "        }\n"
-		 "    }\n"
-		 "    ap.hIcon = hIcon;"),
-	])
-	patch_src(SH32_SRC / "defclsf.c", "defclsf.c", [
-		("(IClassFactory *)*ppv = &pacf->cf;", "*ppv = (IClassFactory *)&pacf->cf;"),
-	])
-	patch_src(SH32_SRC / "path.c", "path.c", [
-		("// No mount                                             E:\\ ", "// No mount                                             E:/"),
-		("// No mount                                             E:\\\n", "// No mount                                             E:/\n"),
-		("// No mount                                             E:\\\r\n", "// No mount                                             E:/\r\n"),
-	])
-	patch_src(SH32_SRC / "pifmgr.c", "pifmgr.c", [
-		("int WINAPI PifMgr_SetProperties(HANDLE hProps, LPCSTR lpszGroup, void *lpProps, int cbProps, UINT flOpt)",
-		 "int WINAPI PifMgr_SetProperties(HANDLE hProps, LPCSTR lpszGroup, const VOID *lpProps, int cbProps, UINT flOpt)"),
-		("BOOL AddGroupData(PPROPLINK ppl, LPCSTR lpszGroup, LPCVOID lpGroup, int cbGroup)",
-		 "BOOL AddGroupData(PPROPLINK ppl, LPCSTR lpszGroup, LPVOID lpGroup, int cbGroup)"),
-	])
-	patch_src(SHLIB_SRC / "cnctnpt.cpp", "cnctnpt.cpp", [
-		("return CConnectionPointEnum_Create(this, 0, ppEnumOut);",
-		 "extern HRESULT CConnectionPointEnum_Create(CConnectionPoint *pcp, int iPos, IEnumConnections **pecOut);\n    return CConnectionPointEnum_Create(this, 0, ppEnumOut);"),
-	])
-	patch_src(SHLIB_SRC / "util.cpp", "lib_util.cpp", [
-		("*pclsid = pidlr ? pidlr->clsid : CLSID_NULL;",
-		 "if (pidlr) *pclsid = pidlr->clsid; else *pclsid = CLSID_NULL;"),
-		("for (int iItem = 0; iItem < cMenuItems; iItem++)",
-		 "int iItem;\n    for (iItem = 0; iItem < cMenuItems; iItem++)"),
-		("for (UINT i = 0; i<cidl ; i++)",
-		 "UINT i;\n    for (i = 0; i<cidl ; i++)"),
-	])
-
+	# Empty COM/RPC declarations for RC_INVOKED only.
+	for name in ("ole2.h", "objbase.h", "rpc.h", "shobjidl.h", "oleidl.h", "oaidl.h", "ocidl.h", "docobj.h", "urlmon.h"):
+		publish(stage / "rc/skip.h", INC_DIR / "rc_inc" / name)
+	for name in ("about.c", "defclsf.c", "path.c", "pifmgr.c"):
+		publish(stage / "shell/shell32" / name, PATCHED_DIR / name)
+	publish(stage / "shell/lib/cnctnpt.cpp", PATCHED_DIR / "cnctnpt.cpp")
+	publish(stage / "shell/lib/util.cpp", PATCHED_DIR / "lib_util.cpp")
 	return pub_def, priv_def
 
 
@@ -1189,6 +696,8 @@ def build(clean: bool, jobs: int) -> None:
 		"",
 	]
 
+	# Removing a patch can restore a symlink to an older XP source.
+	layout = OUT_DIR / "components/shell32.layers"
 	direct_objs: list[Path] = []
 	archive_groups: dict[str, list[Path]] = {}
 
@@ -1208,7 +717,7 @@ def build(clean: bool, jobs: int) -> None:
 			archive_groups.setdefault(archive, []).append(obj)
 		else:
 			direct_objs.append(obj)
-		ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(actual))}")
+		ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(actual))} | {esc(str(layout))}")
 		ninja.append(f"  extra = {extra}")
 
 	# Direct shell32 core: srcc.inc (C), srccpp.inc (C++), unicpp/srccpp.inc (C++)
@@ -1267,40 +776,9 @@ def build(clean: bool, jobs: int) -> None:
 
 	# Compile shell32.rc with XP rc.exe via Wine (cached in obj/shell32.res)
 	sh32_manifest = GEN_LOCAL_DIR / "shell32.manifest"
-	write_if_changed(
-		sh32_manifest,
-		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
-		'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\r\n'
-		'<assemblyIdentity\r\n'
-		'    name="Microsoft.Windows.Shell.shell32"\r\n'
-		'    processorArchitecture="ppc"\r\n'
-		'    version="5.1.0.0"\r\n'
-		'    type="win32"/>\r\n'
-		'<description>Windows Shell</description>\r\n'
-		'<dependency>\r\n'
-		'    <dependentAssembly>\r\n'
-		'        <assemblyIdentity\r\n'
-		'            type="win32"\r\n'
-		'            name="Microsoft.Windows.Common-Controls"\r\n'
-		'            version="6.0.0.0"\r\n'
-		'            processorArchitecture="ppc"\r\n'
-		'            publicKeyToken="6595b64144ccf1df"\r\n'
-		'            language="*"\r\n'
-		'        />\r\n'
-		'    </dependentAssembly>\r\n'
-		'</dependency>\r\n'
-		'</assembly>\r\n',
-	)
 	res_file = OBJ_DIR / "shell32.res"
-	if not res_file.exists():
-		rc_wrap = GEN_LOCAL_DIR / "shell32_wrap.rc"
-		write_if_changed(
-			rc_wrap,
-			'#define SXS_ASSEMBLY_VERSION "5.1.0.0"\n'
-			'#define SXS_ASSEMBLY_NAME "Microsoft.Windows.Shell.shell32"\n'
-			'#include "shell32.rc"\n'
-			'124 24 "shell32.manifest"\n',
-		)
+	rc_wrap = GEN_LOCAL_DIR / "shell32_wrap.rc"
+	if not res_file.exists() or any(p.stat().st_mtime_ns > res_file.stat().st_mtime_ns for p in (sh32_manifest, rc_wrap)):
 		env = os.environ.copy()
 		env["DISPLAY"] = ""
 		env["WINEDEBUG"] = "-all"
@@ -1397,9 +875,14 @@ def build(clean: bool, jobs: int) -> None:
 
 def main() -> None:
 	ap = argparse.ArgumentParser()
-	ap.add_argument("--clean", action="store_true")
+	modes = ap.add_mutually_exclusive_group()
+	modes.add_argument("--clean", action="store_true")
+	modes.add_argument("--stage-only", action="store_true", help="Prepare shared shell and ATL headers before compiling dependent DLLs")
 	ap.add_argument("-j", type=int, default=os.cpu_count() or 8)
 	args = ap.parse_args()
+	if args.stage_only:
+		stage_overlays()
+		return
 	build(args.clean, args.j)
 
 

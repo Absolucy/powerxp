@@ -1,0 +1,52 @@
+Trace session initialization and the initial command over the console and
+serial port.
+
+diff --git a/base/subsys/sm/server/smss.c b/base/subsys/sm/server/smss.c
+index d7aca81bec684d2bad7c318000aa11979de86cbe..7cdbe36d47cce358b23dc48818eb7f6469e34829 100644
+--- a/base/subsys/sm/server/smss.c
++++ b/base/subsys/sm/server/smss.c
+@@ -18,6 +18,16 @@ Revision History:
+ --*/
+ 
+ #include "smsrvp.h"
++#include <stdarg.h>
++#include <stdio.h>
++static void SmpTrace(const char *fmt, ...) {
++    char a[160]; WCHAR w[160]; UNICODE_STRING u; va_list ap; int n, i;
++    va_start(ap, fmt); n = _vsnprintf(a, sizeof(a) - 1, fmt, ap); va_end(ap);
++    if (n < 0 || n >= (int)sizeof(a) - 1) n = (int)sizeof(a) - 1;
++    a[n] = 0; for (i = 0; i < n; i++) w[i] = (WCHAR)(UCHAR)a[i]; w[n] = 0;
++    u.Buffer = w; u.Length = (USHORT)(n * 2); u.MaximumLength = (USHORT)((n + 1) * 2);
++    NtDisplayString(&u);
++}
+ 
+ #if defined(REMOTE_BOOT)
+ char SmpFormatKeyword[] = "NETBOOTFORMAT";
+@@ -108,7 +118,9 @@ __cdecl main(
+         Parameters[ 3 ] = 0;
+ 
+ 
++        SmpTrace("[smss] calling SmpInit...\n");
+         Status = SmpInit( &InitialCommand, &ProcessHandles[ 0 ] );
++        SmpTrace("[smss] SmpInit returned 0x%08lx\n", Status);
+         if (!NT_SUCCESS( Status )) {
+             KdPrint(( "SMSS: SmpInit return failure - Status == %x\n", Status ));
+             RtlInitUnicodeString( &UnicodeParameter, L"Session Manager Initialization" );
+@@ -145,7 +157,9 @@ __cdecl main(
+                 InitialCommand = DebugInitialCommand;
+                 }
+ 
++            SmpTrace("[smss] launching initial command...\n");
+             Status = SmpExecuteInitialCommand( 0L, &InitialCommand, &ProcessHandles[ 1 ], NULL );
++            SmpTrace("[smss] SmpExecuteInitialCommand returned 0x%08lx\n", Status);
+ 
+             if (NT_SUCCESS( Status )) {
+ 
+@@ -215,6 +229,7 @@ __cdecl main(
+                 KdPrint(( "SMSS: Initial command '%wZ' terminated when it wasn't supposed to.\n", &InitialCommand ));
+             }
+ 
++            SmpTrace("[smss] terminating! qst=0x%08lx exit=0x%08lx who=%ls\n", Status, ProcessInfo.ExitStatus, UnicodeParameter.Buffer ? UnicodeParameter.Buffer : L"?");
+             if (NT_SUCCESS( Status )) {
+                 Parameters[ 1 ] = (ULONG)ProcessInfo.ExitStatus;
+             } else {

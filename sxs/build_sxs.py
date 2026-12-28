@@ -11,6 +11,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import publish, stage_component
+
 SXS_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = SXS_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -23,7 +26,6 @@ MSVCRT_GEN_INC = BUILD_ROOT / "msvcrt" / "gen" / "inc"
 OBJ_DIR = SXS_DIR / "obj"
 GEN_LOCAL_DIR = SXS_DIR / "gen"
 INC_DIR = SXS_DIR / "inc"
-PATCHED_DIR = SXS_DIR / "patched"
 
 XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
 FUSION_ROOT = XP_ROOT / "base/win32/fusion"
@@ -254,10 +256,9 @@ def wine_env() -> dict[str, str]:
 	return env
 
 
-def stage_generated() -> Path:
+def stage_generated() -> tuple[Path, Path]:
 	GEN_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
 	INC_DIR.mkdir(parents=True, exist_ok=True)
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
 
 	# 1. Run MIDL on fusion.idl and fuspriv.idl
 	for idl_name in ("fusion", "fuspriv"):
@@ -327,158 +328,13 @@ def stage_generated() -> Path:
 			p.unlink()
 		p.symlink_to(target)
 
-	# Patch sxsmain.cpp so DllStartup_CrtInit succeeds cleanly with dynamic msvcrt.dll
-	sxsmain_src = FUSION_ROOT / "sxsmain/sxsmain.cpp"
-	sxsmain_txt = sxsmain_src.read_text(errors="replace")
-	old_crt = "BOOL WINAPI\nDllStartup_CrtInit(HINSTANCE hInstance, DWORD dwReason, PVOID pvReserved)"
-	if old_crt not in sxsmain_txt:
-		raise RuntimeError("sxsmain.cpp DllStartup_CrtInit mismatch")
-	sxsmain_txt = sxsmain_txt.replace(
-		"fSuccess = _CRT_INIT(hInstance, dwReason, pvReserved);",
-		"fSuccess = TRUE;",
-		1,
+	stage = stage_component(
+		BUILD_ROOT, XP_ROOT, "sxs",
+		subtrees=["base/win32/fusion/inc", "base/win32/fusion/xmlparser"],
 	)
-	sxsmain_txt = sxsmain_txt.replace(
-		"_aexit_rtn = SxsCrtAExitRoutine;",
-		"(void)SxsCrtAExitRoutine;",
-		1,
-	)
-	sxsmain_txt = sxsmain_txt.replace(
-		"_set_error_mode(_OUT_TO_STDERR);",
-		"(void)0;",
-		1,
-	)
-	(PATCHED_DIR / "sxsmain.cpp").write_text(sxsmain_txt)
-
-	# Stage fusion/inc and fusion/xmlparser via symlinks so quoted local includes pick up patches
-	def stage_dir_with_patches(src_dir: Path, dst_dir: Path, patches: dict[str, list[tuple[str, str]]]) -> None:
-		dst_dir.mkdir(parents=True, exist_ok=True)
-		for item in src_dir.iterdir():
-			if item.is_file():
-				dst = dst_dir / item.name
-				if item.name in patches:
-					txt = item.read_text(errors="replace")
-					for old, new in patches[item.name]:
-						if old not in txt:
-							raise RuntimeError(f"sxs patch mismatch in {item.name}: {old!r}")
-						txt = txt.replace(old, new, 1)
-					if not dst.exists() or dst.is_symlink() or dst.read_text(errors="replace") != txt:
-						if dst.is_symlink() or dst.exists():
-							dst.unlink()
-						dst.write_text(txt)
-				else:
-					if not dst.is_symlink() or dst.resolve() != item.resolve():
-						if dst.is_symlink() or dst.exists():
-							dst.unlink()
-						dst.symlink_to(item)
-
-	stage_dir_with_patches(
-		FUSION_ROOT / "inc",
-		PATCHED_DIR / "inc",
-		{
-			"debmacro.h": [
-				("#define FN_TRACE() DEFINE_STATIC_FN_TRACE_CONTEXT(); FN_TRACE_EX(__stc, , FALSE)",
-				 "#define FN_TRACE() DEFINE_STATIC_FN_TRACE_CONTEXT(); FN_TRACE_EX(__stc, FALSE)"),
-			],
-			"processorarchitecture.h": [
-				("#elif defined(_IA64_)\n#define DEFAULT_ARCHITECTURE PROCESSOR_ARCHITECTURE_IA64",
-				 "#elif defined(_IA64_)\n#define DEFAULT_ARCHITECTURE PROCESSOR_ARCHITECTURE_IA64\n#elif defined(_PPC_)\n#define DEFAULT_ARCHITECTURE PROCESSOR_ARCHITECTURE_PPC"),
-			],
-			"fusionbuffer.h": [
-				("inline HRESULT \nFusionCopyContents<CBaseStringBuffer>(",
-				 "template<>\ninline HRESULT \nFusionCopyContents<CBaseStringBuffer>("),
-				("        TMutableString dot;\n\n        const TMutableString end = End();\n\n        IFW32FALSE_EXIT(TCharTraits::Win32ReverseFind(dot, m_prgchBuffer, m_cch, this->DotChar(), false));",
-				 "        TConstantString dotc = NULL;\n        TMutableString dot;\n\n        const TMutableString end = End();\n\n        IFW32FALSE_EXIT(TCharTraits::Win32ReverseFind(dotc, m_prgchBuffer, m_cch, this->DotChar(), false));\n        dot = const_cast<TMutableString>(dotc);"),
-				("        TMutableString end;\n        TMutableString dot;",
-				 "        TConstantString end;\n        TConstantString dot;"),
-			],
-			"fusionstring.h": [
-				("private: // deliberately not implemented\n    CUnicodeString(const CUnicodeString&);",
-				 "public:\n    CUnicodeString(const CUnicodeString&) = default;\nprivate: // deliberately not implemented"),
-			],
-			"fusionhash.h": [
-				("IFW32FALSE_EXIT(m_prgBucketChains[iBucket].InsertOrUpdateIf T2P(TThisHashTable, T)(this, keyin, valuein, ulPseudoKey, pt, pmfn));",
-				 "IFW32FALSE_EXIT((m_prgBucketChains[iBucket].InsertOrUpdateIf T2P(TThisHashTable, T)(this, keyin, valuein, ulPseudoKey, pt, pmfn)));"),
-				("template <typename TKPassed, typename TKStored, typename TVPassed, typename TVStored, class THashHelper = CHashTableHelper<TKPassed, TKStored, TVPassed, TVStored>, ULONG nInlineBucketChains = 7, bool fAllowDups = false> class CHashTableIter",
-				 "template <typename TKPassed, typename TKStored, typename TVPassed, typename TVStored, class THashHelper, ULONG nInlineBucketChains, bool fAllowDups> class CHashTableIter"),
-				("THashTable::CBucket *pCBucket = m_Iter.RemoveCurrent(eDequeIteratorMoveForward);",
-				 "typename THashTable::CBucket *pCBucket = m_Iter.RemoveCurrent(eDequeIteratorMoveForward);"),
-			],
-			"stringpool.h": [
-				("m_dequeSegments.Clear<CStringPoolHeap>(this, CStringPoolHeap::ClearSegment);",
-				 "m_dequeSegments.Clear<CStringPoolHeap>(this, &CStringPoolHeap::ClearSegment);"),
-				("m_dequeSingletons.Clear<CStringPoolHeap>(this, CStringPoolHeap::ClearSingleton);",
-				 "m_dequeSingletons.Clear<CStringPoolHeap>(this, &CStringPoolHeap::ClearSingleton);"),
-			],
-			"smartptr.h": [
-				("template <typename T, PCSTR pszTypeName>\nclass CSxsPointer : public CSxsPointerBase<T, CSxsPointer>\n{\n    typedef CSxsPointerBase<T, CSxsPointer> Base;\n    CSxsPointer(const CSxsPointer&); // deliberately not implemented\n    operator=(const CSxsPointer&); // deliberately not implemented",
-				 "template <typename T, const char *pszTypeName = NULL>\nclass CSxsPointer : public CSxsPointerBase<T, CSxsPointer<T, pszTypeName> >\n{\n    typedef CSxsPointerBase<T, CSxsPointer<T, pszTypeName> > Base;\n    CSxsPointer(const CSxsPointer&); // deliberately not implemented\n    void operator=(const CSxsPointer&); // deliberately not implemented"),
-				("#define SMARTTYPEDEF(_T) static PCSTR ms_szTypeName\n#define SMARTTYPE(_T) __declspec(selectany) PCSTR _T::ms_szTypeName = #_T",
-				 "#define SMARTTYPEDEF(_T) static const char ms_szTypeName[]\n#define SMARTTYPE(_T) __declspec(selectany) const char _T::ms_szTypeName[] = #_T"),
-				("template <typename T>\nclass CSxsArrayPointer : public CSxsPointerBase<T, CSxsArrayPointer>\n{\n    typedef CSxsPointerBase<T, CSxsArrayPointer> Base;",
-				 "template <typename T>\nclass CSxsArrayPointer : public CSxsPointerBase<T, CSxsArrayPointer<T> >\n{\n    typedef CSxsPointerBase<T, CSxsArrayPointer<T> > Base;"),
-				("template <typename T, void (*Destructor)(T*)>\nclass CSxsPointerWithNamedDestructor : public CSxsPointerBase<T, CSxsPointerWithNamedDestructor>\n{\n    typedef CSxsPointerBase<T, CSxsPointerWithNamedDestructor> Base;",
-				 "template <typename T, void (*Destructor)(T*)>\nclass CSxsPointerWithNamedDestructor : public CSxsPointerBase<T, CSxsPointerWithNamedDestructor<T, Destructor> >\n{\n    typedef CSxsPointerBase<T, CSxsPointerWithNamedDestructor<T, Destructor> > Base;"),
-			],
-		},
-	)
-	stage_dir_with_patches(
-		FUSION_ROOT / "xmlparser",
-		PATCHED_DIR / "xmlparser",
-		{
-			"charencoder.hxx": [
-				("private: virtual charEncoder() = 0;",
-				 "private: virtual void charEncoder() = 0;"),
-			],
-			"xmlhelper.cxx": [
-				("    for (int i = 0; i < maxdigits; i++)",
-				 "    int i;\n    for (i = 0; i < maxdigits; i++)"),
-			],
-		},
-	)
-	(PATCHED_DIR / "oleaut_uuid.c").write_text(
-		'#include "guiddef.h"\n'
-		'extern const CLSID CLSID_PSDispatch   = {0x00020420, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};\n'
-		'extern const CLSID CLSID_PSAutomation = {0x00020424, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};\n'
-	)
-
-	def patch_single(src: Path, dst_name: str, edits: list[tuple[str, str]]) -> None:
-		txt = src.read_text(errors="replace")
-		for old, new in edits:
-			if old not in txt:
-				raise RuntimeError(f"sxs patch mismatch in {src.name}: {old!r}")
-			txt = txt.replace(old, new, 1)
-		(PATCHED_DIR / dst_name).write_text(txt)
-
-	patch_single(FUSION_ROOT / "sxs/csecuritymetadata.cpp", "csecuritymetadata.cpp", [
-		("IFW32FALSE_EXIT( this->Find( buffId, pFoundData ) );",
-		 "IFW32FALSE_EXIT( const_cast<CMetaDataFileElement*>(this)->Find( buffId, pFoundData ) );"),
-	])
-	patch_single(FUSION_ROOT / "sxs/nodefactory.cpp", "nodefactory.cpp", [
-		('"SXS.DLL: unexpected assemblyidentity within dependency tag in component policy \\"%ls\\"\\n",                \n                m_buffCurrentFileName',
-		 '"SXS.DLL: unexpected assemblyidentity within dependency tag in component policy \\"%ls\\"\\n",                \n                static_cast<PCWSTR>(m_buffCurrentFileName)'),
-	])
-	patch_single(FUSION_ROOT / "sxs/parsepolicy.cpp", "parsepolicy.cpp", [
-		("extern CHAR NodefactoryTypeName[] = \"CNodeFactory\";\n\nSxspComponentParsePolicyCore(",
-		 "extern CHAR NodefactoryTypeName[] = \"CNodeFactory\";\n\nBOOL\nSxspComponentParsePolicyCore("),
-	])
-	patch_single(FUSION_ROOT / "utils/stringpool.cpp", "stringpool.cpp", [
-		("m_dequeEntryClumps.Clear<CStringPool>(this, CStringPool::ClearDequeEntry);",
-		 "m_dequeEntryClumps.Clear<CStringPool>(this, &CStringPool::ClearDequeEntry);"),
-	])
-	patch_single(FUSION_ROOT / "sxs/sxsdebug.cpp", "sxsdebug.cpp", [
-		("pszTemp2 = ::SxspInterlockedExchange(&g_AlternateAssemblyStoreRoot, pszTemp);",
-		 "pszTemp2 = ::SxspInterlockedExchange(&g_AlternateAssemblyStoreRoot, static_cast<PCWSTR>(pszTemp));"),
-	])
-	patch_single(FUSION_ROOT / "sxs/sxsinstall.cpp", "sxsinstall.cpp", [
-		("pcwszVolumeName,                static_cast<int>((pcwszVolumeName != NULL) ? ::wcslen(pcwszVolumeName) : 0),",
-		 "static_cast<PCWSTR>(pcwszVolumeName), static_cast<int>((pcwszVolumeName != NULL) ? ::wcslen(pcwszVolumeName) : 0),"),
-	])
-
-	# Fix missing ')' typo in XP SDK comdef.h:266 + SxsApi.h case alias
-	comdef_txt = (SRC_DIR / "public/sdk/inc/comdef.h").read_text(errors="replace")
-	comdef_txt = comdef_txt.replace("#if defined(_COM_SMARTPTR_LEVEL2\n", "#if defined(_COM_SMARTPTR_LEVEL2)\n", 1)
-	(INC_DIR / "comdef.h").write_text(comdef_txt)
+	patched = stage / "base/win32/fusion"
+	headers = stage_component(BUILD_ROOT, XP_ROOT, "com-headers")
+	publish(headers / "public/sdk/inc/comdef.h", INC_DIR / "comdef.h")
 	sxsapi_alias = INC_DIR / "SxsApi.h"
 	if sxsapi_alias.is_symlink() or sxsapi_alias.exists():
 		sxsapi_alias.unlink()
@@ -490,10 +346,10 @@ def stage_generated() -> Path:
 
 	# Auto-create case-mismatch header symlinks for Linux filesystems
 	fusion_dirs = [
-		PATCHED_DIR / "inc",
+		patched / "inc",
 		FUSION_ROOT / "inc/win",
 		FUSION_ROOT / "sxs",
-		PATCHED_DIR / "xmlparser",
+		patched / "xmlparser",
 		FUSION_ROOT / "id",
 		FUSION_ROOT / "dll",
 		FUSION_ROOT / "dll/whistler",
@@ -525,7 +381,7 @@ def stage_generated() -> Path:
 							alias.unlink()
 						alias.symlink_to(files_by_low[low])
 
-	return sxs_def
+	return sxs_def, patched
 
 
 def find_case_insensitive(directory: Path, name: str) -> Path:
@@ -541,15 +397,15 @@ def find_case_insensitive(directory: Path, name: str) -> Path:
 
 def build(jobs: int, keep_going: int) -> int:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
-	sxs_def = stage_generated()
+	sxs_def, patched = stage_generated()
 
 	base_incs = [
 		INC_DIR,
 		GEN_LOCAL_DIR,
-		PATCHED_DIR / "inc",
+		patched / "inc",
 		FUSION_ROOT / "inc/win",
 		FUSION_ROOT / "sxs",
-		PATCHED_DIR / "xmlparser",
+		patched / "xmlparser",
 		FUSION_ROOT / "id",
 		FUSION_ROOT / "dll",
 		FUSION_ROOT / "dll/whistler",
@@ -572,7 +428,7 @@ def build(jobs: int, keep_going: int) -> int:
 
 	subdir_extra_incs = {
 		"utils": [FUSION_ROOT / "utils"],
-		"xmlparser": [PATCHED_DIR / "xmlparser"],
+		"xmlparser": [patched / "xmlparser"],
 		"id": [FUSION_ROOT / "id"],
 		"xml": [FUSION_ROOT / "xml"],
 		"eventlog": [FUSION_ROOT / "eventlog"],
@@ -639,28 +495,17 @@ def build(jobs: int, keep_going: int) -> int:
 		"",
 	]
 
+	# Removing a patch can restore a symlink to an older XP source.
+	layout = OUT_DIR / "components/sxs.layers"
 	objs: list[Path] = []
-	patched_sources = {
-		("sxsmain", "sxsmain.cpp"): PATCHED_DIR / "sxsmain.cpp",
-		("uuid", "oleaut_uuid.c"): PATCHED_DIR / "oleaut_uuid.c",
-		("sxs", "csecuritymetadata.cpp"): PATCHED_DIR / "csecuritymetadata.cpp",
-		("sxs", "nodefactory.cpp"): PATCHED_DIR / "nodefactory.cpp",
-		("sxs", "parsepolicy.cpp"): PATCHED_DIR / "parsepolicy.cpp",
-		("sxs", "sxsdebug.cpp"): PATCHED_DIR / "sxsdebug.cpp",
-		("sxs", "sxsinstall.cpp"): PATCHED_DIR / "sxsinstall.cpp",
-		("utils", "stringpool.cpp"): PATCHED_DIR / "stringpool.cpp",
-	}
 	for subdir, fname in SXS_SOURCES:
-		if (subdir, fname) in patched_sources:
-			src = patched_sources[(subdir, fname)]
-		elif subdir == "xmlparser":
-			src = find_case_insensitive(PATCHED_DIR / "xmlparser", fname)
-		else:
+		src = patched / subdir / fname
+		if not src.is_file():
 			src = find_case_insensitive(FUSION_ROOT / subdir, fname)
 		obj = OBJ_DIR / f"{subdir}_{Path(fname).stem}.obj"
 		rule = "cc" if fname.endswith(".c") else "cxx"
 		extra = " ".join(f"-I{esc(str(d))}" for d in subdir_extra_incs.get(subdir, []))
-		lines.append(f"build {esc(str(obj))}: {rule} {esc(str(src))}")
+		lines.append(f"build {esc(str(obj))}: {rule} {esc(str(src))} | {esc(str(layout))}")
 		lines.append(f"  extra_inc = {extra}")
 		objs.append(obj)
 
@@ -668,12 +513,12 @@ def build(jobs: int, keep_going: int) -> int:
 	if stubs_dir.exists():
 		for src in sorted(stubs_dir.glob("*.c")):
 			obj = OBJ_DIR / f"stub_{src.stem}.obj"
-			lines.append(f"build {esc(str(obj))}: cc {esc(str(src))}")
+			lines.append(f"build {esc(str(obj))}: cc {esc(str(src))} | {esc(str(layout))}")
 			lines.append("  extra_inc =")
 			objs.append(obj)
 		for src in sorted(stubs_dir.glob("*.cpp")):
 			obj = OBJ_DIR / f"stub_{src.stem}.obj"
-			lines.append(f"build {esc(str(obj))}: cxx {esc(str(src))}")
+			lines.append(f"build {esc(str(obj))}: cxx {esc(str(src))} | {esc(str(layout))}")
 			lines.append("  extra_inc =")
 			objs.append(obj)
 

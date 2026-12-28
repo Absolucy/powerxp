@@ -1,0 +1,598 @@
+Qualify line-service callbacks and use explicit C++ declarations in the text and display code.
+
+diff --git a/inetcore/mshtml/src/site/display/dispnode.cxx b/inetcore/mshtml/src/site/display/dispnode.cxx
+index f23000ae630c4a0f67abce34d1e1e83a325f68e7..c4857f72299577289a7f5cba679c347e4344b280 100644
+--- a/inetcore/mshtml/src/site/display/dispnode.cxx
++++ b/inetcore/mshtml/src/site/display/dispnode.cxx
+@@ -215,7 +215,8 @@ CDispNode::GetParentNode() const
+ CDispNode const*
+ CDispNode::GetRootNode() const
+ {
+-    for (CDispNode const* pNode = this; pNode->_pParent; pNode = pNode->_pParent) {}
++    CDispNode const* pNode;
++    for (pNode = this; pNode->_pParent; pNode = pNode->_pParent) {}
+     
+     return pNode;
+ }
+@@ -318,7 +319,8 @@ CDispNode::GetNextSiblingNode() const
+     if (_pNext) return _pNext;
+ 
+     // ascending to next level of tree
+-    for (CDispNode* pNode = _pParent; ; pNode = pNode->_pParent)
++    CDispNode* pNode;
++    for (pNode = _pParent; ; pNode = pNode->_pParent)
+     {
+         if (!pNode->IsStructureNode()) return 0;
+         if (pNode->_pNext) break;
+@@ -354,7 +356,8 @@ CDispNode::GetPreviousSiblingNode() const
+     if (_pPrevious) return _pPrevious;
+ 
+     // ascending to next level of tree
+-    for (CDispNode* pNode = _pParent; ; pNode = pNode->_pParent)
++    CDispNode* pNode;
++    for (pNode = _pParent; ; pNode = pNode->_pParent)
+     {
+         if (!pNode->IsStructureNode()) return 0;
+         if (pNode->_pPrevious) break;
+@@ -456,7 +459,8 @@ CDispNode::GetLastInSameLayer() const
+     int thisLayer = GetLayer();
+ 
+     // scan backwards through layers
+-    for (CDispNode* pChild = pParent->_pLastChild; ; pChild = pChild->_pPrevious)
++    CDispNode* pChild;
++    for (pChild = pParent->_pLastChild; ; pChild = pChild->_pPrevious)
+     {
+         Assert(pChild);
+         int childLayer = pChild->GetLayer();
+diff --git a/inetcore/mshtml/src/site/display/region2.cxx b/inetcore/mshtml/src/site/display/region2.cxx
+index 58ecfb9ca7a51b03eb3025d5c8b6c196364ad19a..b27ee881859fe1d590f9378bb6d050015c644593 100644
+--- a/inetcore/mshtml/src/site/display/region2.cxx
++++ b/inetcore/mshtml/src/site/display/region2.cxx
+@@ -208,7 +208,8 @@ bool CStripe::Contains(int x) const
+     if (p == q) return false;   // empty stripe
+ 
+     if (x < *p || x >= q[-1]) return false;
+-    for (int i = 0, j = (q-p)>>1; j-i != 1;)
++    int i, j;
++    for (i = 0, j = (q-p)>>1; j-i != 1;)
+     {
+         int k = (i+j)>>1;
+         if (x < p[2*k]) j = k;
+@@ -523,7 +524,8 @@ class CRgnData
+         _nRight = IntNear(new_right);
+ 
+         // do scale
+-        for (int i = 0; i < _nCount-1; i++)
++        int i;
++        for (i = 0; i < _nCount-1; i++)
+             _aStripe[i].Scale(coef);
+ 
+             _aStripe[i]._nTop = IntNear(new_bottom);
+@@ -542,7 +544,8 @@ class CRgnData
+         int *p = (int*)((char*)this + GetHdrSize());
+         const int *q = d._aStripe[0].px();
+         int off = p-q;
+-        for (int i = 0; i < _nCount; i++)
++        int i;
++        for (i = 0; i < _nCount; i++)
+         {
+             _aStripe[i]._nTop = d._aStripe[i]._nTop;
+             _aStripe[i].setp(d._aStripe[i].px() + off);
+@@ -555,7 +558,8 @@ class CRgnData
+     bool IsEqualTo(const CRgnData& d) const
+     {
+         if (_nCount != d._nCount) return false;
+-        for (int i = 0; i < _nCount-1; i++)
++        int i;
++        for (i = 0; i < _nCount-1; i++)
+         {
+             if (!_aStripe[i].IsEqualTo(d._aStripe[i]))
+                 return false;
+@@ -660,7 +664,8 @@ bool CRgnData::Squeeze(const CRgnData& d)
+     int *p = (int*)((char*)this + d.GetHdrSize());
+     int ilimit = d._nCount-1;
+     _nCount = 0;
+-    for (int i = 0; i < ilimit; i++)
++    int i;
++    for (i = 0; i < ilimit; i++)
+     {
+         const CStripe &src = d._aStripe[i];
+         if (src._nTop == (&src+1)->_nTop) continue; // zero-height(width?) stripe
+@@ -676,7 +681,8 @@ bool CRgnData::Squeeze(const CRgnData& d)
+             if (_nLeft  > srcBeg[ 0]) _nLeft  = srcBeg[ 0];
+             if (_nRight < srcEnd[-1]) _nRight = srcEnd[-1];
+ 
+-            for (int j = 0; j < srcLen-1;)
++            int j;
++            for (j = 0; j < srcLen-1;)
+             {
+                 if (srcBeg[j] == srcBeg[j+1])
+                 {
+@@ -697,7 +703,8 @@ bool CRgnData::Squeeze(const CRgnData& d)
+             int nthis = p - pthis;
+             if (nprev == nthis)
+             {
+-                for (int k = 0; k < nthis; k++)
++                int k;
++                for (k = 0; k < nthis; k++)
+                 {
+                     if (pthis[k] != pprev[k])
+                         break;
+diff --git a/inetcore/mshtml/src/site/text/cglyph.cxx b/inetcore/mshtml/src/site/text/cglyph.cxx
+index bc5eb5e948f10b6c7ca2e81df11448cbba89ba1a..a77992c2cf7b0d7a25a272e66afd572ef3976b21 100644
+--- a/inetcore/mshtml/src/site/text/cglyph.cxx
++++ b/inetcore/mshtml/src/site/text/cglyph.cxx
+@@ -1131,7 +1131,7 @@ CGlyph::AttemptToResolveTagName (PTCHAR pchTagName, ELEMENT_TAG & eTag)
+         //
+         // If the name has a colon in it - assume it's an XML namespace tag.
+         //
+-        if ( _tcsstr( pchTagName, _T(":") ) > 0 )
++        if ( _tcsstr( pchTagName, _T(":") ) != NULL )
+         {
+             eTag = ETAG_GENERIC;
+         }
+diff --git a/inetcore/mshtml/src/site/text/dxfrobj.cxx b/inetcore/mshtml/src/site/text/dxfrobj.cxx
+index 2643ee72219230fac19bc03381383e4dc874c7c2..eb4d5e87dd212763a091a11286ad4f991dce61b0 100644
+--- a/inetcore/mshtml/src/site/text/dxfrobj.cxx
++++ b/inetcore/mshtml/src/site/text/dxfrobj.cxx
+@@ -664,11 +664,11 @@ CTextXBag::FillWithFormats(CMarkup *    pMarkup,
+     typedef HRESULT (CTextXBag::*FnSet)(CMarkup*, DWORD, ISegmentList *);
+ 
+     static FnSet aFnSet[] = {
+-        SetText,
+-        SetUnicodeText,
+-        SetCFHTMLText,
++        &CTextXBag::SetText,
++        &CTextXBag::SetUnicodeText,
++        &CTextXBag::SetCFHTMLText,
+ #ifndef NO_RTF
+-        SetLazyRTFText
++        &CTextXBag::SetLazyRTFText
+ #endif // !NO_RTF
+     };
+ 
+diff --git a/inetcore/mshtml/src/site/text/fontcache.cxx b/inetcore/mshtml/src/site/text/fontcache.cxx
+index 31386d83f892bba768222491e41e916de6694c4c..004521a2ecbb354d513135022d06881e12f14723 100644
+--- a/inetcore/mshtml/src/site/text/fontcache.cxx
++++ b/inetcore/mshtml/src/site/text/fontcache.cxx
+@@ -583,12 +583,12 @@ CFontCache::GetBaseCcs(
+     if (pBaseBaseCcs)
+     {
+         cargs.latmBaseFaceName = pBaseBaseCcs->_latmLFFaceName;
+-        CompareFunc = CBaseCcs::CompareForFontLink;
++        CompareFunc = &CBaseCcs::CompareForFontLink;
+     }
+     else
+     {
+         cargs.latmBaseFaceName = pcf->_latmFaceName;
+-        CompareFunc = CBaseCcs::Compare;
++        CompareFunc = &CBaseCcs::Compare;
+     }
+ 
+     EnterCriticalSection(&_cs);
+diff --git a/inetcore/mshtml/src/site/text/linesrv.cxx b/inetcore/mshtml/src/site/text/linesrv.cxx
+index f03472fecec23aace56968c14a6dd7ec10b3bd19..516edfb11b2ca989255f5ad55eb9ec9c66e527f3 100644
+--- a/inetcore/mshtml/src/site/text/linesrv.cxx
++++ b/inetcore/mshtml/src/site/text/linesrv.cxx
+@@ -1,4 +1,4 @@
+-\/*
++/*
+  *  @doc    INTERNAL
+  *
+  *  @module LINESRV.CXX -- line services interface
+@@ -5224,7 +5224,8 @@ CLineServices::GetRenderingHighlights(
+         {
+             if( papHighlight->Size() > 0 ) 
+             {
+-                for( int j = 0; j < papHighlight->Size(); j++ )
++                int j;
++                for( j = 0; j < papHighlight->Size(); j++ )
+                 {                    
+                     if( ((*papHighlight)[j])->GetAArenderingPriority() < 
+                         pHighlight->_pRenderStyle->GetAArenderingPriority() )
+diff --git a/inetcore/mshtml/src/site/text/lsconst.cxx b/inetcore/mshtml/src/site/text/lsconst.cxx
+index 8b03f572b0c49db6f3f509e87d47016e56070906..f8e9890c4239cb26f9dd162bdaab2655bf57dd73 100644
+--- a/inetcore/mshtml/src/site/text/lsconst.cxx
++++ b/inetcore/mshtml/src/site/text/lsconst.cxx
+@@ -85,68 +85,68 @@ CLineServices::LSCBK CLineServices::s_lscbk =
+ const CLineServices::LSCBK CLineServices::s_lscbk =
+ #endif
+ {
+-    CLineServices::NewPtr,
+-    CLineServices::DisposePtr,
+-    CLineServices::ReallocPtr,
+-    CLineServices::FetchRun,
+-    CLineServices::GetAutoNumberInfo,
+-    CLineServices::GetNumericSeparators,
+-    CLineServices::CheckForDigit,
+-    CLineServices::FetchPap,
+-    CLineServices::FetchTabs,
+-    CLineServices::GetBreakThroughTab,
+-    CLineServices::FGetLastLineJustification,
+-    CLineServices::CheckParaBoundaries,
+-    CLineServices::GetRunCharWidths,
+-    CLineServices::CheckRunKernability,
+-    CLineServices::GetRunCharKerning,
+-    CLineServices::GetRunTextMetrics,
+-    CLineServices::GetRunUnderlineInfo,
+-    CLineServices::GetRunStrikethroughInfo,
+-    CLineServices::GetBorderInfo,
+-    CLineServices::ReleaseRun,
+-    CLineServices::Hyphenate,
+-    CLineServices::GetHyphenInfo,
+-    CLineServices::DrawUnderline,
+-    CLineServices::DrawStrikethrough,
+-    CLineServices::DrawBorder,
+-    CLineServices::DrawUnderlineAsText,
+-    CLineServices::FInterruptUnderline,
+-    CLineServices::FInterruptShade,
+-    CLineServices::FInterruptBorder,
+-    CLineServices::ShadeRectangle,
+-    CLineServices::DrawTextRun,
+-    CLineServices::DrawSplatLine,
+-    CLineServices::FInterruptShaping,
+-    CLineServices::GetGlyphs,
+-    CLineServices::GetGlyphPositions,
+-    CLineServices::ResetRunContents,
+-    CLineServices::DrawGlyphs,
+-    CLineServices::GetGlyphExpansionInfo,
+-    CLineServices::GetGlyphExpansionInkInfo,
+-    CLineServices::GetEms,
+-    CLineServices::PunctStartLine,
+-    CLineServices::ModWidthOnRun,
+-    CLineServices::ModWidthSpace,
+-    CLineServices::CompOnRun,
+-    CLineServices::CompWidthSpace,
+-    CLineServices::ExpOnRun,
+-    CLineServices::ExpWidthSpace,
+-    CLineServices::GetModWidthClasses,
+-    CLineServices::GetBreakingClasses,
+-    CLineServices::FTruncateBefore,
+-    CLineServices::CanBreakBeforeChar,
+-    CLineServices::CanBreakAfterChar,
+-    CLineServices::FHangingPunct,
+-    CLineServices::GetSnapGrid,
+-    CLineServices::DrawEffects,
+-    CLineServices::FCancelHangingPunct,
+-    CLineServices::ModifyCompAtLastChar,
+-    CLineServices::EnumText,
+-    CLineServices::EnumTab,
+-    CLineServices::EnumPen,
+-    CLineServices::GetObjectHandlerInfo,
+-    CLineServices::AssertFailed
++    &CLineServices::NewPtr,
++    &CLineServices::DisposePtr,
++    &CLineServices::ReallocPtr,
++    &CLineServices::FetchRun,
++    &CLineServices::GetAutoNumberInfo,
++    &CLineServices::GetNumericSeparators,
++    &CLineServices::CheckForDigit,
++    &CLineServices::FetchPap,
++    &CLineServices::FetchTabs,
++    &CLineServices::GetBreakThroughTab,
++    &CLineServices::FGetLastLineJustification,
++    &CLineServices::CheckParaBoundaries,
++    &CLineServices::GetRunCharWidths,
++    &CLineServices::CheckRunKernability,
++    &CLineServices::GetRunCharKerning,
++    &CLineServices::GetRunTextMetrics,
++    &CLineServices::GetRunUnderlineInfo,
++    &CLineServices::GetRunStrikethroughInfo,
++    &CLineServices::GetBorderInfo,
++    &CLineServices::ReleaseRun,
++    &CLineServices::Hyphenate,
++    &CLineServices::GetHyphenInfo,
++    &CLineServices::DrawUnderline,
++    &CLineServices::DrawStrikethrough,
++    &CLineServices::DrawBorder,
++    &CLineServices::DrawUnderlineAsText,
++    &CLineServices::FInterruptUnderline,
++    &CLineServices::FInterruptShade,
++    &CLineServices::FInterruptBorder,
++    &CLineServices::ShadeRectangle,
++    &CLineServices::DrawTextRun,
++    &CLineServices::DrawSplatLine,
++    &CLineServices::FInterruptShaping,
++    &CLineServices::GetGlyphs,
++    &CLineServices::GetGlyphPositions,
++    &CLineServices::ResetRunContents,
++    &CLineServices::DrawGlyphs,
++    &CLineServices::GetGlyphExpansionInfo,
++    &CLineServices::GetGlyphExpansionInkInfo,
++    &CLineServices::GetEms,
++    &CLineServices::PunctStartLine,
++    &CLineServices::ModWidthOnRun,
++    &CLineServices::ModWidthSpace,
++    &CLineServices::CompOnRun,
++    &CLineServices::CompWidthSpace,
++    &CLineServices::ExpOnRun,
++    &CLineServices::ExpWidthSpace,
++    &CLineServices::GetModWidthClasses,
++    &CLineServices::GetBreakingClasses,
++    &CLineServices::FTruncateBefore,
++    &CLineServices::CanBreakBeforeChar,
++    &CLineServices::CanBreakAfterChar,
++    &CLineServices::FHangingPunct,
++    &CLineServices::GetSnapGrid,
++    &CLineServices::DrawEffects,
++    &CLineServices::FCancelHangingPunct,
++    &CLineServices::ModifyCompAtLastChar,
++    &CLineServices::EnumText,
++    &CLineServices::EnumTab,
++    &CLineServices::EnumPen,
++    &CLineServices::GetObjectHandlerInfo,
++    &CLineServices::AssertFailed
+ };
+ 
+ 
+@@ -210,110 +210,110 @@ CLineServices::g_rgLsiMethods[CLineServices::LSOBJID_COUNT] =
+ 
+     // LSOBJID_EMBEDDED
+     {
+-        CLineServices::CreateILSObj,
+-        CEmbeddedILSObj::DestroyILSObj,
+-        CEmbeddedILSObj::SetDoc,
+-        CEmbeddedILSObj::CreateLNObj,
+-        CEmbeddedILSObj::DestroyLNObj,
+-        (LSERR (WINAPI CILSObjBase::*)(PCFMTIN, FMTRES*))CEmbeddedILSObj::Fmt,
+-        (LSERR (WINAPI CILSObjBase::*)(BREAKREC*, DWORD, PCFMTIN, FMTRES*))CEmbeddedILSObj::FmtResume,
+-        CDobjBase::GetModWidthPrecedingChar,
+-        CDobjBase::GetModWidthFollowingChar,
+-        CDobjBase::TruncateChunk,
+-        CEmbeddedDobj::FindPrevBreakChunk,
+-        CEmbeddedDobj::FindNextBreakChunk,
+-        CDobjBase::ForceBreakChunk,
+-        CDobjBase::SetBreak,  
+-        CDobjBase::GetSpecialEffectsInside,
+-        CDobjBase::FExpandWithPrecedingChar,
+-        CDobjBase::FExpandWithFollowingChar,
+-        CDobjBase::CalcPresentation,  
+-        CEmbeddedDobj::QueryPointPcp,
+-        CEmbeddedDobj::QueryCpPpoint,
+-        CEmbeddedDobj::Enum,
+-        CEmbeddedDobj::Display,
+-        CEmbeddedDobj::DestroyDObj
++        &CLineServices::CreateILSObj,
++        &CEmbeddedILSObj::DestroyILSObj,
++        &CEmbeddedILSObj::SetDoc,
++        &CEmbeddedILSObj::CreateLNObj,
++        &CEmbeddedILSObj::DestroyLNObj,
++        (LSERR (WINAPI CILSObjBase::*)(PCFMTIN, FMTRES*))&CEmbeddedILSObj::Fmt,
++        (LSERR (WINAPI CILSObjBase::*)(BREAKREC*, DWORD, PCFMTIN, FMTRES*))&CEmbeddedILSObj::FmtResume,
++        &CDobjBase::GetModWidthPrecedingChar,
++        &CDobjBase::GetModWidthFollowingChar,
++        &CDobjBase::TruncateChunk,
++        &CEmbeddedDobj::FindPrevBreakChunk,
++        &CEmbeddedDobj::FindNextBreakChunk,
++        &CDobjBase::ForceBreakChunk,
++        &CDobjBase::SetBreak,  
++        &CDobjBase::GetSpecialEffectsInside,
++        &CDobjBase::FExpandWithPrecedingChar,
++        &CDobjBase::FExpandWithFollowingChar,
++        &CDobjBase::CalcPresentation,  
++        &CEmbeddedDobj::QueryPointPcp,
++        &CEmbeddedDobj::QueryCpPpoint,
++        &CEmbeddedDobj::Enum,
++        &CEmbeddedDobj::Display,
++        &CEmbeddedDobj::DestroyDObj
+     },
+ 
+     // LSOBJID_NOBR
+     {
+-        CLineServices::CreateILSObj,
+-        CNobrILSObj::DestroyILSObj,
+-        CNobrILSObj::SetDoc,
+-        CNobrILSObj::CreateLNObj,
+-        CNobrILSObj::DestroyLNObj,
+-        (LSERR (WINAPI CILSObjBase::*)(PCFMTIN, FMTRES*))CNobrILSObj::Fmt,
+-        (LSERR (WINAPI CILSObjBase::*)(BREAKREC*, DWORD, PCFMTIN, FMTRES*))CNobrILSObj::FmtResume,
+-        CNobrDobj::GetModWidthPrecedingChar,
+-        CNobrDobj::GetModWidthFollowingChar,
+-        CNobrDobj::TruncateChunk,
+-        CNobrDobj::FindPrevBreakChunk,
+-        CNobrDobj::FindNextBreakChunk,
+-        CDobjBase::ForceBreakChunk,
+-        CNobrDobj::SetBreak,  
+-        CDobjBase::GetSpecialEffectsInside,
+-        CDobjBase::FExpandWithPrecedingChar,
+-        CDobjBase::FExpandWithFollowingChar,
+-        CNobrDobj::CalcPresentation,  
+-        CNobrDobj::QueryPointPcp,  
+-        CNobrDobj::QueryCpPpoint,
+-        CDobjBase::Enum,
+-        CNobrDobj::Display,
+-        CNobrDobj::DestroyDObj
++        &CLineServices::CreateILSObj,
++        &CNobrILSObj::DestroyILSObj,
++        &CNobrILSObj::SetDoc,
++        &CNobrILSObj::CreateLNObj,
++        &CNobrILSObj::DestroyLNObj,
++        (LSERR (WINAPI CILSObjBase::*)(PCFMTIN, FMTRES*))&CNobrILSObj::Fmt,
++        (LSERR (WINAPI CILSObjBase::*)(BREAKREC*, DWORD, PCFMTIN, FMTRES*))&CNobrILSObj::FmtResume,
++        &CNobrDobj::GetModWidthPrecedingChar,
++        &CNobrDobj::GetModWidthFollowingChar,
++        &CNobrDobj::TruncateChunk,
++        &CNobrDobj::FindPrevBreakChunk,
++        &CNobrDobj::FindNextBreakChunk,
++        &CDobjBase::ForceBreakChunk,
++        &CNobrDobj::SetBreak,  
++        &CDobjBase::GetSpecialEffectsInside,
++        &CDobjBase::FExpandWithPrecedingChar,
++        &CDobjBase::FExpandWithFollowingChar,
++        &CNobrDobj::CalcPresentation,  
++        &CNobrDobj::QueryPointPcp,  
++        &CNobrDobj::QueryCpPpoint,
++        &CDobjBase::Enum,
++        &CNobrDobj::Display,
++        &CNobrDobj::DestroyDObj
+     },
+ 
+     // LSOBJID_GLYPH
+     {
+-        CLineServices::CreateILSObj,
+-        CGlyphILSObj::DestroyILSObj,
+-        CGlyphILSObj::SetDoc,
+-        CGlyphILSObj::CreateLNObj,
+-        CGlyphILSObj::DestroyLNObj,
+-        (LSERR (WINAPI CILSObjBase::*)(PCFMTIN, FMTRES*))CGlyphILSObj::Fmt,
+-        (LSERR (WINAPI CILSObjBase::*)(BREAKREC*, DWORD, PCFMTIN, FMTRES*))CGlyphILSObj::FmtResume,
+-        CDobjBase::GetModWidthPrecedingChar,
+-        CDobjBase::GetModWidthFollowingChar,
+-        CGlyphDobj::TruncateChunk,
+-        CGlyphDobj::FindPrevBreakChunk,
+-        CGlyphDobj::FindNextBreakChunk,
+-        CDobjBase::ForceBreakChunk,
+-        CDobjBase::SetBreak,  
+-        CDobjBase::GetSpecialEffectsInside,
+-        CDobjBase::FExpandWithPrecedingChar,
+-        CDobjBase::FExpandWithFollowingChar,
+-        CDobjBase::CalcPresentation,  
+-        CGlyphDobj::QueryPointPcp,  
+-        CGlyphDobj::QueryCpPpoint,
+-        CDobjBase::Enum,
+-        CGlyphDobj::Display,
+-        CGlyphDobj::DestroyDObj
++        &CLineServices::CreateILSObj,
++        &CGlyphILSObj::DestroyILSObj,
++        &CGlyphILSObj::SetDoc,
++        &CGlyphILSObj::CreateLNObj,
++        &CGlyphILSObj::DestroyLNObj,
++        (LSERR (WINAPI CILSObjBase::*)(PCFMTIN, FMTRES*))&CGlyphILSObj::Fmt,
++        (LSERR (WINAPI CILSObjBase::*)(BREAKREC*, DWORD, PCFMTIN, FMTRES*))&CGlyphILSObj::FmtResume,
++        &CDobjBase::GetModWidthPrecedingChar,
++        &CDobjBase::GetModWidthFollowingChar,
++        &CGlyphDobj::TruncateChunk,
++        &CGlyphDobj::FindPrevBreakChunk,
++        &CGlyphDobj::FindNextBreakChunk,
++        &CDobjBase::ForceBreakChunk,
++        &CDobjBase::SetBreak,  
++        &CDobjBase::GetSpecialEffectsInside,
++        &CDobjBase::FExpandWithPrecedingChar,
++        &CDobjBase::FExpandWithFollowingChar,
++        &CDobjBase::CalcPresentation,  
++        &CGlyphDobj::QueryPointPcp,  
++        &CGlyphDobj::QueryCpPpoint,
++        &CDobjBase::Enum,
++        &CGlyphDobj::Display,
++        &CGlyphDobj::DestroyDObj
+     },
+ 
+     // LSOBJID_LAYOUTGRID
+     {
+-        CLineServices::CreateILSObj,
+-        CLayoutGridILSObj::DestroyILSObj,
+-        CLayoutGridILSObj::SetDoc,
+-        CLayoutGridILSObj::CreateLNObj,
+-        CLayoutGridILSObj::DestroyLNObj,
+-        (LSERR (WINAPI CILSObjBase::*)(PCFMTIN, FMTRES*))CLayoutGridILSObj::Fmt,
+-        (LSERR (WINAPI CILSObjBase::*)(BREAKREC*, DWORD, PCFMTIN, FMTRES*))CLayoutGridILSObj::FmtResume,
+-        CDobjBase::GetModWidthPrecedingChar,
+-        CDobjBase::GetModWidthFollowingChar,
+-        CLayoutGridDobj::TruncateChunk,
+-        CLayoutGridDobj::FindPrevBreakChunk,
+-        CLayoutGridDobj::FindNextBreakChunk,
+-        CLayoutGridDobj::ForceBreakChunk,
+-        CLayoutGridDobj::SetBreak,  
+-        CLayoutGridDobj::GetSpecialEffectsInside,
+-        CDobjBase::FExpandWithPrecedingChar,
+-        CDobjBase::FExpandWithFollowingChar,
+-        CLayoutGridDobj::CalcPresentation,  
+-        CLayoutGridDobj::QueryPointPcp,  
+-        CLayoutGridDobj::QueryCpPpoint,
+-        CDobjBase::Enum,
+-        CLayoutGridDobj::Display,
+-        CLayoutGridDobj::DestroyDObj
++        &CLineServices::CreateILSObj,
++        &CLayoutGridILSObj::DestroyILSObj,
++        &CLayoutGridILSObj::SetDoc,
++        &CLayoutGridILSObj::CreateLNObj,
++        &CLayoutGridILSObj::DestroyLNObj,
++        (LSERR (WINAPI CILSObjBase::*)(PCFMTIN, FMTRES*))&CLayoutGridILSObj::Fmt,
++        (LSERR (WINAPI CILSObjBase::*)(BREAKREC*, DWORD, PCFMTIN, FMTRES*))&CLayoutGridILSObj::FmtResume,
++        &CDobjBase::GetModWidthPrecedingChar,
++        &CDobjBase::GetModWidthFollowingChar,
++        &CLayoutGridDobj::TruncateChunk,
++        &CLayoutGridDobj::FindPrevBreakChunk,
++        &CLayoutGridDobj::FindNextBreakChunk,
++        &CLayoutGridDobj::ForceBreakChunk,
++        &CLayoutGridDobj::SetBreak,  
++        &CLayoutGridDobj::GetSpecialEffectsInside,
++        &CDobjBase::FExpandWithPrecedingChar,
++        &CDobjBase::FExpandWithFollowingChar,
++        &CLayoutGridDobj::CalcPresentation,  
++        &CLayoutGridDobj::QueryPointPcp,  
++        &CLayoutGridDobj::QueryCpPpoint,
++        &CDobjBase::Enum,
++        &CLayoutGridDobj::Display,
++        &CLayoutGridDobj::DestroyDObj
+     },
+ 
+     // The remainder is populated by LineServices.
+@@ -364,9 +364,9 @@ const CLineServices::RUBYINIT CLineServices::s_rubyinit =
+     WCH_ESCMAIN,
+     WCH_NULL,
+     WCH_NULL,
+-    CLineServices::FetchRubyPosition,
+-    CLineServices::FetchRubyWidthAdjust,
+-    CLineServices::RubyEnum,
++    &CLineServices::FetchRubyPosition,
++    &CLineServices::FetchRubyWidthAdjust,
++    &CLineServices::RubyEnum,
+ };
+ 
+ #if defined(UNIX) || defined(_MAC)
+@@ -419,8 +419,8 @@ const CLineServices::TATENAKAYOKOINIT CLineServices::s_tatenakayokoinit =
+     WCH_NULL,
+     WCH_NULL,
+     WCH_NULL,
+-    CLineServices::GetTatenakayokoLinePosition,
+-    CLineServices::TatenakayokoEnum,
++    &CLineServices::GetTatenakayokoLinePosition,
++    &CLineServices::TatenakayokoEnum,
+ };
+ 
+ #if defined(UNIX) || defined(_MAC)
+@@ -470,7 +470,7 @@ const CLineServices::HIHINIT CLineServices::s_hihinit =
+     WCH_NULL,
+     WCH_NULL,
+     WCH_NULL,
+-    CLineServices::HihEnum,
++    &CLineServices::HihEnum,
+ };
+ 
+ #if defined(UNIX) || defined(_MAC)
+@@ -518,9 +518,9 @@ const CLineServices::WARICHUINIT CLineServices::s_warichuinit =
+     WCH_ENDTEXT,
+     WCH_ENDWARICHU,
+     WCH_NULL,
+-    CLineServices::GetWarichuInfo,
+-    CLineServices::FetchWarichuWidthAdjust,
+-    CLineServices::WarichuEnum,
++    &CLineServices::GetWarichuInfo,
++    &CLineServices::FetchWarichuWidthAdjust,
++    &CLineServices::WarichuEnum,
+     FALSE
+ };
+ 
+@@ -574,7 +574,7 @@ const CLineServices::REVERSEINIT CLineServices::s_reverseinit =
+     WCH_ENDREVERSE,
+     WCH_NULL,
+     0,
+-    CLineServices::ReverseEnum,
++    &CLineServices::ReverseEnum,
+ };
+ 
+ #if defined(UNIX) || defined(_MAC)
+diff --git a/inetcore/mshtml/src/site/text/text.cxx b/inetcore/mshtml/src/site/text/text.cxx
+index 8ec643ee59f97bf556a8f4ab5ad68ce1426e1c23..41bfb6cfc2b1bc87db21f434abee5822e8129f26 100644
+--- a/inetcore/mshtml/src/site/text/text.cxx
++++ b/inetcore/mshtml/src/site/text/text.cxx
+@@ -1494,7 +1494,7 @@ int const s_anOffsets[] = {
+ 
+ // Special characters as defined by RFC 822 for the local part of
+ // e-mail addresses.
+-static inline AutoUrl_IsEmailSpecialChar( TCHAR ch )
++static inline BOOL AutoUrl_IsEmailSpecialChar( TCHAR ch )
+ {
+     return (   ch <= 31     ||
+                ch == '('    ||

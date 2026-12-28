@@ -1,1 +1,0 @@
-/home/lucy/Code/sources/misc/reactos/sdk/lib/atl/atlpath.h

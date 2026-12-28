@@ -1,0 +1,274 @@
+Use aligned integer counts and offsets in the theme loader and readers.
+The x86 layout put an array of ints after a one-byte count, leaving entries
+that cross an eight-byte boundary on little-endian PowerPC.
+
+diff --git a/shell/themes/uxtheme/filedump.cpp b/shell/themes/uxtheme/filedump.cpp
+index c35b6361081257d82fc56941db736a3567f7e9ca..a551c5fffd9201c90dfd14554654e73e1bfe9bbf 100644
+--- a/shell/themes/uxtheme/filedump.cpp
++++ b/shell/themes/uxtheme/filedump.cpp
+@@ -267,7 +267,7 @@ void DumpPackedObjs(CSimpleFile *pFile, CUxThemeFile *pThemeFile, int iOffset,
+         {
+             FillAndSkipHdr(u, &hdr);
+ 
+-            int iStateCount = *u.pb;
++            int iStateCount = *u.pi;
+             
+             pFile->OutLine(L"RgnDataList: StateCount=%d", iStateCount);
+ 
+@@ -357,7 +357,7 @@ void DumpSectionData(CSimpleFile *pFile, CUxThemeFile *pThemeFile, int iIndex,
+                     int iPackObjsOffset = *u.pi++;
+                     if (! fPacked)      // property dump
+                     {
+-                        BYTE cnt = *u.pb++;
++                        int cnt = *u.pi++;
+                     
+                         if (fFullInfo)
+                         {
+@@ -395,7 +395,7 @@ void DumpSectionData(CSimpleFile *pFile, CUxThemeFile *pThemeFile, int iIndex,
+                 {
+                     if (! fPacked)
+                     {
+-                        BYTE cnt = *u.pb++;
++                        int cnt = *u.pi++;
+                         pFile->OutLine(L"    StateJumpTable: cnt=%d", cnt);
+                         for (int i=0; i < cnt; i++)
+                         {
+diff --git a/shell/themes/uxtheme/imagefile.cpp b/shell/themes/uxtheme/imagefile.cpp
+index 5435c2b5e2afc6909d94a27ef3fc71533f977188..0c64631ed902e998f06991924a0ab06ced131042 100644
+--- a/shell/themes/uxtheme/imagefile.cpp
++++ b/shell/themes/uxtheme/imagefile.cpp
+@@ -1759,7 +1759,7 @@ HRESULT CImageFile::GetBackgroundRegion(CRenderObj *pRender, OPTIONAL HDC hdc, i
+     if ((pdi->iRgnListOffset) && (pRender->_pbThemeData))
+     {
+         u.pb = pRender->_pbThemeData + pdi->iRgnListOffset;
+-        int iMaxState = (*u.pb++) - 1;
++        int iMaxState = (*u.pi++) - 1;
+         if (iStateId > iMaxState)
+             iStateId = 0;
+         iRgnDataOffset = u.pi[iStateId];
+diff --git a/shell/themes/uxtheme/loader.cpp b/shell/themes/uxtheme/loader.cpp
+index b7b4e12199c8665dea478828b55e9918df5d057a..4950ca6372026eb9128613bbb485ef9ef879782f 100644
+--- a/shell/themes/uxtheme/loader.cpp
++++ b/shell/themes/uxtheme/loader.cpp
+@@ -305,12 +305,12 @@ HRESULT CThemeLoader::CopyPartGroup(APPCLASSLOCAL *ac, MIXEDPTRS &u, int iPartNu
+ 
+         int statecnt = 1 + iMaxState;
+ 
+-        hr = AllocateThemeFileBytes(u.pb, 1 + statecnt * sizeof(int));
++        hr = AllocateThemeFileBytes(u.pb, sizeof(int) + statecnt * sizeof(int));
+         if (FAILED(hr))
+             goto exit;
+ 
+         // 1 byte table entry count
+-        *u.pb++ = (BYTE)statecnt;
++        *u.pi++ = statecnt;
+ 
+         piStateJumpTable = u.pi;
+ 
+@@ -331,7 +331,7 @@ HRESULT CThemeLoader::CopyPartGroup(APPCLASSLOCAL *ac, MIXEDPTRS &u, int iPartNu
+         PART_STATE_INDEX *psi = NULL;
+ 
+         //---- find entry for "state" ----
+-        for (int i=0; i < pscnt; i++)
++        int i; for (i=0; i < pscnt; i++)
+         {
+             psi = &ac->PartStateIndexes[i];
+ 
+@@ -399,14 +399,14 @@ HRESULT CThemeLoader::CopyClassGroup(APPCLASSLOCAL *ac, MIXEDPTRS &u, int iGloba
+     
+     // offset to first packed DrawObj/TextObj
+     piFirstPackObj = u.pi;
+-    hr = AllocateThemeFileBytes(u.pb, 1 + (1 + partcnt) * sizeof(int));
++    hr = AllocateThemeFileBytes(u.pb, (2 + partcnt) * sizeof(int));
+     if (FAILED(hr))
+         goto exit;
+ 
+     *u.pi++ = 0;        // will update later
+ 
+     // partcnt
+-    *u.pb++ = (BYTE)partcnt;
++    *u.pi++ = partcnt;
+ 
+     piPartJumpTable = u.pi;
+ 
+@@ -603,6 +603,12 @@ HRESULT CThemeLoader::CopyLocalThemeToLive(int iTotalLength,
+     int iStringLength = int(u.pb - ((BYTE *)pdwFirstString));
+     hdr->iStringsLength = iStringLength;
+ 
++    //---- 4-byte align index header after WCHAR string table ----
++    while (THEME_OFFSET(u.pb) & (ALIGN_FACTOR - 1)) {
++        hr = AllocateThemeFileBytes(u.pb, 1);
++        if (FAILED(hr)) goto exit;
++        *u.pb++ = 0;
++    }
+     //---- write index header ----
+     hdr->iSectionIndexOffset = THEME_OFFSET(u.pb);
+     hdr->iSectionIndexLength = iIndexCount * sizeof(APPCLASSLIVE);
+@@ -732,7 +738,7 @@ HRESULT CThemeLoader::PackMetrics()
+     int iIndexCount = _LocalIndexes.GetSize();
+     APPCLASSLOCAL *ac = NULL;
+ 
+-    for (int i=0; i < iIndexCount; i++)
++    int i; for (i=0; i < iIndexCount; i++)
+     {
+         ac = &_LocalIndexes[i];
+     
+@@ -797,7 +803,7 @@ HRESULT CThemeLoader::PackMetrics()
+     ac->iPackedSize += ENTRYHDR_SIZE + sizeof(int);
+ 
+     //---- add strings used in sysmetrics ----
+-    for (i=0; i < TM_STRINGCOUNT; i++)
++    for (int i=0; i < TM_STRINGCOUNT; i++)
+     {
+         int len =  _LoadThemeMetrics.wsStrings[i].GetLength();
+         ac->iPackedSize += sizeof(WCHAR)*(1 + len);
+@@ -931,7 +937,7 @@ BOOL CThemeLoader::IndexExists(LPCWSTR pszAppName, LPCWSTR pszClassName,
+     //---- try to find existing entry ----
+     int cnt = _LocalIndexes.GetSize();
+ 
+-    for (int i=0; i < cnt; i++)
++    int i; for (i=0; i < cnt; i++)
+     {
+         LPCWSTR localAppName = _LocalIndexes[i].csAppName;
+ 
+@@ -973,7 +979,7 @@ HRESULT CThemeLoader::AddIndexInternal(LPCWSTR pszAppName, LPCWSTR pszClassName,
+     //---- try to find existing entry ----
+     int cnt = _LocalIndexes.GetSize();
+ 
+-    for (int i=0; i < cnt; i++)
++    int i; for (i=0; i < cnt; i++)
+     {
+         LPCWSTR localAppName = _LocalIndexes[i].csAppName;
+ 
+@@ -1525,11 +1531,11 @@ HRESULT CThemeLoader::PackImageFileInfo(DIBINFO *pdi, CImageFile *pImageObj, MIX
+ 
+         int cEntries = iMaxState + 1;         // number of jump table entries
+ 
+-        hr = AllocateThemeFileBytes(u.pb, 1 + cEntries * sizeof(int));
++        hr = AllocateThemeFileBytes(u.pb, sizeof(int) + cEntries * sizeof(int));
+         if (FAILED(hr))
+             goto exit;
+ 
+-        *u.pb++ = static_cast<BYTE>(cEntries);
++        *u.pi++ = cEntries;
+ 
+         //---- write jump table now and update asap ----
+         int *piJumpTable = u.pi;
+@@ -1659,7 +1665,7 @@ int CThemeLoader::GetPartOffset(CRenderObj *pRender, int iPartNum)
+     }
+ 
+     u.pb += ENTRYHDR_SIZE + sizeof(int);       // skip over hdr + PackedObjOffset
+-    iPartCount = *u.pb++;
++    iPartCount = *u.pi++;
+     
+     if (iPartNum >= iPartCount)    // iPartCount is MaxPart+1
+     {
+@@ -1691,7 +1697,7 @@ HRESULT CThemeLoader::PackDrawObjects(MIXEDPTRS &uOut, CRenderObj *pRender,
+         if (*u.ps == TMT_STATEJUMPTABLE)
+         {
+             u.pb += ENTRYHDR_SIZE;
+-            int iMaxState = (*u.pb++) - 1;
++            int iMaxState = (*u.pi++) - 1;
+             int *piStateJumpTable = u.pi;
+ 
+             //---- build a draw obj for each needed state ----
+@@ -1745,7 +1751,7 @@ HRESULT CThemeLoader::PackTextObjects(MIXEDPTRS &uOut, CRenderObj *pRender,
+         if (*u.ps == TMT_STATEJUMPTABLE)
+         {
+             u.pb += ENTRYHDR_SIZE;
+-            int iMaxState = (*u.pb++) - 1;
++            int iMaxState = (*u.pi++) - 1;
+             int *piStateJumpTable = u.pi;
+ 
+             //---- build a text obj for each needed state ----
+diff --git a/shell/themes/uxtheme/render.cpp b/shell/themes/uxtheme/render.cpp
+index abdce1fab28ce36288f66ba3a328351f9eb50927..e3ec6504b135ecbb0f63bbac08b6fee4434275a3 100644
+--- a/shell/themes/uxtheme/render.cpp
++++ b/shell/themes/uxtheme/render.cpp
+@@ -227,9 +227,7 @@ HRESULT CRenderObj::BuildPackedPtrs(CDrawBase *pBaseObj, CTextDraw *pTextObj)
+         u.pb += ENTRYHDR_SIZE;
+         iPackedOffset = *u.pi++;
+         
+-        _iMaxPart = *u.pb - 1;
+-        
+-        u.pb++;
++        _iMaxPart = (*u.pi++) - 1;
+         iPartOffsets = u.pi;
+     }
+ 
+@@ -346,7 +344,7 @@ HRESULT CRenderObj::WalkDrawObjects(MIXEDPTRS &u, int *iPartOffsets)
+                     goto exit;
+                 }
+                 u2.pb += ENTRYHDR_SIZE;
+-                ppi->iMaxState = *u2.pb - 1;
++                ppi->iMaxState = (*u2.pi) - 1;
+             }
+ 
+             if (! ppi->pStateDrawObjs)      // allocate now
+@@ -425,7 +423,7 @@ HRESULT CRenderObj::WalkTextObjects(MIXEDPTRS &u, int *iPartOffsets)
+                     goto exit;
+                 }
+                 u2.pb += ENTRYHDR_SIZE;
+-                ppi->iMaxState = *u2.pb - 1;
++                ppi->iMaxState = (*u2.pi) - 1;
+             }
+ 
+             if (! ppi->pStateTextObjs)      // allocate now
+@@ -1117,7 +1115,7 @@ int CRenderObj::GetValueIndex(int iPartId, int iStateId, int iTarget)
+         {
+             u.pi++;     // skip over offset to first drawobj
+ 
+-            BYTE cnt = *u.pb++;
++            int cnt = *u.pi++;
+ 
+             if ((iPartId < 0) || (iPartId >= cnt))
+             {
+@@ -1136,7 +1134,7 @@ int CRenderObj::GetValueIndex(int iPartId, int iStateId, int iTarget)
+ 
+         if (hdr.usTypeNum == (BYTE)TMT_STATEJUMPTABLE)   
+         {
+-            BYTE cnt = *u.pb++;
++            int cnt = *u.pi++;
+ 
+             if ((iStateId < 0) || (iStateId >= cnt))
+                 index = u.pi[0];
+@@ -1218,7 +1216,7 @@ HRESULT CRenderObj::GetPropertyOrigin(int iPartId, int iStateId, int iTarget,
+         {
+             u.pi++;     // skip over offset to first drawobj
+ 
+-            BYTE cnt = *u.pb++;
++            int cnt = *u.pi++;
+             int index;
+ 
+             if ((iPartId <= 0) || (iPartId >= cnt))
+@@ -1243,7 +1241,7 @@ HRESULT CRenderObj::GetPropertyOrigin(int iPartId, int iStateId, int iTarget,
+ 
+         if (hdr.usTypeNum == TMT_STATEJUMPTABLE)   
+         {
+-            BYTE cnt = *u.pb++;
++            int cnt = *u.pi++;
+             int index;
+ 
+             if ((iStateId <= 0) || (iStateId >= cnt))
+diff --git a/shell/themes/uxtheme/services.cpp b/shell/themes/uxtheme/services.cpp
+index 1719bbbe315c52b3211099f004ca1608f9c79eeb..aca39ef299b02ff99abff1bae8518ca282e421c8 100644
+--- a/shell/themes/uxtheme/services.cpp
++++ b/shell/themes/uxtheme/services.cpp
+@@ -1838,7 +1838,7 @@ void    CThemeServices::SectionWalkData (const BYTE *pbThemeData, int iIndexIn)
+ 
+             case TMT_PARTJUMPTABLE:
+                 u.pi++;
+-                iLimit = *u.pb++;
++                iLimit = *u.pi++;
+                 for (i = 0; i < iLimit; ++i)
+                 {
+                     iIndex = *u.pi++;
+@@ -1850,7 +1850,7 @@ void    CThemeServices::SectionWalkData (const BYTE *pbThemeData, int iIndexIn)
+                 fDone = true;
+                 break;
+             case TMT_STATEJUMPTABLE:
+-                iLimit = *u.pb++;
++                iLimit = *u.pi++;
+                 for (i = 0; i < iLimit; ++i)
+                 {
+                     iIndex = *u.pi++;

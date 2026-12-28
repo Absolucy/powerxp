@@ -1,0 +1,13 @@
+LIBRARY msxml3.dll
+EXPORTS
+	MSXML3_6 @6
+	MSXML3_7 @7
+	MSXML3_8 @8
+	MSXML3_9 @9
+	MSXML3_10 @10
+	MSXML3_11 @11
+	MSXML3_12 @12
+	DllCanUnloadNow PRIVATE
+	DllGetClassObject
+	DllRegisterServer PRIVATE
+	DllUnregisterServer PRIVATE

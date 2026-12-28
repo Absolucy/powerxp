@@ -1,0 +1,368 @@
+Fix C and C++ declarations for Clang and use the staged Internet client headers.
+
+diff --git a/inetcore/wininet/apdetect/ipconfig.cxx b/inetcore/wininet/apdetect/ipconfig.cxx
+index 0c11f3c102dd03fbf796a9fe2edb8bfb6a87b06f..a33eeccabbef66071ad86d468ce42d5f4472b02f 100644
+--- a/inetcore/wininet/apdetect/ipconfig.cxx
++++ b/inetcore/wininet/apdetect/ipconfig.cxx
+@@ -344,7 +344,8 @@ Return Value:
+ --*/
+ 
+ {
+-    for (CIpAddress * pEntry = m_List; pEntry != NULL; pEntry = pEntry->m_Next) {
++    CIpAddress * pEntry;
++    for (pEntry = m_List; pEntry != NULL; pEntry = pEntry->m_Next) {
+         if ((pEntry->IpAddress() == dwIpAddress)
+         && ((dwIpMask == INADDR_ANY) || (pEntry->IpMask() == dwIpMask))) {
+             break;
+diff --git a/inetcore/wininet/auth/httpfilt.cxx b/inetcore/wininet/auth/httpfilt.cxx
+index 4fa0a2247e9ff14edab3f6fd4a98dbf058c4bed1..05a772adaa4c9f946af3db738eea792644c9809c 100644
+--- a/inetcore/wininet/auth/httpfilt.cxx
++++ b/inetcore/wininet/auth/httpfilt.cxx
+@@ -230,7 +230,7 @@ Return Value:
+ 
+ --*/
+ 
+-HttpFiltClose(void)
++BOOL HttpFiltClose(void)
+ {
+     if (fOpen)
+     {
+diff --git a/inetcore/wininet/auth/sspcalls.c b/inetcore/wininet/auth/sspcalls.c
+index 120ce61809f1e52b85b1d719b19a6f3299c9697d..07986f93eb42d2434e8269a30d10cd702e48404c 100644
+--- a/inetcore/wininet/auth/sspcalls.c
++++ b/inetcore/wininet/auth/sspcalls.c
+@@ -16,6 +16,7 @@
+ 
+ BOOL g_fUUEncodeData = TRUE;
+ 
++#if 0
+ typedef enum _COMPUTER_NAME_FORMAT {
+     ComputerNameNetBIOS,
+     ComputerNameDnsHostname,
+@@ -27,6 +28,7 @@ typedef enum _COMPUTER_NAME_FORMAT {
+     ComputerNamePhysicalDnsFullyQualified,
+     ComputerNameMax
+ } COMPUTER_NAME_FORMAT ;
++#endif
+ 
+ typedef 
+ BOOL
+diff --git a/inetcore/wininet/dll/autodial.cxx b/inetcore/wininet/dll/autodial.cxx
+index 5ecdd258c102f0d78e906d3a84dc42a25be58606..439f93ce455dc89792c482670145bbfb15281c34 100644
+--- a/inetcore/wininet/dll/autodial.cxx
++++ b/inetcore/wininet/dll/autodial.cxx
+@@ -765,7 +765,7 @@ Return Value:
+                  NULL
+                  ));
+ 
+-    static fChecked = FALSE;
++    static BOOL fChecked = FALSE;
+ 
+     //
+     // If RAS is already loaded, don't bother doing any work.
+diff --git a/inetcore/wininet/dll/cookimp.cxx b/inetcore/wininet/dll/cookimp.cxx
+index c1551359ad440116ece9b0cb60229b23010c6841..ef5548b3bf801262981758a527d067dd0e8be3bd 100644
+--- a/inetcore/wininet/dll/cookimp.cxx
++++ b/inetcore/wininet/dll/cookimp.cxx
+@@ -93,7 +93,8 @@ BOOLAPI ImportCookieFileA( IN LPCSTR szFilename )
+         // Continue parsing fields only if end of line/file hasn't been hit.
+         // 'for' is re-entered when the end of each cookie is found:
+         //      On re-entry, null terminate the cookie found.
+-        for( DWORD iArgIndex = 0;
++        DWORD iArgIndex;
++        for( iArgIndex = 0;
+                 iPosition < cbFileSize && !EndOfLine( szFile[iPosition]);
+                 iArgIndex++, szFile[iPosition++] = '\0')
+         {
+diff --git a/inetcore/wininet/dll/dllentry.cxx b/inetcore/wininet/dll/dllentry.cxx
+index 4c073bc091cfafe244ff6aefa123f4eecb076b2e..fcf27c74269c1dc77400d2372c18223ff576994a 100644
+--- a/inetcore/wininet/dll/dllentry.cxx
++++ b/inetcore/wininet/dll/dllentry.cxx
+@@ -295,11 +295,11 @@ DllInstall
+ 
+     if ( bInstall )
+     {
+-        hr = CallRegInstall(bUseHKCU ? "Reg.HKCU" : "Reg.HKLM");
++        hr = CallRegInstall((LPSTR)(bUseHKCU ? "Reg.HKCU" : "Reg.HKLM"));
+     }
+     else
+     {
+-        hr = CallRegInstall(bUseHKCU ? "Unreg.HKCU" : "UnReg.HKLM");
++        hr = CallRegInstall((LPSTR)(bUseHKCU ? "Unreg.HKCU" : "UnReg.HKLM"));
+     }
+ #endif
+ 
+diff --git a/inetcore/wininet/dll/options.cxx b/inetcore/wininet/dll/options.cxx
+index 51c096dfdb70b22bed19d84275601e9477415f86..b4e9ffd4432190256ee810f4102dfc18cf739a72 100644
+--- a/inetcore/wininet/dll/options.cxx
++++ b/inetcore/wininet/dll/options.cxx
+@@ -1253,7 +1253,7 @@ secOptEnd:
+                 // option string is NULL: return an empty string
+                 //
+ 
+-                lpSource = "";
++                lpSource = (LPVOID)"";
+                 requiredSize = 1;
+             }
+         }
+@@ -1462,7 +1462,8 @@ Return Value:
+             InitIPCOList(plistW, &listA);
+             listA.pOptions = (LPINTERNET_PER_CONN_OPTIONA)_alloca(sizeof(INTERNET_PER_CONN_OPTIONA)*listA.dwOptionCount);
+ 
+-            for (DWORD i=0; i<listA.dwOptionCount; i++)
++            DWORD i;
++            for (i=0; i<listA.dwOptionCount; i++)
+             {
+                 listA.pOptions[i].dwOption = plistW->pOptions[i].dwOption;
+                 listA.pOptions[i].Value.pszValue = NULL;
+@@ -1478,7 +1479,7 @@ Return Value:
+ 
+             if (fResult)
+             {
+-                for (DWORD i=0; i<listA.dwOptionCount; i++)
++                for (i=0; i<listA.dwOptionCount; i++)
+                 {
+                     switch (listA.pOptions[i].dwOption)
+                     {
+@@ -2924,7 +2925,8 @@ Return Value:
+             InitIPCOList(plistW, &listA);
+             listA.pOptions = (LPINTERNET_PER_CONN_OPTIONA)_alloca(sizeof(INTERNET_PER_CONN_OPTIONA)*listA.dwOptionCount);
+             
+-            for (DWORD i=0; i<listA.dwOptionCount; i++)
++            DWORD i;
++            for (i=0; i<listA.dwOptionCount; i++)
+             {
+                 listA.pOptions[i].dwOption = plistW->pOptions[i].dwOption;
+ 
+diff --git a/inetcore/wininet/ftp/ftpapir.cxx b/inetcore/wininet/ftp/ftpapir.cxx
+index 76849fc1bf47eb42cc41d5773c4ebb5193bb6035..1ec32882f40017659de48d540f5ad89933c55478 100644
+--- a/inetcore/wininet/ftp/ftpapir.cxx
++++ b/inetcore/wininet/ftp/ftpapir.cxx
+@@ -2254,7 +2254,7 @@ quit:
+ 
+         InbLocalEndCacheWrite(lpThreadInfo->hObjectMapped,
+                                             ((handleType==TypeFtpFindHandleHtml)
+-                                            ?"htm":NULL),
++                                            ?(LPSTR)"htm":NULL),
+                                             TRUE);
+     }
+ 
+diff --git a/inetcore/wininet/gopher/gfrapir.cxx b/inetcore/wininet/gopher/gfrapir.cxx
+index f0dd2f78b93bf01820f994fe60b1b25146722d53..15171feaf9f7f7ff0484d6dffc262b4d8114bc10 100644
+--- a/inetcore/wininet/gopher/gfrapir.cxx
++++ b/inetcore/wininet/gopher/gfrapir.cxx
+@@ -913,7 +913,7 @@ quit:
+     if ((error == ERROR_SUCCESS) && !bytesAvailable) {
+         InbGopherLocalEndCacheWrite(lpThreadInfo->hObjectMapped,
+                                     ((handleType==TypeFtpFindHandleHtml)
+-                                    ?"htm":NULL),
++                                    ?(LPSTR)"htm":NULL),
+                                     TRUE);
+     }
+ 
+diff --git a/inetcore/wininet/http/cookie.cxx b/inetcore/wininet/http/cookie.cxx
+index 88181bb5349cd96e4de62a4a216551e4757279dc..04a21b10d77c426014b365018f62d47fc5c69df3 100644
+--- a/inetcore/wininet/http/cookie.cxx
++++ b/inetcore/wininet/http/cookie.cxx
+@@ -1094,7 +1094,7 @@ CCookieLocation::Construct(const char *pchRDomain, const char *pchPath)
+ 
+ CCookieLocation::~CCookieLocation()
+ {
+-    Purge(CCookie::PurgeAll, NULL);
++    Purge(&CCookie::PurgeAll, NULL);
+ }
+ 
+ CCookie *
+@@ -1161,13 +1161,13 @@ CCookieLocation::Purge(FILETIME *pftCurrent, BOOL fSession)
+         // cookies. If there's no cache file, then it's certainly
+         // the case that we do not need to read the cache file.
+ 
+-        Purge(CCookie::PurgePersistent, NULL);
++        Purge(&CCookie::PurgePersistent, NULL);
+         _fReadFromCacheFileNeeded = FALSE;
+     }
+ 
+     // This is a good time to check for expired persistent cookies.
+ 
+-    if (!_fReadFromCacheFileNeeded && Purge(CCookie::PurgeExpired, pftCurrent))
++    if (!_fReadFromCacheFileNeeded && Purge(&CCookie::PurgeExpired, pftCurrent))
+     {
+         WriteCacheFile();
+     }
+@@ -1179,7 +1179,7 @@ CCookieLocation::Purge(FILETIME *pftCurrent, BOOL fSession)
+         // cookie, note that we need to read the cache file
+         // on next access.
+ 
+-        _fReadFromCacheFileNeeded |= Purge(CCookie::PurgeAll, NULL);
++        _fReadFromCacheFileNeeded |= Purge(&CCookie::PurgeAll, NULL);
+     }
+ 
+     return !_fReadFromCacheFileNeeded && _pCookieKids == NULL;
+@@ -1426,7 +1426,7 @@ CCookieLocation::ReadCacheFile()
+ 
+     // Blow away all existing persistent cookies.
+ 
+-    Purge(CCookie::PurgePersistent, NULL);
++    Purge(&CCookie::PurgePersistent, NULL);
+ 
+     // Parse cookies from the buffer;
+ 
+@@ -2566,7 +2566,7 @@ CCookieJar::SetCookie(HTTP_REQUEST_HANDLE_OBJECT *pRequest, const char *pchURL,
+                     goto Cleanup;
+                 }
+ 
+-                fWriteToCacheFileNeeded |= pLocation->Purge(CCookie::PurgeByName, pchName);
++                fWriteToCacheFileNeeded |= pLocation->Purge(&CCookie::PurgeByName, pchName);
+             }
+             else
+             {
+@@ -2660,7 +2660,7 @@ CCookieJar::EnforceCookieLimits(CCookieLocation *pLocationNew, char *pchNameNew,
+     {
+         INET_ASSERT(pCookieVictim != NULL && pLocationVictim != NULL);
+ 
+-        if (pLocationVictim->Purge(CCookie::PurgeThis, pCookieVictim))
++        if (pLocationVictim->Purge(&CCookie::PurgeThis, pCookieVictim))
+         {
+             pLocationVictim->WriteCacheFile();
+         }
+diff --git a/inetcore/wininet/http/cookiepolicy.cxx b/inetcore/wininet/http/cookiepolicy.cxx
+index 51faadad3d5e8a76829ffca5a989b95385987dfd..30b2af40681f48ebb49a93373c50429c47d6768f 100644
+--- a/inetcore/wininet/http/cookiepolicy.cxx
++++ b/inetcore/wininet/http/cookiepolicy.cxx
+@@ -17,7 +17,7 @@ GUID guidCookieSettings = {0xaeba21fa, 0x782a, 0x4a90, 0x97, 0x8d,
+ GUID guid3rdPartySettings = {0xa8a88c49, 0x5eb2, 0x4990,
+                              0xa1, 0xa2, 0x08, 0x76, 0x02, 0x2c, 0x85, 0x4f};
+ 
+-const wchar_t *SettingTemplate[];
++extern const wchar_t *SettingTemplate[];
+ 
+ /* static member definition */
+ CP3PSettingsCache  CCookieSettings::cookiePrefsCache;
+diff --git a/inetcore/wininet/http/headers.cxx b/inetcore/wininet/http/headers.cxx
+index 55c706321b9f5d851b0ee16532c7728060562c72..6f3b7c590915d4689a66416d27c044e4f1a0e8d5 100644
+--- a/inetcore/wininet/http/headers.cxx
++++ b/inetcore/wininet/http/headers.cxx
+@@ -1230,8 +1230,8 @@ Return Value:
+ 
+             pString->Strncat(
+                              (dwFlags & COALESCE_HEADER_WITH_SEMICOLON) ?
+-                                 "; " :
+-                                 ", ",
++                                 (LPVOID)"; " :
++                                 (LPVOID)", ",
+                               2);
+ 
+             pString->Strncat(lpszHeaderValue, dwHeaderValueLength);
+@@ -1456,8 +1456,8 @@ Return Value:
+ 
+             pString->Strncat(
+                              (dwFlags & COALESCE_HEADER_WITH_SEMICOLON) ?
+-                                 "; " :
+-                                 ", ",
++                                 (LPVOID)"; " :
++                                 (LPVOID)", ",
+                               2);
+ 
+             pString->Strncat(lpszHeaderValue, dwHeaderValueLength);
+@@ -2872,7 +2872,8 @@ Return Value:
+ 
+         lpcszVerb = request.StringAddress();
+ 
+-        for (DWORD i = 0; i < request.StringLength(); i++) {
++        DWORD i;
++        for (i = 0; i < request.StringLength(); i++) {
+             if (lpcszVerb[i] == ' ') {
+                 break;
+             }
+diff --git a/inetcore/wininet/inc/fsm.hxx b/inetcore/wininet/inc/fsm.hxx
+index 2c46f3e89e6359543acd60b2337ac74bbc3d98bb..a01a424fbee9f803a9b82fcd067346216f924b3e 100644
+--- a/inetcore/wininet/inc/fsm.hxx
++++ b/inetcore/wininet/inc/fsm.hxx
+@@ -3601,6 +3601,8 @@ public:
+ // CFsm_ParseHttpUrl -
+ //
+ 
++class CFsm_ParseHttpUrl;
++DWORD ParseHttpUrl_Fsm(IN CFsm_ParseHttpUrl * Fsm);
+ class CFsm_ParseHttpUrl : public CFsm {
+ 
+ friend
+diff --git a/inetcore/wininet/inc/icsocket.hxx b/inetcore/wininet/inc/icsocket.hxx
+index c5596102d1770b15de0ac65fbc6ff70e5d09a8aa..b15572d60fc051677d687a5cf356c9618ea431e6 100644
+--- a/inetcore/wininet/inc/icsocket.hxx
++++ b/inetcore/wininet/inc/icsocket.hxx
+@@ -709,3 +709,4 @@ public:
+         LPVOID lpAddress
+         );
+ };
++ICSocket * ContainingICSocket(LPVOID lpAddress);
+diff --git a/inetcore/wininet/p3p/request.cpp b/inetcore/wininet/p3p/request.cpp
+index 7701e2af32327eb7064d2c4a7dbd500df6a1e43a..1105a4f2ce1b45f4586d252c3d15a68ae09e41d9 100644
+--- a/inetcore/wininet/p3p/request.cpp
++++ b/inetcore/wininet/p3p/request.cpp
+@@ -126,7 +126,7 @@ void   P3PRequest::enterIOBoundState() {
+ 
+    /* throw exception if request has been cancelled */
+    if (fWasCancelled)
+-      throw P3P_Cancelled;
++      RaiseException(0xE0000001UL, 0, 0, NULL);
+ }
+ 
+ void   P3PRequest::leaveIOBoundState() {
+@@ -138,6 +138,6 @@ void   P3PRequest::leaveIOBoundState() {
+ 
+    /* throw exception if request has been cancelled */
+    if (fWasCancelled)
+-      throw P3P_Cancelled;     
++      RaiseException(0xE0000001UL, 0, 0, NULL);     
+ }
+ 
+diff --git a/inetcore/wininet/urlcache/filemgr.cxx b/inetcore/wininet/urlcache/filemgr.cxx
+index 9d5c5d2e171fccc6c003b14dae347ed788245972..92ee39071e4aae80cc7cdde588f39b2fb72647c3 100644
+--- a/inetcore/wininet/urlcache/filemgr.cxx
++++ b/inetcore/wininet/urlcache/filemgr.cxx
+@@ -925,7 +925,7 @@ DWORD CFileMgr::MakeRandomFileName(LPCSTR UrlName,
+ {
+     DWORD RandNum;
+     LPTSTR FileNamePtr = FileName;
+-    static Counter;
++    static DWORD Counter;
+     DWORD i;
+     DWORD cbExtension = 0;
+ 
+@@ -1384,7 +1384,7 @@ BOOL CSecFileMgr::CreateRandomDirName(LPSTR szDirName)
+ {
+     DWORD RandNum;
+     LPSTR ptr = szDirName;
+-    static Counter;
++    static DWORD Counter;
+ 
+     INET_ASSERT(szDirName);
+ 
+diff --git a/inetcore/wininet/urlcache/group.cxx b/inetcore/wininet/urlcache/group.cxx
+index 81b7412a224e1e8e8b47d0735a2a6b2df1178c4f..c8d370f4686ece01dab721814c54fa98a7b318ce 100644
+--- a/inetcore/wininet/urlcache/group.cxx
++++ b/inetcore/wininet/urlcache/group.cxx
+@@ -1103,7 +1103,8 @@ GroupMgr::IsPageEmpty(GROUP_ENTRY* pHead)
+     BOOL fRet = FALSE;
+ 
+     GROUP_ENTRY* pGroupEntry = pHead;
+-    for( int i = 0; i < (GROUPS_PER_PAGE - 1); i ++)
++    int i;
++    for( i = 0; i < (GROUPS_PER_PAGE - 1); i ++)
+     {
+         if( pGroupEntry->gid )
+         {
+diff --git a/inetcore/wininet/urlcache/util.hxx b/inetcore/wininet/urlcache/util.hxx
+index e7e5705bbc93b9944c64240096de5cc6fc31a95d..c0d027048d801a0ff696351c7d62dc9bbd357e11 100644
+--- a/inetcore/wininet/urlcache/util.hxx
++++ b/inetcore/wininet/urlcache/util.hxx
+@@ -84,7 +84,7 @@ BOOL DisableCacheVu(LPSTR lpszCacheRoot);
+ BOOL IsValidCacheSubDir(LPSTR szPath);
+ VOID StripTrailingWhiteSpace(LPSTR szString, LPDWORD pcb);
+ 
+-IsCorrectUser(IN LPSTR lpszHeaderInfo, IN DWORD dwHeaderSize);
++BOOL IsCorrectUser(IN LPSTR lpszHeaderInfo, IN DWORD dwHeaderSize);
+ 
+ BOOL GetDiskInfoA(PSTR pszPath, PDWORD pdwClusterSize, PDWORDLONG pdlAvailable, PDWORDLONG pdlTotal);
+ #define GetDiskInfo GetDiskInfoA

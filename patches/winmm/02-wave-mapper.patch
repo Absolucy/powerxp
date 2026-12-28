@@ -1,0 +1,47 @@
+Without msacm32.drv the wave mapper has no registered device. Fall
+back to the first physical device in that case.
+
+diff --git a/multimedia/media/winmm/wave.c b/multimedia/media/winmm/wave.c
+index 211b6244afb6b1f3e8e40ae92b03735163f16a3d..91df3681805436457f9f458d9db518332ca42773 100644
+--- a/multimedia/media/winmm/wave.c
++++ b/multimedia/media/winmm/wave.c
+@@ -137,10 +137,17 @@ MMRESULT waveReferenceDriverById(
+     if (WAVE_MAPPER == id)
+     {
+         id = 0;
+-    	for (pwavedrv = pwavedrvZ->Next; pwavedrv != pwavedrvZ; pwavedrv = pwavedrv->Next)
+-    	{
+-	    if (pwavedrv->fdwDriver & MMDRV_MAPPER) break;
+-	}
++        for (pwavedrv = pwavedrvZ->Next; pwavedrv != pwavedrvZ; pwavedrv = pwavedrv->Next)
++        {
++            if (pwavedrv->fdwDriver & MMDRV_MAPPER) break;
++        }
++        if (pwavedrv == pwavedrvZ)
++        {
++            for (pwavedrv = pwavedrvZ->Next; pwavedrv != pwavedrvZ; pwavedrv = pwavedrv->Next)
++            {
++                if (pwavedrv->NumDevs > 0) break;
++            }
++        }
+     } else {
+     	for (pwavedrv = pwavedrvZ->Next; pwavedrv != pwavedrvZ; pwavedrv = pwavedrv->Next)
+ 	{
+@@ -683,7 +690,7 @@ MMRESULT APIENTRY waveOutGetVolume(HWAVEOUT hwo, LPDWORD lpdwVolume)
+     // This just happened to work on Win9x because WinMM would thunk down
+     // to MMSystem and send down the lower word to the 16-bit interface.
+     if ((UINT_PTR)hwo == LOWORD(WAVE_MAPPER)) {
+-        (UINT_PTR)hwo = WAVE_MAPPER;
++        hwo = (HWAVEOUT)(UINT_PTR)WAVE_MAPPER;
+     }
+ 
+     ClientUpdatePnpInfo();
+@@ -766,7 +773,7 @@ MMRESULT APIENTRY waveOutSetVolume(HWAVEOUT hwo, DWORD dwVolume)
+     // This just happened to work on Win9x because WinMM would thunk down
+     // to MMSystem and send down the lower word to the 16-bit interface.
+     if ((UINT_PTR)hwo == LOWORD(WAVE_MAPPER)) {
+-        (UINT_PTR)hwo = WAVE_MAPPER;
++        hwo = (HWAVEOUT)(UINT_PTR)WAVE_MAPPER;
+     }
+ 
+     DevInterface = waveReferenceDevInterfaceById(&waveoutdrvZ, (UINT_PTR)hwo);

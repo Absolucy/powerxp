@@ -1,0 +1,78 @@
+diff --git a/shell/browseui/emclient/regdb.cpp b/shell/browseui/emclient/regdb.cpp
+index 2f328f04d5ce6b2ddc854c3e61bffeebeb6ba6e9..84f6e36cfeb132740ecee883fc9c251bd2ce099a 100644
+--- a/shell/browseui/emclient/regdb.cpp
++++ b/shell/browseui/emclient/regdb.cpp
+@@ -613,7 +613,7 @@ HRESULT CEMDBLog::GarbageCollect(BOOL fForce)
+ 
+     // do _GarbageCollectSlow(), in the background
+     HRESULT hr = E_FAIL;
+-    CGCTask *pTask = CGCTask_Create(this);
++    extern CGCTask *CGCTask_Create(CEMDBLog *that); CGCTask *pTask = CGCTask_Create(this);
+     if (pTask) {
+         IShellTaskScheduler *pSched;
+         hr = CoCreateInstance(CLSID_SharedTaskScheduler, NULL, CLSCTX_INPROC_SERVER, IID_IShellTaskScheduler, (void**)&pSched);
+diff --git a/shell/browseui/emclient/uemapp.cpp b/shell/browseui/emclient/uemapp.cpp
+index 2353ed9748eebacdcf5a2c50ad3ee94bc8a84f9c..b57adbdfe540145bdf68ca3d2d1c0ffdf027f087 100644
+--- a/shell/browseui/emclient/uemapp.cpp
++++ b/shell/browseui/emclient/uemapp.cpp
+@@ -727,7 +727,7 @@ HRESULT CUserAssist_CreateInstance(IUnknown* pUnkOuter, IUnknown** ppunk, LPCOBJ
+     if (g_uempUaSingleton == 0) {
+         IUnknown *pua;
+ 
+-        hr = CUserAssist_CI2(pUnkOuter, &pua, poi);
++        extern HRESULT CUserAssist_CI2(IUnknown*, IUnknown**, LPCOBJECTINFO); hr = CUserAssist_CI2(pUnkOuter, &pua, poi);
+         if (pua)
+         {
+             ENTERCRITICAL;
+diff --git a/shell/browseui/legacy/htmlbm.cpp b/shell/browseui/legacy/htmlbm.cpp
+index 1ab60f6a3d428519b31a1847149946c1648487ba..d03228c675b13861fa80133adf5d8d7e2a281588 100644
+--- a/shell/browseui/legacy/htmlbm.cpp
++++ b/shell/browseui/legacy/htmlbm.cpp
+@@ -53,6 +53,7 @@ HRESULT CDiskCacheTask_Create(CLogoBase * pView,
+                                LPCWSTR pszItem,
+                                LPCWSTR pszGLocation,
+                                DWORD dwItem,
++                               const SIZE * prgSize,
+                                IRunnableTask ** ppTask);
+                                
+ class CDiskCacheTask : public CRunnableTask
+diff --git a/shell/browseui/legacy/menubar.cpp b/shell/browseui/legacy/menubar.cpp
+index 63d49fefb35e9180512559557fd81dd1784da467..f8ea59b53bb1e84afd0e82a712a1137ec5212057 100644
+--- a/shell/browseui/legacy/menubar.cpp
++++ b/shell/browseui/legacy/menubar.cpp
+@@ -580,7 +580,7 @@ HRESULT CMenuDeskBar::_PositionWindow(POINTL *ppt, RECTL* prcExclude, DWORD dwFl
+ 
+     BOOL bMirroredWindow=IS_WINDOW_RTL_MIRRORED(_hwnd);
+ 
+-    static const iPosition[] = {MENUBAR_TOP, MENUBAR_LEFT, MENUBAR_RIGHT, MENUBAR_BOTTOM};
++    static const int iPosition[] = {MENUBAR_TOP, MENUBAR_LEFT, MENUBAR_RIGHT, MENUBAR_BOTTOM};
+ 
+     if (dwFlags & MPPF_POS_MASK)
+     {
+diff --git a/shell/browseui/legacy/menuisf.cpp b/shell/browseui/legacy/menuisf.cpp
+index 0faafb1a274c3dcb7b78c35a14314a4f5bd56dbf..cea9a64a013597409d077737189b540fc9ff5c5c 100644
+--- a/shell/browseui/legacy/menuisf.cpp
++++ b/shell/browseui/legacy/menuisf.cpp
+@@ -567,7 +567,7 @@ Purpose: IMenuPopup::Popup method
+ */
+ STDMETHODIMP CTrackPopupBar::Popup(POINTL *ppt, RECTL* prcExclude, DWORD dwFlags)
+ {
+-    static dwBuildNumber = GetBuildNumber();
++    static DWORD dwBuildNumber = GetBuildNumber();
+     ASSERT(IS_VALID_READ_PTR(ppt, POINTL));
+     ASSERT(NULL == prcExclude || IS_VALID_READ_PTR(prcExclude, RECTL));
+     ASSERT(IS_VALID_CODE_PTR(_pmpParent, IMenuPopup));
+diff --git a/shell/browseui/legacy/mnfolder.cpp b/shell/browseui/legacy/mnfolder.cpp
+index 04d25d14c10ec5e31df4bd737991c1c181a170b3..ab46d3f4256ed8a0087017e3f2d4b3b77a1b0b2a 100644
+--- a/shell/browseui/legacy/mnfolder.cpp
++++ b/shell/browseui/legacy/mnfolder.cpp
+@@ -345,7 +345,8 @@ HMENU CMenuSFToolbar::_GetContextMenu(IContextMenu* pcm, int* pid)
+     
+     // now find the properties insertion point and 
+     int iCount = GetMenuItemCount(hmenu);
+-    for (int i = 0; i < iCount; i++) {
++    int i;
++    for (i = 0; i < iCount; i++) {
+         TCHAR szCommand[40];
+         UINT id = GetMenuItemID(hmenu, i);
+         if (IsInRange(id, *pid, 0x7fff )) {

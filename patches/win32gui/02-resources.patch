@@ -1,0 +1,194 @@
+Use Linux resource paths, numeric font types and explicit menu separators for
+llvm-rc.
+
+diff --git a/windows/core/ntuser/client/res.rc b/windows/core/ntuser/client/res.rc
+index 7bb09bbd3738d83a1eaad30f9701adbec57ee574..1838ebc10218c83c953f72f66791bbaea8a5ab92 100644
+--- a/windows/core/ntuser/client/res.rc
++++ b/windows/core/ntuser/client/res.rc
+@@ -36,35 +36,35 @@ BEGIN
+     POPUP ""
+     BEGIN
+         MENUITEM "&Undo",       WM_UNDO
+-        MENUITEM MFT_SEPARATOR
++        MENUITEM "", 0, MFT_SEPARATOR
+         MENUITEM "Cu&t",        WM_CUT
+         MENUITEM "&Copy",       WM_COPY
+         MENUITEM "&Paste",      WM_PASTE
+         MENUITEM "&Delete",     WM_CLEAR
+-        MENUITEM MFT_SEPARATOR
++        MENUITEM "", 0, MFT_SEPARATOR
+         MENUITEM "Select &All", EM_SETSEL
+-        MENUITEM MFT_SEPARATOR
+-        MENUITEM "&Right to left Reading order",      ID_CNTX_RTL,,              MFS_GRAYED
+-        MENUITEM "&Show Unicode control characters",  ID_CNTX_DISPLAYCTRL,,      MFS_GRAYED
+-        POPUP    "&Insert Unicode control character", ID_CNTX_INSERTCTRL,,       MFS_GRAYED
++        MENUITEM "", 0, MFT_SEPARATOR
++        MENUITEM "&Right to left Reading order",      ID_CNTX_RTL, 0,              MFS_GRAYED
++        MENUITEM "&Show Unicode control characters",  ID_CNTX_DISPLAYCTRL, 0,      MFS_GRAYED
++        POPUP    "&Insert Unicode control character", ID_CNTX_INSERTCTRL, 0,       MFS_GRAYED
+         BEGIN
+-            MENUITEM "LRM \t&Left-to-right mark",                 ID_CNTX_LRM,,  MFS_GRAYED
+-            MENUITEM "RLM \t&Right-to-left mark",                 ID_CNTX_RLM,,  MFS_GRAYED
+-            MENUITEM "ZWJ \tZero width &joiner",                  ID_CNTX_ZWJ,,  MFS_GRAYED
+-            MENUITEM "ZWNJ\tZero width &non-joiner",              ID_CNTX_ZWNJ,, MFS_GRAYED
+-            MENUITEM "LRE \tStart of left-to-right &embedding",   ID_CNTX_LRE,,  MFS_GRAYED
+-            MENUITEM "RLE \tStart of right-to-left e&mbedding",   ID_CNTX_RLE,,  MFS_GRAYED
+-            MENUITEM "LRO \tStart of left-to-right &override",    ID_CNTX_LRO,,  MFS_GRAYED
+-            MENUITEM "RLO \tStart of right-to-left o&verride",    ID_CNTX_RLO,,  MFS_GRAYED
+-            MENUITEM "PDF \t&Pop directional formatting",         ID_CNTX_PDF,,  MFS_GRAYED
+-            MENUITEM "NADS\tN&ational digit shapes substitution", ID_CNTX_NADS,, MFS_GRAYED
+-            MENUITEM "NODS\tNominal (European) &digit shapes",    ID_CNTX_NODS,, MFS_GRAYED
+-            MENUITEM "ASS \tActivate &symmetric swapping",        ID_CNTX_ASS,,  MFS_GRAYED
+-            MENUITEM "ISS \tInhibit s&ymmetric swapping",         ID_CNTX_ISS,,  MFS_GRAYED
+-            MENUITEM "AAFS\tActivate Arabic &form shaping",       ID_CNTX_AAFS,, MFS_GRAYED
+-            MENUITEM "IAFS\tInhibit Arabic form s&haping",        ID_CNTX_IAFS,, MFS_GRAYED
+-            MENUITEM "RS  \tRecord Separator (&Block separator)", ID_CNTX_RS,,   MFS_GRAYED
+-            MENUITEM "US  \tUnit Separator (&Segment separator)", ID_CNTX_US,,   MFS_GRAYED
++            MENUITEM "LRM \t&Left-to-right mark",                 ID_CNTX_LRM, 0,  MFS_GRAYED
++            MENUITEM "RLM \t&Right-to-left mark",                 ID_CNTX_RLM, 0,  MFS_GRAYED
++            MENUITEM "ZWJ \tZero width &joiner",                  ID_CNTX_ZWJ, 0,  MFS_GRAYED
++            MENUITEM "ZWNJ\tZero width &non-joiner",              ID_CNTX_ZWNJ, 0, MFS_GRAYED
++            MENUITEM "LRE \tStart of left-to-right &embedding",   ID_CNTX_LRE, 0,  MFS_GRAYED
++            MENUITEM "RLE \tStart of right-to-left e&mbedding",   ID_CNTX_RLE, 0,  MFS_GRAYED
++            MENUITEM "LRO \tStart of left-to-right &override",    ID_CNTX_LRO, 0,  MFS_GRAYED
++            MENUITEM "RLO \tStart of right-to-left o&verride",    ID_CNTX_RLO, 0,  MFS_GRAYED
++            MENUITEM "PDF \t&Pop directional formatting",         ID_CNTX_PDF, 0,  MFS_GRAYED
++            MENUITEM "NADS\tN&ational digit shapes substitution", ID_CNTX_NADS, 0, MFS_GRAYED
++            MENUITEM "NODS\tNominal (European) &digit shapes",    ID_CNTX_NODS, 0, MFS_GRAYED
++            MENUITEM "ASS \tActivate &symmetric swapping",        ID_CNTX_ASS, 0,  MFS_GRAYED
++            MENUITEM "ISS \tInhibit s&ymmetric swapping",         ID_CNTX_ISS, 0,  MFS_GRAYED
++            MENUITEM "AAFS\tActivate Arabic &form shaping",       ID_CNTX_AAFS, 0, MFS_GRAYED
++            MENUITEM "IAFS\tInhibit Arabic form s&haping",        ID_CNTX_IAFS, 0, MFS_GRAYED
++            MENUITEM "RS  \tRecord Separator (&Block separator)", ID_CNTX_RS, 0,   MFS_GRAYED
++            MENUITEM "US  \tUnit Separator (&Segment separator)", ID_CNTX_US, 0,   MFS_GRAYED
+         END
+     END
+ END
+@@ -143,7 +143,7 @@ END
+  * The are number starting at offset OFFSET_SCALE_DPI ( = 000)
+  */
+ 
+-036    bitmap           "rcscale\\truetype.bmp" // OBM_TRUETYPE     32732
++036    bitmap           "rcscale/truetype.bmp" // OBM_TRUETYPE     32732
+ 
+ /*
+  * 96 DPI resources
+@@ -151,7 +151,7 @@ END
+  * The are number starting at offset OFFSET_96_DPI ( = 100)
+  */
+ 
+-136    bitmap           "rc96dpi\\truetype.bmp" // OBM_TRUETYPE     32732
++136    bitmap           "rc96dpi/truetype.bmp" // OBM_TRUETYPE     32732
+ 
+ /*
+  * 120 DPI resources
+@@ -159,55 +159,55 @@ END
+  * The are number starting at offset OFFSET_120_DPI ( = 200)
+  */
+ 
+-236    bitmap  PRELOAD  "rc120dpi\\truetype.bmp" // OBM_TRUETYPE     32732
++236    bitmap  PRELOAD  "rc120dpi/truetype.bmp" // OBM_TRUETYPE     32732
+ 
+ 
+ /*
+  * default icons and cursors
+  */
+ 
+-OIC_WINLOGO_DEFAULT     ICON    PRELOAD MOVEABLE DISCARDABLE "cursicon\\windows.ico"
+-OIC_WARNING_DEFAULT     ICON    PRELOAD MOVEABLE DISCARDABLE "cursicon\\warning.ico"
+-OIC_QUESTION_DEFAULT    ICON    PRELOAD MOVEABLE DISCARDABLE "cursicon\\question.ico"
+-OIC_ERROR_DEFAULT       ICON    PRELOAD MOVEABLE DISCARDABLE "cursicon\\error.ico"
+-OIC_INFORMATION_DEFAULT ICON    PRELOAD MOVEABLE DISCARDABLE "cursicon\\info.ico"
+-OIC_APPLICATION_DEFAULT ICON    PRELOAD MOVEABLE DISCARDABLE "cursicon\\app.ico"
++OIC_WINLOGO_DEFAULT     ICON    PRELOAD MOVEABLE DISCARDABLE "cursicon/windows.ico"
++OIC_WARNING_DEFAULT     ICON    PRELOAD MOVEABLE DISCARDABLE "cursicon/warning.ico"
++OIC_QUESTION_DEFAULT    ICON    PRELOAD MOVEABLE DISCARDABLE "cursicon/question.ico"
++OIC_ERROR_DEFAULT       ICON    PRELOAD MOVEABLE DISCARDABLE "cursicon/error.ico"
++OIC_INFORMATION_DEFAULT ICON    PRELOAD MOVEABLE DISCARDABLE "cursicon/info.ico"
++OIC_APPLICATION_DEFAULT ICON    PRELOAD MOVEABLE DISCARDABLE "cursicon/app.ico"
+ 
+-OBM_HELP                BITMAP  PRELOAD MOVEABLE DISCARDABLE "cursicon\\help.bmp"
++OBM_HELP                BITMAP  PRELOAD MOVEABLE DISCARDABLE "cursicon/help.bmp"
+ 
+-OCR_ARROW_DEFAULT       CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\arrow.cur"
+-OCR_IBEAM_DEFAULT       CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\ibeam.cur"
+-OCR_WAIT_DEFAULT        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\wait.cur"
+-OCR_CROSS_DEFAULT       CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\cross.cur"
+-OCR_UPARROW_DEFAULT     CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\uparrow.cur"
+-OCR_SIZENWSE_DEFAULT    CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\sizenwse.cur"
+-OCR_SIZENESW_DEFAULT    CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\sizenesw.cur"
+-OCR_SIZEWE_DEFAULT      CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\sizewe.cur"
+-OCR_SIZENS_DEFAULT      CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\sizens.cur"
+-OCR_SIZEALL_DEFAULT     CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\sizeall.cur"
+-OCR_NO_DEFAULT          CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\nodrop.cur"
+-OCR_APPSTARTING_DEFAULT CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\appstart.cur"
+-OCR_HELP_DEFAULT        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\help.cur"
+-OCR_NWPEN_DEFAULT       CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\nwpen.cur"
+-OCR_HAND_DEFAULT        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\hand.cur"
+-OCR_ICON_DEFAULT        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\icon.cur"
+-OCR_AUTORUN_DEFAULT     CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\autorun.cur"
++OCR_ARROW_DEFAULT       CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/arrow.cur"
++OCR_IBEAM_DEFAULT       CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/ibeam.cur"
++OCR_WAIT_DEFAULT        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/wait.cur"
++OCR_CROSS_DEFAULT       CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/cross.cur"
++OCR_UPARROW_DEFAULT     CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/uparrow.cur"
++OCR_SIZENWSE_DEFAULT    CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/sizenwse.cur"
++OCR_SIZENESW_DEFAULT    CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/sizenesw.cur"
++OCR_SIZEWE_DEFAULT      CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/sizewe.cur"
++OCR_SIZENS_DEFAULT      CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/sizens.cur"
++OCR_SIZEALL_DEFAULT     CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/sizeall.cur"
++OCR_NO_DEFAULT          CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/nodrop.cur"
++OCR_APPSTARTING_DEFAULT CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/appstart.cur"
++OCR_HELP_DEFAULT        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/help.cur"
++OCR_NWPEN_DEFAULT       CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/nwpen.cur"
++OCR_HAND_DEFAULT        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/hand.cur"
++OCR_ICON_DEFAULT        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/icon.cur"
++OCR_AUTORUN_DEFAULT     CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/autorun.cur"
+ 
+-OCR_RDRVERT             CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\rdrvert.cur"
+-OCR_RDRHORZ             CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\rdrhorz.cur"
+-OCR_RDR2DIM             CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\rdr2dim.cur"
+-OCR_RDRNORTH            CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\rdrnorth.cur"
+-OCR_RDRSOUTH            CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\rdrsouth.cur"
+-OCR_RDRWEST             CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\rdrwest.cur"
+-OCR_RDREAST             CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\rdreast.cur"
+-OCR_RDRNORTHWEST        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\rdrnw.cur"
+-OCR_RDRNORTHEAST        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\rdrne.cur"
+-OCR_RDRSOUTHWEST        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\rdrsw.cur"
+-OCR_RDRSOUTHEAST        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon\\rdrse.cur"
++OCR_RDRVERT             CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/rdrvert.cur"
++OCR_RDRHORZ             CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/rdrhorz.cur"
++OCR_RDR2DIM             CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/rdr2dim.cur"
++OCR_RDRNORTH            CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/rdrnorth.cur"
++OCR_RDRSOUTH            CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/rdrsouth.cur"
++OCR_RDRWEST             CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/rdrwest.cur"
++OCR_RDREAST             CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/rdreast.cur"
++OCR_RDRNORTHWEST        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/rdrnw.cur"
++OCR_RDRNORTHEAST        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/rdrne.cur"
++OCR_RDRSOUTHWEST        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/rdrsw.cur"
++OCR_RDRSOUTHEAST        CURSOR  PRELOAD MOVEABLE DISCARDABLE "cursicon/rdrse.cur"
+ 
+-OBM_RDRVERT             BITMAP  PRELOAD MOVEABLE DISCARDABLE "cursicon\\rdrvert.bmp"
+-OBM_RDRHORZ             BITMAP  PRELOAD MOVEABLE DISCARDABLE "cursicon\\rdrhorz.bmp"
+-OBM_RDR2DIM             BITMAP  PRELOAD MOVEABLE DISCARDABLE "cursicon\\rdr2dim.bmp"
++OBM_RDRVERT             BITMAP  PRELOAD MOVEABLE DISCARDABLE "cursicon/rdrvert.bmp"
++OBM_RDRHORZ             BITMAP  PRELOAD MOVEABLE DISCARDABLE "cursicon/rdrhorz.bmp"
++OBM_RDR2DIM             BITMAP  PRELOAD MOVEABLE DISCARDABLE "cursicon/rdr2dim.bmp"
+ 
+ /* Default System Menu */
+ ID_SYSMENU MENU PRELOAD MOVEABLE DISCARDABLE
+diff --git a/windows/core/winsrv/winsrv.rc b/windows/core/winsrv/winsrv.rc
+index 1d1fb3abd4bf3e5ddc60fe8e19483fff166035d4..a7f515a327856488472d6a841320a69a0ccc3037 100644
+--- a/windows/core/winsrv/winsrv.rc
++++ b/windows/core/winsrv/winsrv.rc
+@@ -14,8 +14,8 @@
+ 
+ #include <windows.h>
+ 
+-1001    FONT    ".\\vgasys.fnt"
+-1002    FONT    ".\\vgaoem.fnt"
++1001    8       "vgasys.fnt"
++1002    8       "vgaoem.fnt"
+ 
+ #include <ntverp.h>
+ 

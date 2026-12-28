@@ -12,6 +12,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import stage_component
+
 MOD_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = MOD_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -165,11 +168,8 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 		"#undef CSimpleArray\n",
 	)
 
-	# Patch MSVC6 for-loop scope + out-of-line __inline methods in themefile.cpp
+	stage = stage_component(BUILD_ROOT, XP_ROOT, "uxtheme")
 	# + bypass RSA signature verification in signing.cpp (crypt_stubs.c has no CryptoAPI provider)
-	# + 4-byte align TMT_PARTJUMPTABLE / TMT_STATEJUMPTABLE / TMT_RGNLIST counts and iSectionIndexOffset
-	#   (original x86 layout placed a 1-byte count before int[] jump tables, putting every int[] entry
-	#    at 4k+1 and breaking PowerPC LE unaligned accesses crossing 8-byte boundaries).
 	patched_files: dict[str, Path] = {}
 	for src_dir, fname in [
 		(LDR_SRC, "log.cpp"),
@@ -183,6 +183,10 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 		(UX_SRC, "services.cpp"),
 		(UX_SRC, "filedump.cpp"),
 	]:
+		staged = stage / src_dir.relative_to(XP_ROOT) / fname
+		if staged.is_file():
+			patched_files[f"{src_dir.name}/{fname.lower()}"] = staged
+			continue
 		t = resolve_ci(src_dir, fname).read_text(errors="replace")
 		if fname == "signing.cpp":
 			old_sig = "HRESULT CThemeSignature::Verify(const WCHAR *pszFilename, bool fNoSFCCheck)\n{"
@@ -192,90 +196,8 @@ def build(clean: bool = False, jobs: int = 8) -> None:
 		lines = t.splitlines()
 		out_lines = []
 		for idx, ln in enumerate(lines, 1):
-			if fname == "log.cpp" and idx in (623, 652):
-				ln = ln.replace("for (i=", "for (int i=")
-			elif fname == "parser.cpp" and idx in (235, 452, 748, 1611):
-				ln = ln.replace("for (int i=", "int i; for (i=")
-			elif fname == "parser.cpp" and idx == 2561:
-				ln = ln.replace("for (int j=", "int j; for (j=")
-			elif fname == "parser.cpp" and idx == 2653:
-				ln = ln.replace("for (int h=", "int h; for (h=")
-			elif fname == "parser.cpp" and idx in (633, 1772, 2599):
-				ln = ln.replace("for (i=", "for (int i=")
-			elif fname == "loader.cpp" and idx in (334, 735, 934, 976):
-				ln = ln.replace("for (int i=", "int i; for (i=")
-			elif fname == "loader.cpp" and idx == 800:
-				ln = ln.replace("for (i=", "for (int i=")
-			elif fname == "rgn.cpp" and idx == 636:
-				ln = ln.replace("for (i=", "for (int i=")
-			elif fname == "themefile.cpp" and ln.startswith("__inline bool CUxThemeFile::"):
-				ln = ln.replace("__inline bool CUxThemeFile::", "bool CUxThemeFile::")
 			out_lines.append(ln)
 		out_txt = "\n".join(out_lines) + "\n"
-		if fname == "loader.cpp":
-			reps = [
-				("AllocateThemeFileBytes(u.pb, 1 + statecnt * sizeof(int))",
-				 "AllocateThemeFileBytes(u.pb, sizeof(int) + statecnt * sizeof(int))"),
-				("*u.pb++ = (BYTE)statecnt;",
-				 "*u.pi++ = statecnt;"),
-				("AllocateThemeFileBytes(u.pb, 1 + (1 + partcnt) * sizeof(int))",
-				 "AllocateThemeFileBytes(u.pb, (2 + partcnt) * sizeof(int))"),
-				("*u.pb++ = (BYTE)partcnt;",
-				 "*u.pi++ = partcnt;"),
-				("    //---- write index header ----\n    hdr->iSectionIndexOffset = THEME_OFFSET(u.pb);",
-				 "    //---- 4-byte align index header after WCHAR string table ----\n"
-				 "    while (THEME_OFFSET(u.pb) & (ALIGN_FACTOR - 1)) {\n"
-				 "        hr = AllocateThemeFileBytes(u.pb, 1);\n"
-				 "        if (FAILED(hr)) goto exit;\n"
-				 "        *u.pb++ = 0;\n"
-				 "    }\n"
-				 "    //---- write index header ----\n"
-				 "    hdr->iSectionIndexOffset = THEME_OFFSET(u.pb);"),
-				("AllocateThemeFileBytes(u.pb, 1 + cEntries * sizeof(int))",
-				 "AllocateThemeFileBytes(u.pb, sizeof(int) + cEntries * sizeof(int))"),
-				("*u.pb++ = static_cast<BYTE>(cEntries);",
-				 "*u.pi++ = cEntries;"),
-				("iPartCount = *u.pb++;",
-				 "iPartCount = *u.pi++;"),
-				("int iMaxState = (*u.pb++) - 1;",
-				 "int iMaxState = (*u.pi++) - 1;"),
-			]
-			for old_s, new_s in reps:
-				if old_s not in out_txt:
-					raise RuntimeError(f"uxtheme loader.cpp anchor missing: {old_s!r}")
-				out_txt = out_txt.replace(old_s, new_s)
-		elif fname == "render.cpp":
-			reps = [
-				("        _iMaxPart = *u.pb - 1;\n        \n        u.pb++;\n        iPartOffsets = u.pi;",
-				 "        _iMaxPart = (*u.pi++) - 1;\n        iPartOffsets = u.pi;"),
-				("ppi->iMaxState = *u2.pb - 1;",
-				 "ppi->iMaxState = (*u2.pi) - 1;"),
-				("BYTE cnt = *u.pb++;",
-				 "int cnt = *u.pi++;"),
-			]
-			for old_s, new_s in reps:
-				if old_s not in out_txt:
-					raise RuntimeError(f"uxtheme render.cpp anchor missing: {old_s!r}")
-				out_txt = out_txt.replace(old_s, new_s)
-		elif fname == "imagefile.cpp":
-			old_s = "int iMaxState = (*u.pb++) - 1;"
-			if old_s not in out_txt:
-				raise RuntimeError("uxtheme imagefile.cpp anchor missing")
-			out_txt = out_txt.replace(old_s, "int iMaxState = (*u.pi++) - 1;")
-		elif fname == "services.cpp":
-			old_s = "iLimit = *u.pb++;"
-			if old_s not in out_txt:
-				raise RuntimeError("uxtheme services.cpp anchor missing")
-			out_txt = out_txt.replace(old_s, "iLimit = *u.pi++;")
-		elif fname == "filedump.cpp":
-			reps = [
-				("int iStateCount = *u.pb;", "int iStateCount = *u.pi;"),
-				("BYTE cnt = *u.pb++;", "int cnt = *u.pi++;"),
-			]
-			for old_s, new_s in reps:
-				if old_s not in out_txt:
-					raise RuntimeError(f"uxtheme filedump.cpp anchor missing: {old_s!r}")
-				out_txt = out_txt.replace(old_s, new_s)
 		out_p = PATCHED_DIR / f"{src_dir.name}_{fname}"
 		write_if_changed(out_p, out_txt)
 		patched_files[f"{src_dir.name}/{fname.lower()}"] = out_p

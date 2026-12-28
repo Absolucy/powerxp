@@ -1,0 +1,122 @@
+Handle PPC critical section recursion and register dumps. Make the console
+code valid under Clang.
+
+diff --git a/windows/core/ntcon/server/_stream.h b/windows/core/ntcon/server/_stream.h
+index 47108751ac9ee44bb30d1b05a25594d302601ab9..3944b4c187c5afd5fc8b46fcb88fab3cee38f88d 100644
+--- a/windows/core/ntcon/server/_stream.h
++++ b/windows/core/ntcon/server/_stream.h
+@@ -443,7 +443,7 @@ CtrlChar:                   if (i < (LOCAL_BUFFER_SIZE-1)) {
+                                 GetStringTypeW(CT_CTYPE1,&RealUnicodeChar,1,&CharType);
+                                 if (CharType == C1_CNTRL)
+                                     ConvertOutputToUnicode(ScreenInfo->Console->OutputCP,
+-                                                           &(char)RealUnicodeChar,
++                                                           (PCHAR)&RealUnicodeChar,
+                                                            1,
+                                                            LocalBufPtr,
+                                                            1);
+@@ -1177,7 +1177,7 @@ WWSB_DoSrvWriteConsole(
+                     NumBytes1 *= sizeof(WCHAR);
+                 }
+                 TransBuffer++;
+-                (PCHAR)a->BufPtr += (NumBytes1 / sizeof(WCHAR));
++                a->BufPtr = (PCHAR)a->BufPtr + (NumBytes1 / sizeof(WCHAR));
+                 NumBytes2 = a->NumBytes - 1;
+             }
+             else {
+diff --git a/windows/core/ntcon/server/eudc.c b/windows/core/ntcon/server/eudc.c
+index 5a9fd7f9ed5b2da38ee75c46589cd1d6e027c313..2dcc5edb1fe9b3bef05da3dc9a4aba7a59ca2bcf 100644
+--- a/windows/core/ntcon/server/eudc.c
++++ b/windows/core/ntcon/server/eudc.c
+@@ -79,7 +79,7 @@ RegisterLocalEUDC(
+     PEUDC_INFORMATION EudcInfo = Console->EudcInformation;
+ 
+     if (EudcInfo->EudcFontCacheInformation == NULL) {
+-        Status = (NTSTATUS)CreateFontCache(&(PFONT_CACHE_INFORMATION)EudcInfo->EudcFontCacheInformation);
++        Status = (NTSTATUS)CreateFontCache((PFONT_CACHE_INFORMATION *)&EudcInfo->EudcFontCacheInformation);
+         if (!NT_SUCCESS(Status)) {
+             RIPMSG1(RIP_WARNING, "RegisterLocalEUDC: failed in CreateFontCache, Status is %08x", Status);
+             return Status;
+diff --git a/windows/core/ntcon/server/input.c b/windows/core/ntcon/server/input.c
+index 3931c86a733454a49e56f7bea915ba549b1085e3..4382a7c24a7fcc7b36dc40a8ecab760422446a47 100644
+--- a/windows/core/ntcon/server/input.c
++++ b/windows/core/ntcon/server/input.c
+@@ -4138,7 +4138,7 @@ UnlockConsole(
+     // this code avoids a deadlock between grabbing the console
+     // lock and then grabbing the process structure lock.
+     //
+-#if defined(_X86_) || defined(_AMD64_)
++#if defined(_X86_) || defined(_AMD64_) || defined(_PPC_)
+     if (Console->ConsoleLock.RecursionCount == 1) {
+ #endif
+ #if defined(_IA64_)
+diff --git a/windows/core/ntcon/server/link.c b/windows/core/ntcon/server/link.c
+index c70eefe6b0921ab1fe65a8a638c71baa52687a14..2c771d20c563cc1466d32a50e278830c1675a1c8 100644
+--- a/windows/core/ntcon/server/link.c
++++ b/windows/core/ntcon/server/link.c
+@@ -297,7 +297,7 @@ DWORD GetLinkProperties( LPWSTR pszLinkName, LPVOID lpvBuffer, UINT cb )
+     // Find console properties in extra data section
+     for( lpExtraData = (LPNT_CONSOLE_PROPS)mld.pExtraData;
+          lpExtraData && lpExtraData->cbSize;
+-         (LPBYTE)lpExtraData += dwSize
++         lpExtraData = (LPNT_CONSOLE_PROPS)((LPBYTE)lpExtraData + dwSize)
+         )
+     {
+         dwSize = lpExtraData->cbSize;
+diff --git a/windows/core/ntcon/server/private.c b/windows/core/ntcon/server/private.c
+index 64757ac18ec352c1841ec88ac9e2c70a25d71d58..61c2969b69425dae174d7cbfc348df8f12e354a3 100644
+--- a/windows/core/ntcon/server/private.c
++++ b/windows/core/ntcon/server/private.c
+@@ -3249,7 +3249,7 @@ SetRAMFontCodePage(
+             RIPMSG1(RIP_WARNING, "SetRAMFontCodePage: failed in CreateFontCache. Status=%08x", Status);
+             return STATUS_UNSUCCESSFUL;
+         }
+-        (PFONT_CACHE_INFORMATION)ScreenInfo->Console->FontCacheInformation = FontCache;
++        ScreenInfo->Console->FontCacheInformation = FontCache;
+ 
+         MakeAltRasterFont(SCR_FONTCODEPAGE(ScreenInfo),
+                           RegModeFontPairs[ModeIndex].FontSize,
+diff --git a/windows/core/ntcon/server/srvinit.c b/windows/core/ntcon/server/srvinit.c
+index 6651bcc6c981745693d22c13db9bfec5085b6744..d4c4fe024f71b5455209b612a12905e902ff5bd7 100644
+--- a/windows/core/ntcon/server/srvinit.c
++++ b/windows/core/ntcon/server/srvinit.c
+@@ -1995,7 +1995,7 @@ Note:
+                                       cbSystemRoot,
+                                       TRUE)) {
+         cbConsoleTitle -= cbSystemRoot;
+-        (PBYTE)ConsoleTitle += cbSystemRoot;
++        ConsoleTitle = (LPWSTR)((PBYTE)ConsoleTitle + cbSystemRoot);
+         cbSystemRoot = SYSTEM_ROOT_LENGTH;
+     } else {
+         cbSystemRoot = 0;
+@@ -2007,7 +2007,7 @@ Note:
+     }
+ 
+     RtlCopyMemory(TranslatedConsoleTitle, SYSTEM_ROOT, cbSystemRoot);
+-    (PBYTE)TranslatedConsoleTitle += cbSystemRoot;
++    TranslatedConsoleTitle = (LPWSTR)((PBYTE)TranslatedConsoleTitle + cbSystemRoot);
+ 
+     for (i=0;i<cbConsoleTitle;i+=sizeof(WCHAR)) {
+         if (Substitute && *ConsoleTitle == '\\') {
+diff --git a/windows/core/rtl/debug.c b/windows/core/rtl/debug.c
+index 8f4f24b6ff38e7600c0afa0deef37455b90ede65..de21963f58c25875794e8ff187a4bfee2718c93d 100644
+--- a/windows/core/rtl/debug.c
++++ b/windows/core/rtl/debug.c
+@@ -365,14 +365,13 @@ PrintAndPrompt(
+               KdPrint(("IntSp = %lx\n", pexi->ContextRecord->IntSp));
+               KdPrint(("RsBsp = %lx\n", pexi->ContextRecord->RsBSP));
+ #elif defined(_AMD64_)
+-            /*
+-             * rip = instruction pointer
+-             * rsp = stack pointer
+-             * rbp = stack frame pointer
+-             */
+             KdPrint(("rip = %lx\n", pexi->ContextRecord->Rip));
+             KdPrint(("rsp = %lx\n", pexi->ContextRecord->Rsp));
+             KdPrint(("rbp = %lx\n", pexi->ContextRecord->Rbp));
++#elif defined(_PPC_)
++            KdPrint(("iar = %lx\n", pexi->ContextRecord->Iar));
++            KdPrint(("sp  = %lx\n", pexi->ContextRecord->Gpr1));
++            KdPrint(("lr  = %lx\n", pexi->ContextRecord->Lr));
+ #else
+ #error "No target architecture"
+ #endif

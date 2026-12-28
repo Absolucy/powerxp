@@ -1,0 +1,34 @@
+LIBRARY MSWSOCK.DLL
+EXPORTS
+    AcceptEx
+    EnumProtocolsA = ws2_32.WSAEnumProtocolsA
+    EnumProtocolsW = ws2_32.WSAEnumProtocolsW
+    GetAcceptExSockaddrs
+    GetAddressByNameA
+    GetAddressByNameW
+    GetNameByTypeA
+    GetNameByTypeW
+    GetServiceA
+    GetServiceW
+    GetTypeByNameA
+    GetTypeByNameW
+    MigrateWinsockConfiguration
+    NPLoadNameSpaces
+    NSPStartup
+    ServiceMain
+    SetServiceA
+    SetServiceW
+    StartWsdpService
+    StopWsdpService
+    SvchostPushServiceGlobals
+    TransmitFile
+    WSARecvEx
+    WSPStartup = msafd.WSPStartup
+    dn_expand
+    getnetbyname
+    inet_network
+    rcmd
+    rexec
+    rresvport
+    s_perror
+    sethostname

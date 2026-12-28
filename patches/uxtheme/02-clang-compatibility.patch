@@ -1,0 +1,158 @@
+diff --git a/shell/themes/themeldr/log.cpp b/shell/themes/themeldr/log.cpp
+index b099ba8dbb944b39add752a95d3b83383cb63db7..18f16af039c8c71aa7f8d80758693cda931e7c42 100644
+--- a/shell/themes/themeldr/log.cpp
++++ b/shell/themes/themeldr/log.cpp
+@@ -620,7 +620,7 @@ void ParseLogOptions(UCHAR *uOptions, LPCSTR pszName, LPCSTR pszOptions, BOOL fE
+         //---- display active log filters (except "all") ----
+         RawCon("Active Msg Filters:\n  ");
+ 
+-        for (i=LO_ALL+1; i < OPTIONCNT; i++)
++        for (int i=LO_ALL+1; i < OPTIONCNT; i++)
+         {
+             if (uOptions[i])
+             {
+@@ -649,7 +649,7 @@ void ParseLogOptions(UCHAR *uOptions, LPCSTR pszName, LPCSTR pszOptions, BOOL fE
+             }
+ 
+             RawCon("Available Msg Filters:\n");
+-            for (i=LO_ALL; i < OPTIONCNT; i++)
++            for (int i=LO_ALL; i < OPTIONCNT; i++)
+             {
+                 RawCon("  +%-12s %s\n", 
+                     LogNames[i].pszOption, LogNames[i].pszDescription);
+diff --git a/shell/themes/themeldr/parser.cpp b/shell/themes/themeldr/parser.cpp
+index 3e8e8a984e16679346fa96124002caeac422a5e9..d83a0f765a5ed628a9ec0411e72d2a49925a987f 100644
+--- a/shell/themes/themeldr/parser.cpp
++++ b/shell/themes/themeldr/parser.cpp
+@@ -232,7 +232,7 @@ HRESULT CThemeParser::ParseDocSection()
+ 
+         int cnt = _Symbols.GetSize();
+ 
+-        for (int i=0; i < cnt; i++)
++        int i; for (i=0; i < cnt; i++)
+         {
+             if (AsciiStrCmpI(_Symbols[i].csName, szNameBuff)==0)
+                 break;
+@@ -449,7 +449,7 @@ HRESULT CThemeParser::GetEnumValue(LPCWSTR pszEnumName, LPCWSTR pszEnumValName,
+     //---- lookup the Enum Name ----
+     int cnt = _Symbols.GetSize();
+ 
+-    for (int i=0; i < cnt; i++)
++    int i; for (i=0; i < cnt; i++)
+     {
+         if (AsciiStrCmpI(_Symbols[i].csName, pszEnumName)==0)
+             break;
+@@ -630,7 +630,7 @@ COLORREF CThemeParser::ApplyColorSubstitution(COLORREF crOld)
+     WORD wHue, wLum, wSat;
+     RGBtoHLS(crOld, &wHue, &wLum, &wSat);
+ 
+-    for (i=0; i < _iHueCount; i++)
++    for (int i=0; i < _iHueCount; i++)
+     {
+         if (wHue == _bFromHues[i])      // hues match
+         {
+@@ -745,7 +745,7 @@ HRESULT CThemeParser::ParseIntListValue(int iSymType)
+     HRESULT hr = S_OK;
+ 
+     //---- unnamed parts ----
+-    for (int i=0; i < MAX_INTLIST_COUNT; i++)
++    int i; for (i=0; i < MAX_INTLIST_COUNT; i++)
+     {
+         if (! _scan.GetNumber(&IntList.iValues[i]))
+         {
+@@ -1608,7 +1608,7 @@ HRESULT CThemeParser::ParseClassLine(int *piSymType, int *piValue, LPWSTR pszBuf
+ 
+     int cnt = _Symbols.GetSize();
+ 
+-    for (int i=0; i < cnt; i++)
++    int i; for (i=0; i < cnt; i++)
+     {
+         if (AsciiStrCmpI(_Symbols[i].csName, szNameBuff)==0)
+             break;
+@@ -1769,7 +1769,7 @@ HRESULT CThemeParser::ParseColorSchemeSection()
+             _bToHues[i] = 0;
+         }
+ 
+-        for (i=0; i < COLOR_SUBCNT; i++)
++        for (int i=0; i < COLOR_SUBCNT; i++)
+         {
+             _crFromColors[i] = 0;
+             _crToColors[i] = 0;
+@@ -2558,7 +2558,7 @@ HRESULT CThemeParser::GetIntList(int *pInts, LPCWSTR *pParts, int iCount,
+             if (! _scan.GetId(idbuff))
+                 return SourceError(PARSER_IDS_VALUE_NAME_EXPECTED, _scan._p);
+         
+-            for (int j=0; j < iCount; j++)
++            int j; for (j=0; j < iCount; j++)
+             {
+                 if (AsciiStrCmpI(pParts[j], idbuff)==0)
+                     break;
+@@ -2596,7 +2596,7 @@ HRESULT CThemeParser::GetIntList(int *pInts, LPCWSTR *pParts, int iCount,
+     //---- range check ----
+     if (iMin != iMax)
+     {
+-        for (i=0; i < iCount; i++)
++        for (int i=0; i < iCount; i++)
+         {
+             if ((pInts[i] < iMin) || (pInts[i] > iMax))
+                 return SourceError(PARSER_IDS_NUMBER_OUT_OF_RANGE);
+@@ -2650,7 +2650,7 @@ HRESULT CThemeParser::BitmapColorReplacement(DWORD *pPixelBuff, UINT iWidth, UIN
+             {
+                 COLORREF crPixel = REVERSE3(*pPixel);
+ 
+-                for (int h=0; h < _iColorCount; h++)
++                int h; for (h=0; h < _iColorCount; h++)
+                 {
+                     if (_crFromColors[h] == crPixel)
+                     {
+diff --git a/shell/themes/uxtheme/rgn.cpp b/shell/themes/uxtheme/rgn.cpp
+index be325c4ae5c790b0d5ad8aa789b786d9cf0b5aba..0482d2e9bed9324d8c9d100a2ecd54a8e854a96e 100644
+--- a/shell/themes/uxtheme/rgn.cpp
++++ b/shell/themes/uxtheme/rgn.cpp
+@@ -633,7 +633,7 @@ HRESULT _ScaleRectsAndCreateRegion(
+     RECT *pRect = (RECT *)prdNew->Buffer;
+     RECT newBox = {-1, -1, -1, -1};
+ 
+-    for (i=0; i < cRects; i++, pRect++)
++    for (int i=0; i < cRects; i++, pRect++)
+         _InPlaceUnionRect(&newBox, pRect);
+ 
+     //---- create the new region ----
+diff --git a/shell/themes/uxtheme/themefile.cpp b/shell/themes/uxtheme/themefile.cpp
+index 7913a310ac291a543517ee8a1405c68eca0e2cb8..7e467d58e4aa1383ec723b440474a685831baa44 100644
+--- a/shell/themes/uxtheme/themefile.cpp
++++ b/shell/themes/uxtheme/themefile.cpp
+@@ -22,7 +22,7 @@ CUxThemeFile::~CUxThemeFile()
+     strcpy(_szHead, "deleted"); 
+ }
+ //---------------------------------------------------------------------------
+-__inline bool CUxThemeFile::IsReady()
++bool CUxThemeFile::IsReady()
+ {
+     THEMEHDR *hdr = (THEMEHDR *)_pbThemeData;
+ 
+@@ -33,7 +33,7 @@ __inline bool CUxThemeFile::IsReady()
+     return false;
+ }
+ //---------------------------------------------------------------------------
+-__inline bool CUxThemeFile::IsGlobal()
++bool CUxThemeFile::IsGlobal()
+ {
+     THEMEHDR *hdr = (THEMEHDR *)_pbThemeData;
+ 
+@@ -44,7 +44,7 @@ __inline bool CUxThemeFile::IsGlobal()
+     return false;
+ }
+ //---------------------------------------------------------------------------
+-__inline bool CUxThemeFile::HasStockObjects()
++bool CUxThemeFile::HasStockObjects()
+ {
+     THEMEHDR *hdr = (THEMEHDR *)_pbThemeData;
+ 
+@@ -388,4 +388,4 @@ HANDLE CUxThemeFile::Unload()
+     }
+     Reset();          // don't free handle
+     return handle;
+-}
+\ No newline at end of file
++}

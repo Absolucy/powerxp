@@ -1,0 +1,79 @@
+Use the PPC calling convention for C++ members with 32-bit size_t and expose
+the PPC unwind and jump helpers.
+
+diff --git a/base/crts/libw32/msvcrt.src b/base/crts/libw32/msvcrt.src
+index 127c3b1ec8546b60e0c2e5c1bcd09dae916e9a76..417a9605e29b34682a325a5d10c80a7cd8a2a0ad 100644
+--- a/base/crts/libw32/msvcrt.src
++++ b/base/crts/libw32/msvcrt.src
+@@ -10,7 +10,43 @@ EXPORTS
+ 
+ // COMMON EXPORTS for all platforms
+ 
+-#if defined(_M_AMD64)
++
++#if defined(_M_PPC)
++    ??2@YAPAXI@Z
++    ??3@YAXPAX@Z
++    ??_U@YAPAXI@Z
++    ??_V@YAXPAX@Z
++    ??0__non_rtti_object@@QAA@ABV0@@Z
++    ??0__non_rtti_object@@QAA@PBD@Z
++    ??0bad_cast@@AAA@PBQBD@Z
++    ??0bad_cast@@QAA@ABQBD@Z = ??0bad_cast@@AAA@PBQBD@Z
++    ??0bad_cast@@QAA@ABV0@@Z
++    ??0bad_cast@@QAA@PBD@Z
++    ??0bad_typeid@@QAA@ABV0@@Z
++    ??0bad_typeid@@QAA@PBD@Z
++    ??0exception@@QAA@ABQBD@Z
++    ??0exception@@QAA@ABV0@@Z
++    ??0exception@@QAA@XZ
++    ??1__non_rtti_object@@UAA@XZ
++    ??1bad_cast@@UAA@XZ
++    ??1bad_typeid@@UAA@XZ
++    ??1exception@@UAA@XZ
++    ??1type_info@@UAA@XZ
++    ??4__non_rtti_object@@QAAAAV0@ABV0@@Z
++    ??4bad_cast@@QAAAAV0@ABV0@@Z
++    ??4bad_typeid@@QAAAAV0@ABV0@@Z
++    ??4exception@@QAAAAV0@ABV0@@Z
++    ??8type_info@@QBAHABV0@@Z
++    ??9type_info@@QBAHABV0@@Z
++    ??_Fbad_cast@@QAAXXZ
++    ??_Fbad_typeid@@QAAXXZ
++    ?_set_se_translator@@YAP6AXIPAU_EXCEPTION_POINTERS@@@ZP6AXI0@Z@Z
++    ?before@type_info@@QBAHABV1@@Z
++    ?name@type_info@@QBAPBDXZ
++    ?raw_name@type_info@@QBAPBDXZ
++    ?what@exception@@UBAPBDXZ
++#elif defined(_M_AMD64)
++
+     ??2@YAPAX_K@Z
+     ??3@YAXPAX@Z
+     ??_U@YAPAX_K@Z
+@@ -210,7 +246,7 @@ EXPORTS
+     _ctype                      DATA
+     _cwait
+     _cwprintf
+-#if !defined(_M_IA64) && !defined(_M_AMD64)
++#if !defined(_M_IA64) && !defined(_M_AMD64) && !defined(_M_PPC)
+     __CxxExceptionFilter
+     __CxxRegisterExceptionObject
+     __CxxUnregisterExceptionObject
+@@ -498,7 +534,16 @@ EXPORTS
+     memchr
+     memcmp
+     _memicmp
+-#if defined(_M_IA64)
++#if defined(_M_PPC)
++
++    __C_specific_handler
++    __jump_unwind
++    _setjmp
++    setjmp
++    _setjmpex
++    _control87
++
++#elif defined(_M_IA64)
+     memcpy                      PRIVATE
+     memmove                     DATA
+     memset                      PRIVATE

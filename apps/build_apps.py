@@ -15,6 +15,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import stage_component
+
 APPS_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = APPS_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -163,29 +166,15 @@ def qflags(flags: list[str]) -> str:
 	return " ".join(shlex.quote(f).replace("$", "$$") for f in flags)
 
 
-def generate_cmd_mc(out_dir: Path) -> Path:
+def generate_cmd_mc(mc_src: Path, out_dir: Path) -> Path:
 	"""Compile cmdmsg.mc into cmdmsg.h, cmdmsg.rc, and Unicode MSG00001.bin."""
-	mc_src = CMD_SRC / "cmdmsg.mc"
 	cmdmsg_h = out_dir / "cmdmsg.h"
 	cmdmsg_rc = out_dir / "cmdmsg.rc"
 	msg_bin = out_dir / "MSG00001.bin"
 	out_dir.mkdir(parents=True, exist_ok=True)
-	if not (cmdmsg_h.exists() and cmdmsg_rc.exists() and msg_bin.exists()):
-		lines = mc_src.read_text(errors="replace").splitlines(keepends=True)
-		fixed: list[str] = []
-		prev_lang = False
-		for line in lines:
-			s = line.strip()
-			if prev_lang and s == ".":
-				fixed.append(" \n")
-			if line.startswith("MessageID="):
-				line = "MessageId=" + line[len("MessageID="):]
-			fixed.append(line)
-			prev_lang = "language=" in s.lower()
-		patched_mc = out_dir / "cmdmsg.mc"
-		patched_mc.write_text("".join(fixed))
+	if any(not out.exists() or out.stat().st_mtime_ns < mc_src.stat().st_mtime_ns for out in (cmdmsg_h, cmdmsg_rc, msg_bin)):
 		res = subprocess.run(
-			[WINDMC, "-a", "-U", "-h", str(out_dir), "-r", str(out_dir), str(patched_mc)],
+			[WINDMC, "-a", "-U", "-h", str(out_dir), "-r", str(out_dir), str(mc_src)],
 			text=True,
 			capture_output=True,
 		)
@@ -235,7 +224,8 @@ def main() -> int:
 		print(f"[apps] missing prerequisites: {missing}", file=sys.stderr)
 		return 1
 
-	cmd_gen = generate_cmd_mc(GEN_LOCAL_DIR / "cmd")
+	sources = stage_component(BUILD_ROOT, XP_ROOT, "apps")
+	cmd_gen = generate_cmd_mc(sources / "base/cmd/cmdmsg.mc", GEN_LOCAL_DIR / "cmd")
 	cmd_res = OBJ_DIR / "cmd" / "cmd.res"
 	rc_incs = [
 		cmd_gen,
@@ -244,11 +234,7 @@ def main() -> int:
 		SRC_DIR / "public/internal/base/inc",
 		SRC_DIR / "public/oak/inc",
 	]
-	# Stage cmd.rc with include-friendly RCINCLUDE -> #include
-	cmd_rc_text = (CMD_SRC / "cmd.rc").read_text(errors="replace").replace("RCINCLUDE cmdmsg.rc", '#include "cmdmsg.rc"')
-	cmd_rc_staged = cmd_gen / "cmd.rc"
-	if not cmd_rc_staged.exists() or cmd_rc_staged.read_text() != cmd_rc_text:
-		cmd_rc_staged.write_text(cmd_rc_text)
+	cmd_rc_staged = sources / "base/cmd/cmd.rc"
 	compile_rc(cmd_rc_staged, cmd_res, rc_incs, defs=["WIN32", "UNICODE", "_UNICODE"])
 
 	calc_res = OBJ_DIR / "calc" / "calc.res"
@@ -263,28 +249,11 @@ def main() -> int:
 	calc_err_alias = calc_gen / "CalcErr.h"
 	if not calc_err_alias.exists():
 		calc_err_alias.symlink_to(RATPAK_SRC / "calcerr.h")
-	calc_rc_text = (CALC_SRC / "calc.rc").read_text(errors="replace").replace("DIALOGEX 32768, 0,", "DIALOGEX -32768, 0,")
-	calc_rc_staged = calc_gen / "calc.rc"
-	if not calc_rc_staged.exists() or calc_rc_staged.read_text() != calc_rc_text:
-		calc_rc_staged.write_text(calc_rc_text)
+	calc_rc_staged = sources / "shell/osshell/accesory/calc/calc.rc"
 	compile_rc(calc_rc_staged, calc_res, calc_rc_incs, defs=["WIN32", "WINNT", "UNICODE", "_UNICODE", "USE_MIRRORING"])
 
-	notepad_gen = GEN_LOCAL_DIR / "notepad"
-	notepad_gen.mkdir(parents=True, exist_ok=True)
-	np_dlg_txt = (
-		(NOTEPAD_SRC / "notepad.dlg").read_text(errors="replace")
-		.replace('FONT 8 "MS Shell Dlg"', 'FONT 8, "MS Shell Dlg"')
-		.replace('defpushbutton "Cancel"   IDCANCEL', 'defpushbutton "Cancel",   IDCANCEL')
-		.replace('"static" SS_LEFT', '"static", SS_LEFT')
-	)
-	(notepad_gen / "notepad.dlg").write_text(np_dlg_txt)
-	np_rc_txt = (
-		(NOTEPAD_SRC / "notepad.rc").read_text(errors="replace")
-		.replace('"&Word Wrap"      M_WW', '"&Word Wrap",      M_WW')
-		.replace("rcinclude notepad.dlg", '#include "notepad.dlg"')
-	)
+	notepad_gen = sources / "shell/osshell/accesory/notepad"
 	np_rc_staged = notepad_gen / "notepad.rc"
-	np_rc_staged.write_text(np_rc_txt)
 
 	notepad_res = OBJ_DIR / "notepad.res"
 	notepad_rc_incs = [
@@ -344,16 +313,7 @@ def main() -> int:
 	cmd_flags = BASE_FLAGS + C_ONLY_FLAGS + ["-DLANGPACK", "-DFE_SB", f"-I{cmd_gen}", f"-I{CMD_SRC}"] + inc_sdk_flags
 	cmd_objs: list[Path] = []
 	for fname in CMD_SRCS:
-		src = CMD_SRC / fname
-		if fname == "cbatch.c":
-			patched = cmd_gen / "cbatch.c"
-			text = src.read_text(errors="replace").replace(
-				"cchNew = (int)(pch - AnsiBuf) + 2;",
-				"cchNew = (int)((char *)pch - AnsiBuf) + 2;",
-			)
-			if not patched.exists() or patched.read_text(errors="replace") != text:
-				patched.write_text(text)
-			src = patched
+		src = sources / "base/cmd/cbatch.c" if fname == "cbatch.c" else CMD_SRC / fname
 		obj = OBJ_DIR / "cmd" / f"{Path(fname).stem}.obj"
 		add_compile(src, obj, cmd_flags, "cc")
 		cmd_objs.append(obj)
@@ -392,25 +352,7 @@ def main() -> int:
 	)
 	ratpak_objs: list[Path] = []
 	for fname in RATPAK_SRCS:
-		src = RATPAK_SRC / fname
-		if fname == "support.c":
-			patched = calc_gen / "support.c"
-			text = src.read_text(errors="replace")
-			text = text.replace(
-				"static cbitsofprecision = RATIO_FOR_DECIMAL",
-				"static int cbitsofprecision = RATIO_FOR_DECIMAL",
-			)
-			text = text.replace(
-				"#define READRAWRAT(v) createrat(v); DUPNUM(v->pp,(&(init_p_##v))); \\\nDUPNUM(v->pq,(&(init_q_##v)));\n#define READRAWNUM(v) DUPNUM(v,(&(init_##v)))",
-				"#define READRAWRAT(v) createrat(v); DUPNUM(v->pp,((PNUMBER)&(init_p_##v))); \\\nDUPNUM(v->pq,((PNUMBER)&(init_q_##v)));\n#define READRAWNUM(v) DUPNUM(v,((PNUMBER)&(init_##v)))",
-			)
-			text = text.replace(
-				"#include <ratconst.h>",
-				"typedef struct _number_init { long sign; long cdigit; long exp; MANTTYPE mant[8]; } _NUMBER_INIT;\n#define NUMBER _NUMBER_INIT\n#include <ratconst.h>\n#undef NUMBER",
-			)
-			if not patched.exists() or patched.read_text(errors="replace") != text:
-				patched.write_text(text)
-			src = patched
+		src = sources / "shell/osshell/accesory/ratpak/support.c" if fname == "support.c" else RATPAK_SRC / fname
 		obj = OBJ_DIR / "ratpak" / f"{Path(fname).stem}.obj"
 		add_compile(src, obj, ratpak_flags, "cxx")
 		ratpak_objs.append(obj)
@@ -461,16 +403,7 @@ def main() -> int:
 	)
 	notepad_objs: list[Path] = []
 	for fname in NOTEPAD_SRCS:
-		src = NOTEPAD_SRC / fname
-		if fname == "notepad.c":
-			patched = notepad_gen / "notepad.c"
-			text = src.read_text(errors="replace").replace(
-				"if ((FARPROC) lpfnRegisterPenApp = GetProcAddress(",
-				"if (lpfnRegisterPenApp = (void *)GetProcAddress(",
-			)
-			if not patched.exists() or patched.read_text(errors="replace") != text:
-				patched.write_text(text)
-			src = patched
+		src = notepad_gen / fname if fname == "notepad.c" else NOTEPAD_SRC / fname
 		obj = OBJ_DIR / "notepad" / f"{Path(fname).stem}.obj"
 		add_compile(src, obj, notepad_flags, "cc")
 		notepad_objs.append(obj)

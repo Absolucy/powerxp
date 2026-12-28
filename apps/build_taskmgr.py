@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import publish, stage_component
 
 APPS_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = APPS_DIR.parent
@@ -129,107 +131,15 @@ def qflags(flags: list[str]) -> str:
 	return " ".join(shlex.quote(f).replace("$", "$$") for f in flags)
 
 
-def write_if_changed(path: Path, text: str) -> None:
-	if path.exists() and path.read_text(errors="replace") == text:
-		return
-	path.write_text(text)
-
-
 def build(jobs: int, keep_going: int) -> int:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
 	GEN_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
 	STUBS_DIR.mkdir(parents=True, exist_ok=True)
 
-	write_if_changed(GEN_LOCAL_DIR / "Iphlpapi.h", "#include <iphlpapi.h>\n")
-	write_if_changed(GEN_LOCAL_DIR / "TokenUtil.h", "#include <tokenutil.h>\n")
-
-	# Small Clang/llvm-rc compatibility overlays generated from nt5src
-	rc_txt = (TASKMGR_SRC / "taskmgr.rc").read_text(errors="replace")
-	rc_txt = re.sub(
-		r'(MENUITEM\s+"[^"]+")(\s+IDM_\w+)',
-		r"\1,\2",
-		rc_txt,
-	)
-	write_if_changed(GEN_LOCAL_DIR / "taskmgr.rc", rc_txt)
-
-	main_txt = (TASKMGR_SRC / "main.cpp").read_text(errors="replace")
-	main_txt = main_txt.replace(
-		"    static const cchTipTextSize = (2 * SHORTSTRLEN);",
-		"    static const int cchTipTextSize = (2 * SHORTSTRLEN);",
-	).replace(
-		"    for (UINT i = 0; i < g_cTrayIcons; i++)",
-		"    UINT i;\n    for (i = 0; i < g_cTrayIcons; i++)",
-	)
-	write_if_changed(GEN_LOCAL_DIR / "main.cpp", main_txt)
-
-	proc_txt = (TASKMGR_SRC / "procpage.cpp").read_text(errors="replace")
-	proc_txt = proc_txt.replace(
-		"            for (int i = 0; i < NUM_COLUMN; i++)",
-		"            int i;\n            for (i = 0; i < NUM_COLUMN; i++)",
-	).replace(
-		"static const _aIDColNames[NUM_COLUMN] =",
-		"static const int _aIDColNames[NUM_COLUMN] =",
-	).replace(
-		"    for (int iCurrent = 0, iCurrListViewItem = 0;",
-		"    int iCurrent, iCurrListViewItem;\n    for (iCurrent = 0, iCurrListViewItem = 0;",
-	)
-	write_if_changed(GEN_LOCAL_DIR / "procpage.cpp", proc_txt)
-
-	ptr_txt = (TASKMGR_SRC / "ptrarray.cpp").read_text(errors="replace")
-	ptr_txt = ptr_txt.replace(
-		"CPtrArray::CPtrArray()\n{\n    CPtrArray::CPtrArray(GetProcessHeap());\n}",
-		"CPtrArray::CPtrArray()\n{\n    m_hHeap = GetProcessHeap();\n    m_pData = NULL;\n    m_nSize = 0;\n    m_nMaxSize = 0;\n    m_nGrowBy = 0;\n}",
-	)
-	write_if_changed(GEN_LOCAL_DIR / "ptrarray.cpp", ptr_txt)
-
-	net_txt = (TASKMGR_SRC / "netpage.cpp").read_text(errors="replace")
-	net_txt = net_txt.replace(
-		"static const _aIDNetColNames[NUM_NETCOLUMN] =",
-		"static const int _aIDNetColNames[NUM_NETCOLUMN] =",
-	).replace(
-		"            for (int i = 0; i < ARRAYSIZE(g_aNetDlgColIDs) /*NUM_NETCOLUMN*/; i++)",
-		"            int i;\n            for (i = 0; i < ARRAYSIZE(g_aNetDlgColIDs) /*NUM_NETCOLUMN*/; i++)",
-	).replace(
-		"    for (int i = (ulSquareSize) + 1; i < prcGraph->bottom - prcGraph->top; i+= ulSquareSize)",
-		"    int i;\n    for (i = (ulSquareSize) + 1; i < prcGraph->bottom - prcGraph->top; i+= ulSquareSize)",
-	)
-	write_if_changed(GEN_LOCAL_DIR / "netpage.cpp", net_txt)
-
-	perf_txt = (TASKMGR_SRC / "perfpage.cpp").read_text(errors="replace")
-	perf_txt = perf_txt.replace(
-		"    for (i = 0; i < cPanes; i++)",
-		"    for (int i = 0; i < cPanes; i++)",
-	).replace(
-		"    for (int i = GRAPHPAPERSIZE - 1; i < prcGraph->bottom - prcGraph->top; i+= GRAPHPAPERSIZE)",
-		"    int i;\n    for (i = GRAPHPAPERSIZE - 1; i < prcGraph->bottom - prcGraph->top; i+= GRAPHPAPERSIZE)",
-	).replace(
-		"            for (int iCPU = 0; iCPU < g_cProcessors; iCPU++)",
-		"            int iCPU;\n            for (iCPU = 0; iCPU < g_cProcessors; iCPU++)",
-	).replace(
-		"        for (int iCPU = 0; iCPU < g_cProcessors; iCPU++)",
-		"        int iCPU;\n        for (iCPU = 0; iCPU < g_cProcessors; iCPU++)",
-	).replace(
-		"    for (UINT i = 1; i < g_cProcessors && i < NUMPANES; i++)",
-		"    UINT i;\n    for (i = 1; i < g_cProcessors && i < NUMPANES; i++)",
-	)
-	write_if_changed(GEN_LOCAL_DIR / "perfpage.cpp", perf_txt)
-
-	task_txt = (TASKMGR_SRC / "taskpage.cpp").read_text(errors="replace")
-	task_txt = task_txt.replace(
-		"    for (INT iCurrent = 0;",
-		"    INT iCurrent;\n    for (iCurrent = 0;",
-	)
-	write_if_changed(GEN_LOCAL_DIR / "taskpage.cpp", task_txt)
-
-	user_txt = (TASKMGR_SRC / "userpage.cpp").read_text(errors="replace")
-	user_txt = user_txt.replace(
-		"    for (INT iCurrent = 0;",
-		"    INT iCurrent;\n    for (iCurrent = 0;",
-	).replace(
-		'(pszClientName == NULL) ? TEXT("") : pszClientName',
-		'(pszClientName == NULL) ? (LPTSTR)TEXT("") : pszClientName',
-	)
-	write_if_changed(GEN_LOCAL_DIR / "userpage.cpp", user_txt)
+	sources = stage_component(BUILD_ROOT, XP_ROOT, "taskmgr")
+	for name in ("Iphlpapi.h", "TokenUtil.h"):
+		publish(sources / "support" / name, GEN_LOCAL_DIR / name)
+	taskmgr = sources / "shell/applets/taskmgr"
 
 	incs = [
 		GEN_LOCAL_DIR,
@@ -303,7 +213,7 @@ def build(jobs: int, keep_going: int) -> int:
 
 	objs: list[Path] = []
 	for fname in TASKMGR_SRCS:
-		src = GEN_LOCAL_DIR / fname if (GEN_LOCAL_DIR / fname).exists() else TASKMGR_SRC / fname
+		src = taskmgr / fname if (taskmgr / fname).exists() else TASKMGR_SRC / fname
 		obj = OBJ_DIR / f"{Path(fname).stem}.obj"
 		objs.append(obj)
 		lines.append(f"build {esc(str(obj))}: cxx {esc(str(src))}")
@@ -314,7 +224,7 @@ def build(jobs: int, keep_going: int) -> int:
 		objs.append(stub_obj)
 		lines.append(f"build {esc(str(stub_obj))}: cxx {esc(str(stub_cpp))}")
 
-	rc_src = GEN_LOCAL_DIR / "taskmgr.rc" if (GEN_LOCAL_DIR / "taskmgr.rc").exists() else TASKMGR_SRC / "taskmgr.rc"
+	rc_src = taskmgr / "taskmgr.rc"
 	res_file = OBJ_DIR / "taskmgr.res"
 	lines.append(f"build {esc(str(res_file))}: rc {esc(str(rc_src))}")
 

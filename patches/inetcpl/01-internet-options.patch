@@ -1,0 +1,83 @@
+Remove default arguments from function pointer types and use the SDK definition of WS_EX_LAYOUTRTL.
+
+diff --git a/public/internal/shell/inc/cleanoc.h b/public/internal/shell/inc/cleanoc.h
+index 8422573ff480129476d01debd6acfa870c741715..0d26e207a05c5ec366a01f723a4c7506f863620c 100644
+--- a/public/internal/shell/inc/cleanoc.h
++++ b/public/internal/shell/inc/cleanoc.h
+@@ -66,7 +66,7 @@ LONG WINAPI FindFirstControl(
+ typedef LONG (WINAPI *FINDFIRSTCONTROL)(
+                      HANDLE& hFindHandle,
+                      HANDLE& hControlHandle, 
+-                     LPCTSTR lpszCachePath = NULL
++                     LPCTSTR lpszCachePath
+                      );
+ 
+ 
+@@ -262,7 +262,7 @@ typedef LONG (WINAPI *GETCONTROLDEPENDENTFILE)(
+              HANDLE hControlHandle,
+              LPTSTR lpszFile,
+              LPDWORD lpdwSize,
+-             BOOL bToUpper = FALSE
++             BOOL bToUpper
+              );
+ 
+ 
+@@ -337,7 +337,7 @@ HRESULT WINAPI RemoveControlByHandle(
+ 
+ typedef HRESULT (WINAPI *REMOVECONTROLBYHANDLE)(
+              HANDLE hControlHandle,
+-             BOOL bForceRemove = FALSE
++             BOOL bForceRemove
+              );
+ 
+ 
+@@ -387,8 +387,8 @@ typedef HRESULT (WINAPI *REMOVECONTROLBYNAME)(
+              LPCTSTR lpszFile,
+              LPCTSTR lpszCLSID,
+              LPCTSTR lpszTypeLibID,
+-             BOOL bForceRemove = FALSE,
+-             DWORD dwIsDistUnit = FALSE
++             BOOL bForceRemove,
++             DWORD dwIsDistUnit
+              );
+ 
+ 
+@@ -480,10 +480,10 @@ HRESULT WINAPI SweepControlsByLastAccessDate(
+                               );
+ 
+ typedef HRESULT (WINAPI *SWEEPCONTROLSBYLASTACCESSDATE)(
+-                              SYSTEMTIME *pLastAccessTime = NULL,
+-                              PFNDOBEFOREREMOVAL pfnDoBefore = NULL,
+-                              PFNDOAFTERREMOVAL pfnDoAfter = NULL,
+-                              DWORD dwSizeLimit = 0
++                              SYSTEMTIME *pLastAccessTime,
++                              PFNDOBEFOREREMOVAL pfnDoBefore,
++                              PFNDOAFTERREMOVAL pfnDoAfter,
++                              DWORD dwSizeLimit
+                               );
+ 
+ 
+diff --git a/shell/cpls/inetcpl/connectn.cpp b/shell/cpls/inetcpl/connectn.cpp
+index b8c344727a6b9fda799a968f2b8d9252d771c57b..8a33d98cb40db7b7bec80d4071095ab82e758f80 100644
+--- a/shell/cpls/inetcpl/connectn.cpp
++++ b/shell/cpls/inetcpl/connectn.cpp
+@@ -1773,7 +1773,7 @@ BOOL GetConnectoidInfo(HWND hDlg, LPTSTR pszEntryName)
+ #ifndef WS_EX_LAYOUTRTL
+ #define WS_EX_LAYOUTRTL                 0x00400000L // Right to left mirroring
+ #else
+-#error "WS_EX_LAYOUTRTL is already defined in winuser.h"
++/* already defined in winuser.h */
+ #endif // WS_EX_LAYOUTRTL
+ 
+ ///////////////////////////////////////////////////////////////////
+diff --git a/shell/cpls/inetcpl/inetcpl.rc b/shell/cpls/inetcpl/inetcpl.rc
+index 29e9dfa0d02374c59a9140a41bd5fb460ada2785..9f28063ed89951a734180dcfd6f1c6de06022847 100644
+--- a/shell/cpls/inetcpl/inetcpl.rc
++++ b/shell/cpls/inetcpl/inetcpl.rc
+@@ -94,4 +94,5 @@ REGINST                 REGINST MOVEABLE PURE   "selfreg_inetcpl.inf"
+ //  by hand.
+ //
+ 
+-RCINCLUDE inetcpld.rc
++#include "inetcpld.rc"
++123 24 "inetcpl.manifest"

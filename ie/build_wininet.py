@@ -5,11 +5,16 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import subprocess
+import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from ie_common import (
+	BUILD_ROOT,
+	stage_component,
+	publish,
 	BASE_DEFINES,
 	C_ONLY_FLAGS,
 	CLANG,
@@ -37,9 +42,7 @@ from ie_common import (
 MOD_DIR = IE_DIR / "wininet"
 OBJ_DIR = MOD_DIR / "obj"
 GEN_DIR = MOD_DIR / "gen"
-INC_DIR = MOD_DIR / "inc"
-PATCHED_DIR = MOD_DIR / "patched"
-STUBS_DIR = MOD_DIR / "stubs"
+INC_DIR = GEN_DIR / "inc"
 
 WININET_SRC = XP_ROOT / "inetcore/wininet"
 PASSPORT_SRC = XP_ROOT / "inetcore/passport"
@@ -112,99 +115,6 @@ GROUPS: list[tuple[str, Path, list[str], list[str]]] = [
 ]
 
 
-def patch_src(rel: str, dst: Path, reps: list[tuple[str, str]]) -> Path:
-	txt = (WININET_SRC / rel).read_text(errors="replace")
-	for old, new in reps:
-		if old not in txt:
-			raise RuntimeError(f"Patch pattern not found in {rel}: {old!r}")
-		txt = txt.replace(old, new)
-	write_if_changed(dst, txt)
-	return dst
-
-
-def stage_patches() -> None:
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
-	INC_DIR.mkdir(parents=True, exist_ok=True)
-
-	# Headers included via <...> from wininetp.h
-	patch_src("inc/fsm.hxx", INC_DIR / "fsm.hxx", [
-		("class CFsm_ParseHttpUrl : public CFsm {",
-		 "class CFsm_ParseHttpUrl;\nDWORD ParseHttpUrl_Fsm(IN CFsm_ParseHttpUrl * Fsm);\nclass CFsm_ParseHttpUrl : public CFsm {"),
-	])
-	patch_src("inc/icsocket.hxx", INC_DIR / "icsocket.hxx", [
-		("    friend\n    ICSocket *\n    ContainingICSocket(\n        LPVOID lpAddress\n        );\n};",
-		 "    friend\n    ICSocket *\n    ContainingICSocket(\n        LPVOID lpAddress\n        );\n};\nICSocket * ContainingICSocket(LPVOID lpAddress);"),
-	])
-
-	# Source files
-	patch_src("auth/httpfilt.cxx", PATCHED_DIR / "auth_httpfilt.cxx", [
-		("\nHttpFiltClose(void)\n", "\nBOOL HttpFiltClose(void)\n"),
-	])
-	patch_src("auth/sspcalls.c", PATCHED_DIR / "auth_sspcalls.c", [
-		("typedef enum _COMPUTER_NAME_FORMAT {", "#if 0\ntypedef enum _COMPUTER_NAME_FORMAT {"),
-		("} COMPUTER_NAME_FORMAT ;", "} COMPUTER_NAME_FORMAT ;\n#endif"),
-	])
-	patch_src("dll/autodial.cxx", PATCHED_DIR / "dll_autodial.cxx", [
-		("    static fChecked = FALSE;", "    static BOOL fChecked = FALSE;"),
-	])
-	patch_src("dll/cookimp.cxx", PATCHED_DIR / "dll_cookimp.cxx", [
-		("        for( DWORD iArgIndex = 0;", "        DWORD iArgIndex;\n        for( iArgIndex = 0;"),
-	])
-	patch_src("dll/dllentry.cxx", PATCHED_DIR / "dll_dllentry.cxx", [
-		('hr = CallRegInstall(bUseHKCU ? "Reg.HKCU" : "Reg.HKLM");',
-		 'hr = CallRegInstall((LPSTR)(bUseHKCU ? "Reg.HKCU" : "Reg.HKLM"));'),
-		('hr = CallRegInstall(bUseHKCU ? "Unreg.HKCU" : "UnReg.HKLM");',
-		 'hr = CallRegInstall((LPSTR)(bUseHKCU ? "Unreg.HKCU" : "UnReg.HKLM"));'),
-	])
-	patch_src("dll/options.cxx", PATCHED_DIR / "dll_options.cxx", [
-		('                lpSource = "";', '                lpSource = (LPVOID)"";'),
-		("\n            for (DWORD i=0; i<listA.dwOptionCount; i++)",
-		 "\n            DWORD i;\n            for (i=0; i<listA.dwOptionCount; i++)"),
-		("\n                for (DWORD i=0; i<listA.dwOptionCount; i++)",
-		 "\n                for (i=0; i<listA.dwOptionCount; i++)"),
-	])
-	patch_src("ftp/ftpapir.cxx", PATCHED_DIR / "ftp_ftpapir.cxx", [
-		('?"htm":NULL),', '?(LPSTR)"htm":NULL),'),
-	])
-	patch_src("gopher/gfrapir.cxx", PATCHED_DIR / "gopher_gfrapir.cxx", [
-		('?"htm":NULL),', '?(LPSTR)"htm":NULL),'),
-	])
-	patch_src("http/cookie.cxx", PATCHED_DIR / "http_cookie.cxx", [
-		("Purge(CCookie::", "Purge(&CCookie::"),
-	])
-	patch_src("http/cookiepolicy.cxx", PATCHED_DIR / "http_cookiepolicy.cxx", [
-		("const wchar_t *SettingTemplate[];", "extern const wchar_t *SettingTemplate[];"),
-	])
-	patch_src("http/headers.cxx", PATCHED_DIR / "http_headers.cxx", [
-		('"; " :\n                                 ", ",', '(LPVOID)"; " :\n                                 (LPVOID)", ",'),
-		("        for (DWORD i = 0; i < request.StringLength(); i++) {",
-		 "        DWORD i;\n        for (i = 0; i < request.StringLength(); i++) {"),
-	])
-	patch_src("p3p/request.cpp", PATCHED_DIR / "p3p_request.cpp", [
-		("throw P3P_Cancelled;", "RaiseException(0xE0000001UL, 0, 0, NULL);"),
-	])
-	patch_src("apdetect/ipconfig.cxx", PATCHED_DIR / "apdetect_ipconfig.cxx", [
-		("    for (CIpAddress * pEntry = m_List; pEntry != NULL; pEntry = pEntry->m_Next) {",
-		 "    CIpAddress * pEntry;\n    for (pEntry = m_List; pEntry != NULL; pEntry = pEntry->m_Next) {"),
-	])
-	patch_src("urlcache/filemgr.cxx", PATCHED_DIR / "urlcache_filemgr.cxx", [
-		("    static Counter;", "    static DWORD Counter;"),
-	])
-	patch_src("urlcache/group.cxx", PATCHED_DIR / "urlcache_group.cxx", [
-		("    for( int i = 0; i < (GROUPS_PER_PAGE - 1); i ++)",
-		 "    int i;\n    for( i = 0; i < (GROUPS_PER_PAGE - 1); i ++)",),
-	])
-	urlcache_inc = MOD_DIR / "urlcache_inc"
-	urlcache_inc.mkdir(parents=True, exist_ok=True)
-	patch_src("urlcache/util.hxx", urlcache_inc / "util.hxx", [
-		("\nIsCorrectUser(IN LPSTR lpszHeaderInfo, IN DWORD dwHeaderSize);\n",
-		 "\nBOOL IsCorrectUser(IN LPSTR lpszHeaderInfo, IN DWORD dwHeaderSize);\n"),
-	])
-	passport_inc = MOD_DIR / "passport_inc"
-	passport_inc.mkdir(parents=True, exist_ok=True)
-	write_if_changed(passport_inc / "Session.h", f'#include "{(PASSPORT_SRC / "session.h").resolve()}"\n')
-
-
 def generate_mc() -> None:
 	GEN_DIR.mkdir(parents=True, exist_ok=True)
 	hdr = GEN_DIR / "inetmsg.h"
@@ -228,8 +138,6 @@ def generate_mc() -> None:
 def build(jobs: int) -> None:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
 	INC_DIR.mkdir(parents=True, exist_ok=True)
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
-	STUBS_DIR.mkdir(parents=True, exist_ok=True)
 	generate_mc()
 
 	# Remove stale case-alias wrappers that collided across subdirs
@@ -251,7 +159,11 @@ def build(jobs: int) -> None:
 		],
 		INC_DIR,
 	)
-	stage_patches()
+	sources = stage_component(BUILD_ROOT, XP_ROOT, "wininet") / "inetcore/wininet"
+	for name in ("fsm.hxx", "icsocket.hxx"):
+		publish(sources / "inc" / name, INC_DIR / name)
+	publish(sources / "urlcache/util.hxx", GEN_DIR / "urlcache_inc/util.hxx")
+	stage_ci_headers([PASSPORT_SRC], [PASSPORT_SRC, XP_ROOT / "public/sdk/inc"], GEN_DIR / "passport_inc")
 
 	base_inc = [
 		f"-I{INC_DIR}",
@@ -307,9 +219,10 @@ def build(jobs: int) -> None:
 	for gname, gdir, files, xflags in GROUPS:
 		for fn in files:
 			src = gdir / fn
-			p_cand = PATCHED_DIR / f"{gname}_{fn}"
-			if p_cand.exists():
-				src = p_cand
+			if gdir.is_relative_to(WININET_SRC):
+				patched = sources / src.relative_to(WININET_SRC)
+				if patched.is_file():
+					src = patched
 			obj = OBJ_DIR / f"{gname}_{src.stem}.obj"
 			if gname == "dll":
 				direct_objs.append(obj)
@@ -318,9 +231,9 @@ def build(jobs: int) -> None:
 			rule = "cc" if src.suffix.lower() == ".c" else "cxx"
 			pre_inc_list = [f"-I{gdir}"]
 			if gname == "urlcache":
-				pre_inc_list.insert(0, f"-I{MOD_DIR / 'urlcache_inc'}")
+				pre_inc_list.insert(0, f"-I{GEN_DIR / 'urlcache_inc'}")
 			elif gname == "passport":
-				pre_inc_list.insert(0, f"-I{MOD_DIR / 'passport_inc'}")
+				pre_inc_list.insert(0, f"-I{GEN_DIR / 'passport_inc'}")
 			per_file = list(xflags)
 			if gname == "urlcache" and rule == "cxx":
 				per_file.extend(["-include", str(WININET_SRC / "urlcache/cache.hxx")])
@@ -333,85 +246,7 @@ def build(jobs: int) -> None:
 	direct_objs.append(na_obj)
 	ninja.append(f"build {esc(str(na_obj))}: cxx {esc(str(SH32_DIR / 'stubs/new_array.cpp'))}")
 
-	stubs_c = STUBS_DIR / "wininet_stubs.c"
-	write_if_changed(
-		stubs_c,
-		"""/* Clean fallback stubs for optional crypt32/tapi32/htmlhelp/dialup APIs in wininet.dll. */
-typedef int BOOL;
-typedef unsigned long DWORD;
-typedef unsigned long ULONG_PTR;
-
-#define FALSE 0
-#define ERROR_CALL_NOT_IMPLEMENTED 120UL
-
-extern void SetLastError(DWORD dwErrCode);
-extern void *GetModuleHandleA(const char *lpModuleName);
-extern void *GetProcAddress(void *hModule, const char *lpProcName);
-
-typedef const void *(*PFN_SCH_CERT_DUP)(const void *);
-typedef BOOL (*PFN_SCH_CERT_FREE)(const void *);
-typedef DWORD (*PFN_SCH_CERT_NAME)(DWORD, const void *, DWORD, char *, DWORD);
-
-static void *schannel_proc(const char *name) {
-	void *hm = GetModuleHandleA("schannel");
-	return hm ? GetProcAddress(hm, name) : (void *)0;
-}
-
-const void *CertDuplicateCertificateContext(const void *pCert) {
-	PFN_SCH_CERT_DUP fn = (PFN_SCH_CERT_DUP)schannel_proc("SchannelCertDuplicate");
-	if (fn)
-		return fn(pCert);
-	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-	return (const void *)0;
-}
-
-BOOL CertFreeCertificateContext(const void *pCert) {
-	PFN_SCH_CERT_FREE fn = (PFN_SCH_CERT_FREE)schannel_proc("SchannelCertFree");
-	if (fn)
-		return fn(pCert);
-	return 1;
-}
-
-DWORD CertNameToStrA(DWORD enc, const void *pName, DWORD strType, char *psz, DWORD csz) {
-	PFN_SCH_CERT_NAME fn = (PFN_SCH_CERT_NAME)schannel_proc("SchannelCertNameToStrA");
-	if (fn)
-		return fn(enc, pName, strType, psz, csz);
-	if (psz && csz > 0)
-		psz[0] = '\\0';
-	return 1;
-}
-
-#define STUB_BOOL(n) BOOL n(void) { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return FALSE; }
-#define STUB_ZERO(n) ULONG_PTR n(void) { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return 0; }
-#define STUB_VOID(n) void n(void) {}
-#define STUB_TAPI(n) long n(void) { return -2147483600L; }
-
-STUB_BOOL(CertCloseStore)
-STUB_BOOL(CertControlStore)
-STUB_ZERO(CertCreateCertificateContext)
-STUB_ZERO(CertFindCertificateInStore)
-STUB_ZERO(CertFindRDNAttr)
-STUB_BOOL(CertGetCertificateContextProperty)
-STUB_BOOL(CertGetIntendedKeyUsage)
-STUB_ZERO(CertOpenSystemStoreA)
-STUB_ZERO(CertRDNValueToStrA)
-STUB_BOOL(CertSetCertificateContextProperty)
-STUB_BOOL(CryptAcquireContextA)
-STUB_BOOL(CryptDecodeObject)
-STUB_BOOL(CryptGetProvParam)
-STUB_BOOL(CryptSetProvParam)
-STUB_BOOL(CryptUnprotectData)
-void * const __imp_CryptUnprotectData = (void *)&CryptUnprotectData;
-STUB_BOOL(EnumServicesStatusA)
-STUB_ZERO(OpenSCManagerA)
-STUB_ZERO(HtmlHelpA)
-STUB_TAPI(lineInitialize)
-STUB_TAPI(lineTranslateAddress)
-STUB_VOID(MD5Init)
-STUB_VOID(MD5Update)
-STUB_VOID(MD5Final)
-""",
-	)
+	stubs_c = sources / "stubs/wininet_stubs.c"
 	stub_obj = OBJ_DIR / "wininet_stubs.obj"
 	direct_objs.append(stub_obj)
 	ninja.append(f"build {esc(str(stub_obj))}: cc {esc(str(stubs_c))}")

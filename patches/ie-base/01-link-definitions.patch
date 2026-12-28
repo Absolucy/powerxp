@@ -1,0 +1,21 @@
+Give the line services library a module name and quote VERSION for the linker.
+
+diff --git a/shell/osshell/version/version.def b/shell/osshell/version/version.def
+index 55e22fbd2a9e2caac72e24c2a66429aae7e548cf..c2d2a5b9c268522195e72692960154eaba197267 100644
+--- a/shell/osshell/version/version.def
++++ b/shell/osshell/version/version.def
+@@ -1,4 +1,4 @@
+-LIBRARY         VERSION
++LIBRARY         "VERSION"
+ EXPORTS
+         GetFileVersionInfoSizeA
+         GetFileVersionInfoA
+diff --git a/windows/richedit/lssrc/msls31.def b/windows/richedit/lssrc/msls31.def
+index 881ca491712117233d8cdb686f131659d7dfa2f6..b622d014fe7dd79c47809326c75bcdecbbea6baf 100644
+--- a/windows/richedit/lssrc/msls31.def
++++ b/windows/richedit/lssrc/msls31.def
+@@ -1,3 +1,4 @@
++LIBRARY MSLS31
+ 
+ ; This should be a simple export list -- LIBRARY and VERSION
+ ; directives will be prepended by the build process.

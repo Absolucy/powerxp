@@ -11,8 +11,10 @@ from sources import LAYERS, apply_layers, copy_sources, git, patch_paths, source
 
 def edit_patch(root: Path, xp: Path, patch: Path, extra: list[str], refresh: bool) -> None:
 	patch = patch.resolve()
-	if patch.parent not in [root / "patches" / layer for layer in LAYERS] or patch.suffix != ".patch":
-		raise RuntimeError("Choose patches/common/NAME.patch or patches/kernel/NAME.patch")
+	if patch.parent.parent != root / "patches" or patch.suffix != ".patch":
+		raise RuntimeError("Choose patches/LAYER/NAME.patch")
+	layer = patch.parent.name
+	layers = LAYERS if layer in LAYERS else (layer,)
 	original = patch.read_bytes() if patch.exists() else b""
 	edit = root / "out/edit" / patch.parent.name / patch.stem
 	edit.parent.mkdir(parents=True, exist_ok=True)
@@ -34,13 +36,17 @@ def edit_patch(root: Path, xp: Path, patch: Path, extra: list[str], refresh: boo
 			)
 			if not diff:
 				raise RuntimeError(f"No changes in {edit}")
-			# Keep the rationale and check the complete series, including all later patches.
+			# Check all subsequent patches in this build, excluding unrelated components.
 			preamble = original.partition(b"diff --git ")[0] if b"diff --git " in original else b""
 			(temp / "overlays").symlink_to(root / "overlays", target_is_directory=True)
-			shutil.copytree(root / "patches", temp / "patches")
+			for name in layers:
+				if (root / "patches" / name).is_dir():
+					shutil.copytree(root / "patches" / name, temp / "patches" / name)
 			candidate = temp / patch.relative_to(root)
+			candidate.parent.mkdir(exist_ok=True, parents=True)
 			candidate.write_bytes(preamble + diff)
-			apply_layers(temp, xp, work)
+			apply_layers(temp, xp, work, layers=layers, prepared=root / "out/src")
+			patch.parent.mkdir(exist_ok=True, parents=True)
 			candidate.replace(patch)
 			(edit / ".git/original.patch").write_bytes(patch.read_bytes())
 			print(f"[patch] refreshed {patch}")
@@ -48,7 +54,7 @@ def edit_patch(root: Path, xp: Path, patch: Path, extra: list[str], refresh: boo
 
 		if edit.exists():
 			raise RuntimeError(f"Already checked out in {edit}. Move that directory aside to start over.")
-		files = apply_layers(root, xp, work, before=patch)
+		files = apply_layers(root, xp, work, before=patch, layers=layers)
 		paths = [source_path(name) for name in extra]
 		if original:
 			paths.extend(patch_paths(work, patch))
@@ -58,7 +64,7 @@ def edit_patch(root: Path, xp: Path, patch: Path, extra: list[str], refresh: boo
 		checkout.mkdir()
 		git(checkout, "init", "-q", "--template=")
 		git(checkout, "config", "core.autocrlf", "false")
-		copy_sources(xp, files, checkout, paths, patch)
+		copy_sources(xp, files, checkout, paths, patch, root / "out/src")
 		git(checkout, "add", "-f", ".")
 		(checkout / ".git/base-tree").write_bytes(git(checkout, "write-tree"))
 		(checkout / ".git/original.patch").write_bytes(original)

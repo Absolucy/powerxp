@@ -7,10 +7,12 @@ import argparse
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import stage_component
 
 SHLW_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = SHLW_DIR.parent
@@ -23,7 +25,6 @@ CRT_INC_DIR = BUILD_ROOT / "crt" / "inc"
 MSVCRT_GEN_INC = BUILD_ROOT / "msvcrt" / "gen" / "inc"
 OBJ_DIR = SHLW_DIR / "obj"
 GEN_LOCAL_DIR = SHLW_DIR / "gen"
-PATCHED_DIR = SHLW_DIR / "patched"
 INC_DIR = SHLW_DIR / "inc"
 STUBS_DIR = SHLW_DIR / "stubs"
 
@@ -207,10 +208,9 @@ def preprocess_def(src: Path, dst: Path, extra_defs: list[str]) -> None:
 	write_if_changed(dst, "\n".join(lines) + "\n")
 
 
-def stage_generated() -> tuple[Path, Path]:
+def stage_generated() -> tuple[Path, Path, Path]:
 	GEN_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
 	INC_DIR.mkdir(parents=True, exist_ok=True)
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
 	STUBS_DIR.mkdir(parents=True, exist_ok=True)
 
 	# Generate public and private .def files from shlwapi.src
@@ -232,62 +232,7 @@ def stage_generated() -> tuple[Path, Path]:
 	write_if_changed(GEN_LOCAL_DIR / "shstra.cpp", "#undef UNICODE\n#undef _UNICODE\n" + shstr_src)
 	write_if_changed(GEN_LOCAL_DIR / "shstrw.cpp", "#ifndef UNICODE\n#define UNICODE\n#define _UNICODE\n#endif\n" + shstr_src)
 
-	# Small Clang/C++ compatibility overlays generated from nt5src
-	shared_txt = (SHLW_SRC / "shared.c").read_text(errors="replace")
-	shared_txt = shared_txt.replace(
-		"HANDLE SHAllocShared(void *pvData, DWORD dwSize, DWORD dwOtherProcId)",
-		"HANDLE SHAllocShared(const void *pvData, DWORD dwSize, DWORD dwOtherProcId)",
-	)
-	write_if_changed(PATCHED_DIR / "shared.c", shared_txt)
-
-	helpmb_txt = (SHLW_SRC / "helpmb.cpp").read_text(errors="replace")
-	helpmb_txt = helpmb_txt.replace(
-		"\nCHelpMessageBox::DoHelpMessageBox(",
-		"\nint CHelpMessageBox::DoHelpMessageBox(",
-	)
-	write_if_changed(PATCHED_DIR / "helpmb.cpp", helpmb_txt)
-
-	nullstm_txt = (SHLW_SRC / "nullstm.cpp").read_text(errors="replace")
-	for fn in [
-		"QueryInterface", "AddRef", "Release", "Read", "Write", "Seek",
-		"SetSize", "CopyTo", "Commit", "Revert", "LockRegion", "UnlockRegion",
-		"Stat", "Clone",
-	]:
-		nullstm_txt = nullstm_txt.replace(f"        CNullStream::{fn}", f"        &CNullStream::{fn}")
-	write_if_changed(PATCHED_DIR / "nullstm.cpp", nullstm_txt)
-
-	mlui_txt = (SHLW_SRC / "mlui.cpp").read_text(errors="replace")
-	mlui_txt = mlui_txt.replace(
-		"    for(int i = 0; i < NUM_VERSION_NUM; i++)\n        rwVer[i] = 0;\n\n    for(i = 0;",
-		"    int i;\n    for(i = 0; i < NUM_VERSION_NUM; i++)\n        rwVer[i] = 0;\n\n    for(i = 0;",
-	)
-	write_if_changed(PATCHED_DIR / "mlui.cpp", mlui_txt)
-
-	urlpars_txt = (SHLW_SRC / "urlpars.cpp").read_text(errors="replace")
-	urlpars_txt = urlpars_txt.replace(
-		"                for (DWORD i=0; i < ARRAYSIZE(ExtTable); i++)",
-		"                DWORD i;\n                for (i=0; i < ARRAYSIZE(ExtTable); i++)",
-	).replace(
-		"    for (ULONG cch=0; cch < cchScheme; ++cch, ++pszScheme)",
-		"    ULONG cch;\n    for (cch=0; cch < cchScheme; ++cch, ++pszScheme)",
-	).replace(
-		"    BOOL fKnownScheme = FALSE;\n    for (ULONG i = 0;",
-		"    BOOL fKnownScheme = FALSE;\n    ULONG i;\n    for (i = 0;",
-	)
-	write_if_changed(PATCHED_DIR / "urlpars.cpp", urlpars_txt)
-
-	util_txt = (SHLW_SRC / "util.cpp").read_text(errors="replace")
-	util_txt = util_txt.replace(
-		"    for (int index = GetMenuItemCount(hm)-1; index>=0; index--)",
-		"    int index;\n    for (index = GetMenuItemCount(hm)-1; index>=0; index--)",
-	)
-	write_if_changed(PATCHED_DIR / "util.cpp", util_txt)
-
-	md5_txt = (XP_ROOT / "base/efiutil/diskpart/md5.c").read_text(errors="replace")
-	md5_txt = md5_txt.replace('#include "efi.h"\n#include "efilib.h"', "#include <windows.h>").replace(
-		"  unsigned char *inBuf,", "  const unsigned char *inBuf,"
-	)
-	write_if_changed(PATCHED_DIR / "md5.c", md5_txt)
+	stage = stage_component(BUILD_ROOT, XP_ROOT, "shlwapi")
 
 	# Generate exact MIDL GUID definitions from XP SDK / internal headers
 	needed_guids = [
@@ -362,11 +307,11 @@ def stage_generated() -> tuple[Path, Path]:
 		print("WARNING: missing MIDL GUIDs:", missing_guids, file=sys.stderr)
 	write_if_changed(GEN_LOCAL_DIR / "midl_guids.c", "\n".join(midl_lines) + "\n")
 
-	return pub_def, priv_def
+	return pub_def, priv_def, stage
 
 
-def resolve_src(name: str) -> Path:
-	p = PATCHED_DIR / name
+def resolve_src(patched: Path, name: str) -> Path:
+	p = patched / name
 	if p.exists():
 		return p
 	return SHLW_SRC / name
@@ -374,7 +319,8 @@ def resolve_src(name: str) -> Path:
 
 def build(jobs: int, keep_going: int, compile_only: bool) -> int:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
-	pub_def, priv_def = stage_generated()
+	pub_def, priv_def, stage = stage_generated()
+	patched = stage / "shell/shlwapi"
 
 	incs = [
 		INC_DIR,
@@ -484,7 +430,7 @@ def build(jobs: int, keep_going: int, compile_only: bool) -> int:
 
 	objs: list[Path] = []
 	for name in DLL_C_SOURCES:
-		src = resolve_src(name)
+		src = resolve_src(patched, name)
 		obj = OBJ_DIR / f"dll_{Path(name).stem}.obj"
 		objs.append(obj)
 		lines.append(f"build {esc(str(obj))}: cc_a {esc(str(src))}")
@@ -504,14 +450,14 @@ def build(jobs: int, keep_going: int, compile_only: bool) -> int:
 		lines.append(f"build {esc(str(obj))}: {rule} {esc(str(src))}")
 
 	for name in SRCW_CPP_SOURCES:
-		src = resolve_src(name)
+		src = resolve_src(patched, name)
 		obj = OBJ_DIR / f"srcw_{Path(name).stem}.obj"
 		objs.append(obj)
 		lines.append(f"build {esc(str(obj))}: cxx_w {esc(str(src))}")
 
 	# srccpp
 	for name in SRCCPP_SOURCES:
-		src = resolve_src(name)
+		src = resolve_src(patched, name)
 		obj = OBJ_DIR / f"srccpp_{Path(name).stem}.obj"
 		objs.append(obj)
 		lines.append(f"build {esc(str(obj))}: cxx_a {esc(str(src))}")
@@ -519,7 +465,7 @@ def build(jobs: int, keep_going: int, compile_only: bool) -> int:
 	# nt5api
 	apithk_obj = OBJ_DIR / "nt5api_apithk.obj"
 	objs.append(apithk_obj)
-	lines.append(f"build {esc(str(apithk_obj))}: cc_nt5 {esc(str(resolve_src('apithk.c')))}")
+	lines.append(f"build {esc(str(apithk_obj))}: cc_nt5 {esc(str(resolve_src(patched, 'apithk.c')))}")
 
 	# Real shell/lib stock helpers + RSA MD5
 	stock_units = [
@@ -530,7 +476,7 @@ def build(jobs: int, keep_going: int, compile_only: bool) -> int:
 		(XP_ROOT / "shell/lib/varutil.cpp", "stock_varutil.obj", "cxx_w"),
 		(GEN_LOCAL_DIR / "shstra.cpp", "stock_shstra.obj", "cxx_a"),
 		(GEN_LOCAL_DIR / "shstrw.cpp", "stock_shstrw.obj", "cxx_w"),
-		(PATCHED_DIR / "md5.c", "stock_md5.obj", "cc_a"),
+		(stage / "base/efiutil/diskpart/md5.c", "stock_md5.obj", "cc_a"),
 		(GEN_LOCAL_DIR / "midl_guids.c", "midl_guids.obj", "cc_a"),
 	]
 	for src, obj_name, rule in stock_units:

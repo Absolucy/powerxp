@@ -1,0 +1,63 @@
+diff --git a/shell/comctl32/v5/commctrl.c b/shell/comctl32/v5/commctrl.c
+index 4f715b5e994815b1fd2dc42bb54b28d81b541315..656d02c0514b8644a18ce19262ed77575ea9fa81 100644
+--- a/shell/comctl32/v5/commctrl.c
++++ b/shell/comctl32/v5/commctrl.c
+@@ -95,10 +95,10 @@ DECLARE_DELAYED_FUNC(HIMC, ImmAssociateContext, (HWND hwnd, HIMC himc), (hwnd, h
+ DECLARE_DELAYED_FUNC(BOOL, ImmReleaseContext, (HWND hwnd, HIMC himc), (hwnd, himc));
+ DECLARE_DELAYED_FUNC(HIMC, ImmGetContext, (HWND hwnd), (hwnd));
+ DECLARE_DELAYED_FUNC(LONG, ImmGetCompositionStringA, (HIMC himc, DWORD dw1, LPVOID p1, DWORD dw2), (himc, dw1, p1, dw2) );
+-DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringA, (HIMC himc, DWORD dw1, LPCVOID p1, DWORD dw2, LPCVOID p2, DWORD dw3), (himc, dw1, p1, dw2, p2, dw3));
++DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringA, (HIMC himc, DWORD dw1, LPVOID p1, DWORD dw2, LPVOID p2, DWORD dw3), (himc, dw1, p1, dw2, p2, dw3));
+ #ifndef UNICODE_WIN9x
+ DECLARE_DELAYED_FUNC(LONG, ImmGetCompositionStringW, (HIMC himc, DWORD dw1, LPVOID p1, DWORD dw2), (himc, dw1, p1, dw2) );
+-DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringW, (HIMC himc, DWORD dw1, LPCVOID p1, DWORD dw2, LPCVOID p2, DWORD dw3), (himc, dw1, p1, dw2, p2, dw3));
++DECLARE_DELAYED_FUNC(BOOL, ImmSetCompositionStringW, (HIMC himc, DWORD dw1, LPVOID p1, DWORD dw2, LPVOID p2, DWORD dw3), (himc, dw1, p1, dw2, p2, dw3));
+ #endif
+ DECLARE_DELAYED_FUNC(BOOL, ImmSetCandidateWindow, (HIMC himc, LPCANDIDATEFORM pcf), (himc, pcf));
+ DECLARE_DELAYED_FUNC(HIMC, ImmCreateContext, (void), ());
+diff --git a/shell/comctl32/v5/image.cpp b/shell/comctl32/v5/image.cpp
+index 22633f9c62357496cfdb02376bd552d54696bcd2..bb3cf12fc480b7bb719d5abbafeac30bb8cff17d 100644
+--- a/shell/comctl32/v5/image.cpp
++++ b/shell/comctl32/v5/image.cpp
+@@ -1,9 +1,9 @@
+ #include "ctlspriv.h"
+ #include "image.h"
+-#include "../CommonImageList.h"
++#include "commonimagelist.h"
+ 
+ #define __IOleControl_INTERFACE_DEFINED__       // There is a conflict with the IOleControl's def of CONTROLINFO
+-#include "CommonControls.h"
++#include "commoncontrols.h"
+ 
+ // Define this structure such that it will read and write the same
+ // format for both 16 and 32 bit applications...
+diff --git a/shell/comctl32/v5/pager.h b/shell/comctl32/v5/pager.h
+index 41fe63d9ff6b17623dced8eba53a9409c7acd976..02b6958c4844a3d69c3cb93f3132b008d30e8b0c 100644
+--- a/shell/comctl32/v5/pager.h
++++ b/shell/comctl32/v5/pager.h
+@@ -42,7 +42,7 @@ protected:
+     void _GetChildSize();
+     RECT _GetButtonRect(int iButton);
+     void _OnMouseLeave();
+-    inline _GetButtonSize();
++    inline int _GetButtonSize();
+     DWORD  _GetButtonState(int iButton);
+     void _OnTimer(UINT id);
+     LRESULT _DragCallback(HWND hwnd, UINT code, WPARAM wp, LPARAM lp);
+diff --git a/shell/comctl32/v5/prpage.c b/shell/comctl32/v5/prpage.c
+index f4dd2cf93662bae355726e2dd17863d5b70e3855..d73555c51db4f0e9aaca0fb0755a4d19fff74faf 100644
+--- a/shell/comctl32/v5/prpage.c
++++ b/shell/comctl32/v5/prpage.c
+@@ -385,10 +385,10 @@ UseTemplate:
+                     {
+                         // skip the title string
+                         pszT += (_Rstrlen((LPTSTR)pszT)+1) * sizeof(RESCHAR);
+-                        ppi->pfd.PointSize = *((short *)pszT)++;
++                        ppi->pfd.PointSize = *(short *)pszT; pszT += sizeof(short);
+                         if (ppi->bDialogEx)
+                         {
+-                            ((short *)pszT)++; // skip weight as we always use FW_NORMAL w/ DS_3DLOOK
++                            pszT += sizeof(short); // skip weight as we always use FW_NORMAL w/ DS_3DLOOK
+                             ppi->pfd.bItalic  = *(BYTE *)pszT++;
+                             ppi->pfd.iCharset = *(BYTE *)pszT++;
+                         }

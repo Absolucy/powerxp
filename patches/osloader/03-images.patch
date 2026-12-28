@@ -1,0 +1,129 @@
+Read a full page of PE headers for the MP kernel. Use resource RVAs and accept
+LF-terminated message strings.
+
+diff --git a/base/boot/lib/blload.c b/base/boot/lib/blload.c
+index 4e92b24e055658f2b5dcad4a9f9c61e933022576..1ceb364524c48a66d69cda3a58338a21399c65a0 100644
+--- a/base/boot/lib/blload.c
++++ b/base/boot/lib/blload.c
+@@ -786,7 +786,8 @@ Return Value:
+     TableEnd =
+         (PRESOURCE_TYPE_INFORMATION)((PUCHAR)Os2Header + Os2Header->ne_restab);
+ 
+-    ScaleFactor = *((SHORT UNALIGNED *)TableAddress)++;
++    ScaleFactor = *(SHORT UNALIGNED *)TableAddress;
++    TableAddress = (PRESOURCE_TYPE_INFORMATION)((PUCHAR)TableAddress + sizeof(SHORT));
+     while ((TableAddress < TableEnd) &&
+            (TableAddress->Ident != 0) &&
+            (TableAddress->Ident != FONT_RESOURCE)) {
+@@ -1322,9 +1323,8 @@ Return Value:
+         _tcscpy(szText, MsgStr);
+         lCount = (ULONG)_tcslen(szText);
+ 
+-        if ((lCount > 2) && szText[lCount-2] == TEXT('\r') && szText[lCount-1] == TEXT('\n')) {
+-            szText[lCount-2] = TEXT('\0');
+-            lCount -= 2;
++        while (lCount > 0 && (szText[lCount-1] == TEXT('\n') || szText[lCount-1] == TEXT('\r'))) {
++            szText[--lCount] = TEXT('\0');
+         }
+ 
+         ArcWrite(BlConsoleOutDeviceId,
+@@ -1398,6 +1398,7 @@ Return Value:
+         ULONG   len = _tcslen(szBar);
+ 
+         if ((len == 1) ||
++                ((len >= 2) && (szBar[1] == TEXT('\n'))) ||
+                 ((len > 2) && (szBar[1] == TEXT('\r')) && (szBar[2] == TEXT('\n')))) {
+             BlFrontChar = szBar[0];
+         } else {
+@@ -1412,6 +1413,7 @@ Return Value:
+         ULONG   len = _tcslen(szBar);
+ 
+         if ((len == 1) ||
++                ((len >= 2) && (szBar[1] == TEXT('\n'))) ||
+                 ((len > 2) && (szBar[1] == TEXT('\r')) && (szBar[2] == TEXT('\n')))) {
+             BlBackChar = szBar[0];
+         } else {
+diff --git a/base/boot/lib/blres.c b/base/boot/lib/blres.c
+index 3d2f809484694a21783c2df1d89af58b8b22aec1..60dcd40e1d8b78c7944ee845ea31d65666d63bc7 100644
+--- a/base/boot/lib/blres.c
++++ b/base/boot/lib/blres.c
+@@ -72,9 +72,8 @@ Return Value:
+     PIMAGE_DATA_DIRECTORY ResourceDirectory;
+     PIMAGE_SECTION_HEADER SectionHeader;
+     ULONG NumberOfSections;
+-#if defined(_IA64_)
+     PIMAGE_NT_HEADERS NtHeader;
+-#endif
++    BOOLEAN IsFullPE = FALSE;
+ 
+ 
+     if (BlpResourceDirectory != NULL) {
+@@ -130,14 +129,15 @@ Return Value:
+         return(Status);
+     }
+ 
+-#if defined(_IA64_)
+-    NtHeader = (PIMAGE_NT_HEADERS) ( (PCHAR) LocalPointer +
+-                                     ((PIMAGE_DOS_HEADER) LocalPointer)->e_lfanew);
+-    FileHeader = &(NtHeader->FileHeader);
+-    LocalPointer = (PUCHAR) FileHeader;
+-#else
+-    FileHeader = (PIMAGE_FILE_HEADER)LocalPointer;
+-#endif
++    if (((PIMAGE_DOS_HEADER)LocalPointer)->e_magic == IMAGE_DOS_SIGNATURE) {
++        NtHeader = (PIMAGE_NT_HEADERS)((PCHAR)LocalPointer +
++                                       ((PIMAGE_DOS_HEADER)LocalPointer)->e_lfanew);
++        FileHeader = &(NtHeader->FileHeader);
++        LocalPointer = (PUCHAR)FileHeader;
++        IsFullPE = TRUE;
++    } else {
++        FileHeader = (PIMAGE_FILE_HEADER)LocalPointer;
++    }
+ 
+     OptionalHeader = (PIMAGE_OPTIONAL_HEADER)(LocalPointer + sizeof(IMAGE_FILE_HEADER));
+     NumberOfSections = FileHeader->NumberOfSections;
+@@ -159,6 +159,9 @@ Return Value:
+ #endif
+             if (FileHeader->Machine == IMAGE_FILE_MACHINE_POWERPC) {
+                 BlpResourceDirectory += OptionalHeader->ImageBase;
++                if (IsFullPE) {
++                    BlpResourceFileOffset = (PUCHAR)(ULONG_PTR)SectionHeader->VirtualAddress;
++                }
+             }
+ 
+             return(ESUCCESS);
+diff --git a/base/boot/lib/peldr.c b/base/boot/lib/peldr.c
+index 5e4023894bcf92f824abb45f397c2a93aa3526c5..c63fc6a316ca6c6d741bf981601a9fff504fc685 100644
+--- a/base/boot/lib/peldr.c
++++ b/base/boot/lib/peldr.c
+@@ -97,7 +97,7 @@ BlImageFreeCache(
+     ULONG FileId
+     );
+ 
+-#include "peldrt.c"
++#include "peldrt.c" /* overlay */
+ 
+ ARC_STATUS
+ BlImageInitCache(
+diff --git a/base/boot/lib/peldrt.c b/base/boot/lib/peldrt.c
+index f574c3ce846ab01b85938e598b801607d671be4a..41fbcaf363fe131c374678a08cb3eb99851866ee 100644
+--- a/base/boot/lib/peldrt.c
++++ b/base/boot/lib/peldrt.c
+@@ -84,7 +84,7 @@ Return Value:
+     ULONG FileId;
+     ULONG_PTR NewImageBase;
+     ULONG Index;
+-    UCHAR LocalBuffer[(SECTOR_SIZE * 2) + 256];
++    UCHAR LocalBuffer[PAGE_SIZE + 256];
+     PUCHAR LocalPointer;
+     ULONG NumberOfSections;
+     ULONG PageCount;
+@@ -157,7 +157,7 @@ Return Value:
+     // Read the first two sectors of the image header from the file.
+     //
+ 
+-    Status = BlImageRead(&ImgCache, FileId, LocalPointer, SECTOR_SIZE * 2, &Count);
++    Status = BlImageRead(&ImgCache, FileId, LocalPointer, PAGE_SIZE, &Count);
+     if (Status != ESUCCESS) {
+         goto cleanup;
+     }

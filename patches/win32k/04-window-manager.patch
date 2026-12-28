@@ -1,0 +1,154 @@
+Match USER declarations and avoid MSVC-only cast lvalues in kernel mode.
+
+diff --git a/windows/core/ntuser/kernel/acons.c b/windows/core/ntuser/kernel/acons.c
+index 88a3fb8d3e8ee4771c5bc0b77d52ef46d6ee3d16..e6a4186ac6b46f7527de57ee92b292d01f2cbdfa 100644
+--- a/windows/core/ntuser/kernel/acons.c
++++ b/windows/core/ntuser/kernel/acons.c
+@@ -71,7 +71,7 @@ BOOL zzzSetSystemImage(
+     PCURSOR pcurSys)
+ {
+ #define CBCOPY (max(sizeof(CURSOR), sizeof(ACON)) - FIELD_OFFSET(CURSOR, CI_COPYSTART))
+-#define pacon ((PACON)pcur)
++#define pacon (*(PACON *)&(pcur))
+ 
+     char cbT[CBCOPY];
+     UINT CURSORF_flags;
+@@ -200,7 +200,7 @@ PCURSOR _GetCursorFrameInfo(
+      * Return the useful cursor information for the specified frame
+      * of the ACON.
+      */
+-#define pacon ((PACON)pcur)
++#define pacon (*(PACON *)&(pcur))
+     if (iFrame < 0 || iFrame >= pacon->cicur)
+         return NULL;
+ 
+@@ -462,7 +462,7 @@ BOOL _SetCursorIconData(
+     PCURSORDATA pcurData,
+     DWORD cbData)
+ {
+-#define pacon ((PACON)pcur)
++#define pacon (*(PACON *)&(pcur))
+     int i;
+ #if DBG
+     BOOL fSuccess;
+diff --git a/windows/core/ntuser/kernel/desktop.c b/windows/core/ntuser/kernel/desktop.c
+index 608104d4eaa0ae7da270308fe8bc11ec168be639..45d5b70d4b89f38f227229dc41f07964421d5c73 100644
+--- a/windows/core/ntuser/kernel/desktop.c
++++ b/windows/core/ntuser/kernel/desktop.c
+@@ -2706,7 +2706,7 @@ Error:
+ \***************************************************************************/
+ NTSTATUS ParseDesktop(
+     PVOID                        pContainerObject,
+-    POBJECT_TYPE                 pObjectType,
++    PVOID                        pObjectTypeArg,
+     PACCESS_STATE                pAccessState,
+     KPROCESSOR_MODE              AccessMode,
+     ULONG                        Attributes,
+@@ -2716,6 +2716,7 @@ NTSTATUS ParseDesktop(
+     PSECURITY_QUALITY_OF_SERVICE pqos,
+     PVOID                        *pObject)
+ {
++    POBJECT_TYPE    pObjectType = (POBJECT_TYPE)pObjectTypeArg;
+     PWINDOWSTATION  pwinsta = pContainerObject;
+     PDESKTOP        pdesk;
+     PUNICODE_STRING pstrName;
+diff --git a/windows/core/ntuser/kernel/hooks.c b/windows/core/ntuser/kernel/hooks.c
+index 3daf0c4e2de4fbffad71e117c8aed7dc66bb4a23..6bb3c54fcb71d86743fd2586fd0970ebe72f9593 100644
+--- a/windows/core/ntuser/kernel/hooks.c
++++ b/windows/core/ntuser/kernel/hooks.c
+@@ -1771,7 +1771,7 @@ void xxxCallJournalRecordHook(
+         pqmsg->msg.pt.y = emsg.paramH;
+ 
+     } else if ((pqmsg->msg.message >= WM_KEYFIRST) && (pqmsg->msg.message <= WM_KEYLAST)) {
+-        (BYTE)pqmsg->msg.wParam = (BYTE)emsg.paramL;
++        *(PBYTE)&pqmsg->msg.wParam = (BYTE)emsg.paramL;
+         ((PBYTE)&pqmsg->msg.lParam)[2] = HIBYTE(LOWORD(emsg.paramL));
+     }
+ }
+diff --git a/windows/core/ntuser/kernel/init.c b/windows/core/ntuser/kernel/init.c
+index e094a14ab0a48e4a4c9fd37b9de12ed1f49bc6dd..0814388d964f6cc28407eba37501929cf7d3726e 100644
+--- a/windows/core/ntuser/kernel/init.c
++++ b/windows/core/ntuser/kernel/init.c
+@@ -1799,8 +1799,8 @@ VOID _LoadCursorsAndIcons(
+     while (pcur) {
+         UserAssert(!IS_PTR(pcur->strName.Buffer));
+ 
+-        switch (pcur->rt) {
+-        case RT_ICON:
++        switch ((ULONG_PTR)pcur->rt) {
++        case (ULONG_PTR)RT_ICON:
+             UserAssert((LONG_PTR)pcur->strName.Buffer >= OIC_FIRST_DEFAULT);
+ 
+             UserAssert((LONG_PTR)pcur->strName.Buffer <
+@@ -1822,7 +1822,7 @@ VOID _LoadCursorsAndIcons(
+             }
+             break;
+ 
+-        case RT_CURSOR:
++        case (ULONG_PTR)RT_CURSOR:
+             UserAssert((LONG_PTR)pcur->strName.Buffer >= OCR_FIRST_DEFAULT);
+ 
+             UserAssert((LONG_PTR)pcur->strName.Buffer <
+diff --git a/windows/core/ntuser/kernel/ntinput.c b/windows/core/ntuser/kernel/ntinput.c
+index 5fe086267d1aa9f076d8785552677125c6ec42d8..6dcac070641f0f97e1a95eea5755f1ce8cd34591 100644
+--- a/windows/core/ntuser/kernel/ntinput.c
++++ b/windows/core/ntuser/kernel/ntinput.c
+@@ -5929,8 +5929,9 @@ DWORD gBlockSleep = 0;
+ #endif
+ 
+ VOID RawInputThread(
+-    PRIT_INIT pInitData)
++    PVOID pInitDataArg)
+ {
++    PRIT_INIT      pInitData = (PRIT_INIT)pInitDataArg;
+     KPRIORITY      Priority;
+     NTSTATUS       Status;
+     UNICODE_STRING strRIT;
+diff --git a/windows/core/ntuser/kernel/ntstubs.c b/windows/core/ntuser/kernel/ntstubs.c
+index b7c71cafa9ac25ea453f91954ed2716bb6279226..68a9e677e282161b6ca5012c011fc77de5df47ab 100644
+--- a/windows/core/ntuser/kernel/ntstubs.c
++++ b/windows/core/ntuser/kernel/ntstubs.c
+@@ -909,7 +909,7 @@ DWORD  NtUserDbgWin32HeapStat( // private DbgWin32HeapStat
+ BOOL NtUserSetObjectInformation(  // API SetUserObjectInformationA/W
+     IN HANDLE hObject,
+     IN int nIndex,
+-    IN PVOID pvInfo,
++    IN LPCVOID pvInfo,
+     IN DWORD nLength)
+ {
+     BEGINATOMICRECV(BOOL, FALSE);
+@@ -14159,7 +14159,7 @@ UINT NtUserGetRawInputBuffer(
+                 ProbeForWrite(pData, cbWriteSize, sizeof(DWORD));
+                 RtlCopyMemory(pData, &pHidData->rid, pHidData->rid.header.dwSize);
+                 ++cRICount;
+-                (PBYTE)pData += cbWriteSize;
++                *(PBYTE *)&pData += cbWriteSize;
+                 cbBytes += cbWriteSize;
+             } except (StubExceptionHandler(TRUE)) {
+                 RIPMSG3(RIP_WARNING, "NtUserGetRawInputBuffer: exception: src=%p target=%p  %x bytes",
+diff --git a/windows/core/ntuser/kernel/rare.c b/windows/core/ntuser/kernel/rare.c
+index 83922e8a482b797aff3278bf3d549efba0e4bdd1..28d61cd806cad0ef56fc6575aafda78137245e98 100644
+--- a/windows/core/ntuser/kernel/rare.c
++++ b/windows/core/ntuser/kernel/rare.c
+@@ -3578,7 +3578,7 @@ HandleSetActive:
+     default:
+ 
+ #define ppvi (UPDWORDPointer(wFlag))
+-#define uDataRead ((UINT)fWinIniChanged)
++#define uDataRead (*(UINT *)&(fWinIniChanged))
+ 
+         if (wFlag < SPI_MAX) {
+             RIPERR1(ERROR_INVALID_SPI_VALUE, RIP_WARNING, "xxxSystemParamtersInfo: Invalid SPI_:%#lx", wFlag);
+diff --git a/windows/core/ntuser/kernel/winsta.c b/windows/core/ntuser/kernel/winsta.c
+index 855f3725515b00c5752e8fa3f64ee7a4c6e1c63c..3397477698e4a0335fef072f90b340c736eba3d7 100644
+--- a/windows/core/ntuser/kernel/winsta.c
++++ b/windows/core/ntuser/kernel/winsta.c
+@@ -1400,7 +1400,7 @@ NTSTATUS _BuildNameList(
+                  */
+                 RtlCopyMemory(ccxpwchDest, pNameInfo->Name.Buffer,
+                     pNameInfo->Name.Length);
+-                (PBYTE)ccxpwchDest += pNameInfo->Name.Length;
++                *(PBYTE *)&ccxpwchDest += pNameInfo->Name.Length;
+                 *ccxpwchDest++ = 0;
+             } except (W32ExceptionHandler(FALSE, RIP_WARNING)) {
+                 return STATUS_ACCESS_VIOLATION;

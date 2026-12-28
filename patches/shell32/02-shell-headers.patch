@@ -1,0 +1,162 @@
+diff --git a/public/internal/base/inc/wowshlp.h b/public/internal/base/inc/wowshlp.h
+index 32e918b834f6b6fa7ee1e70301920f041c65de58..a141c677040c9b7d4945bf90ebb6572dff4ce7a1 100644
+--- a/public/internal/base/inc/wowshlp.h
++++ b/public/internal/base/inc/wowshlp.h
+@@ -8,8 +8,8 @@
+ * Copyright (c) 1993-1998 Microsoft Corporation                            *
+ \**************************************************************************/
+ 
+-typedef DWORD (APIENTRY *LPFNWOWSHELLEXECCB) (LPSZ, WORD, LPSZ);
+-typedef DWORD (APIENTRY *LPFNWOWSHELLEXECCB_NT4) (LPSZ, WORD);
++typedef DWORD (APIENTRY *LPFNWOWSHELLEXECCB) (LPSTR, WORD, LPSTR);
++typedef DWORD (APIENTRY *LPFNWOWSHELLEXECCB_NT4) (LPSTR, WORD);
+ 
+ 
+ UINT APIENTRY DragQueryFileAorW(
+diff --git a/public/internal/windows/inc/duser/duiconvert.h b/public/internal/windows/inc/duser/duiconvert.h
+index 104d447a1e4d30c299e07cbddb8cc8bcdcbf9eb3..3f6f31f4601868e29c2fcef8b30d1a663e869b85 100644
+--- a/public/internal/windows/inc/duser/duiconvert.h
++++ b/public/internal/windows/inc/duser/duiconvert.h
+@@ -68,12 +68,12 @@ inline Gdiplus::Color Convert(COLORREF cr)
+ 
+ #endif
+ 
+-inline IsOpaque(BYTE bAlphaLevel)
++inline BOOL IsOpaque(BYTE bAlphaLevel)
+ {
+     return bAlphaLevel >= 250;
+ }
+ 
+-inline IsTransparent(BYTE bAlphaLevel)
++inline BOOL IsTransparent(BYTE bAlphaLevel)
+ {
+     return bAlphaLevel <= 5;
+ }
+diff --git a/public/sdk/inc/linkdata.hxx b/public/sdk/inc/linkdata.hxx
+index 0a0dc79895b06d2a86d50b0f74453c34a6b2eaf0..5e7a7fccd37faaa47215004f3a186a286cd10bdb 100644
+--- a/public/sdk/inc/linkdata.hxx
++++ b/public/sdk/inc/linkdata.hxx
+@@ -64,9 +64,9 @@ typedef struct CVolumeSecret
+ 
+     inline CVolumeSecret();
+ 
+-    inline operator == (const CVolumeSecret & other) const;
++    inline BOOL operator == (const CVolumeSecret & other) const;
+ 
+-    inline operator != (const CVolumeSecret & other) const;
++    inline BOOL operator != (const CVolumeSecret & other) const;
+ 
+     inline void Stringize(TCHAR * &rptsz) const;
+ 
+@@ -122,8 +122,8 @@ public:
+ 
+     inline CObjId( FOI_ENUM foie, const FILE_OBJECTID_INFORMATION & foi );
+ 
+-    inline operator == (const CObjId & other) const;
+-    inline operator != (const CObjId & other) const;
++    inline BOOL operator == (const CObjId & other) const;
++    inline BOOL operator != (const CObjId & other) const;
+ 
+     inline CObjId& operator = (const CObjId &objid );
+ 
+@@ -195,13 +195,13 @@ CObjId::CObjId( FOI_ENUM foie, const FILE_OBJECTID_INFORMATION & foi )
+         sizeof(_object) );
+ }
+ 
+-inline
++inline BOOL
+ CObjId::operator == (const CObjId & other) const
+ {
+     return(memcmp(&_object, &other._object, sizeof(_object)) == 0);
+ }
+ 
+-inline
++inline BOOL
+ CObjId::operator != (const CObjId & other) const
+ {
+     return(memcmp(&_object, &other._object, sizeof(_object)) != 0);
+@@ -271,9 +271,9 @@ public:
+     inline DWORD Size() const;
+     inline DWORD SerializeRaw( BYTE *pb ) const;
+ 
+-    inline operator == (const CVolumeId & Other) const;
++    inline BOOL operator == (const CVolumeId & Other) const;
+ 
+-    inline operator != (const CVolumeId & Other) const;
++    inline BOOL operator != (const CVolumeId & Other) const;
+ 
+     inline CVolumeId& operator = (const CVolumeId &Other);
+ 
+@@ -416,11 +416,11 @@ typedef struct CMachineId
+ 
+     inline HRESULT InitFromPath(const TCHAR * ptszPath, HANDLE hFile);
+ 
+-    inline operator == (const CMachineId &other) const;
++    inline BOOL operator == (const CMachineId &other) const;
+ 
+-    inline operator > (const CMachineId &other) const;
++    inline BOOL operator > (const CMachineId &other) const;
+ 
+-    inline operator != (const CMachineId &other) const;
++    inline BOOL operator != (const CMachineId &other) const;
+ 
+     inline void Stringize(TCHAR * &rptsz) const;
+     inline void StringizeAsGuid(TCHAR * &rptsz) const;
+@@ -534,12 +534,12 @@ CMachineId::Normalize()
+     }
+ }
+ 
+-inline CMachineId::operator == (const CMachineId &other) const
++inline BOOL CMachineId::operator == (const CMachineId &other) const
+ {
+     return( 0 == memcmp( &_szMachine, &other._szMachine, sizeof(_szMachine) ) );
+ }
+ 
+-inline CMachineId::operator > (const CMachineId &other) const
++inline BOOL CMachineId::operator > (const CMachineId &other) const
+ {
+     if(strncmp(_szMachine, (LPCSTR)&other, sizeof(*this)) > 0)
+     {
+@@ -548,7 +548,7 @@ inline CMachineId::operator > (const CMachineId &other) const
+     return FALSE;
+ }
+ 
+-inline CMachineId::operator != (const CMachineId &other) const
++inline BOOL CMachineId::operator != (const CMachineId &other) const
+ {
+     return !(other == *this);
+ }
+@@ -633,8 +633,8 @@ typedef struct CDomainRelativeObjId     // droid
+     inline DWORD Size() const;
+     inline DWORD SerializeRaw( BYTE *pb ) const;
+ 
+-    inline operator == (const CDomainRelativeObjId & Other) const;
+-    inline operator != (const CDomainRelativeObjId & Other) const;
++    inline BOOL operator == (const CDomainRelativeObjId & Other) const;
++    inline BOOL operator != (const CDomainRelativeObjId & Other) const;
+ 
+     inline CDomainRelativeObjId& operator = (const CDomainRelativeObjId & Other);
+ 
+diff --git a/shell/inc/droptgt.cpp b/shell/inc/droptgt.cpp
+index 30a7e4b72381c826d188754add9856a193561e03..e08107f853ffa4465052557afe5c90de763c7e26 100644
+--- a/shell/inc/droptgt.cpp
++++ b/shell/inc/droptgt.cpp
+@@ -1,4 +1,4 @@
+-#include "droptgt.h"
++#include "droptgt_inc.h"
+ 
+ #define TF_DRAGDROP TF_BAND
+ 
+diff --git a/shell/inc/droptgt.h b/shell/inc/droptgt.h
+index b101dd83ca7133bb91edb5b0f36a9f3cddbea0bf..8e0aa85445de85dbb917bd910d331b969f83e5ad 100644
+--- a/shell/inc/droptgt.h
++++ b/shell/inc/droptgt.h
+@@ -40,7 +40,7 @@ public:
+ 
+     friend IDropTarget* DropTargetWrap_CreateInstance(IDropTarget* pdtPrimary, 
+                                            IDropTarget* pdtSecondary,
+-                                           HWND hwnd, IDropTarget* pdt3 = NULL);
++                                           HWND hwnd, IDropTarget* pdt3);
+ protected:
+     CDelegateDropTarget();
+     virtual ~CDelegateDropTarget();

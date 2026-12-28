@@ -1,1 +1,0 @@
-/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT/windows/richedit/re30/riched20.dll_{9e51d814-4bef-453c-b346-d227c67dfa23}.sld

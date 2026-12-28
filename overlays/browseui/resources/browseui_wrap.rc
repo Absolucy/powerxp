@@ -1,0 +1,6 @@
+#define SXS_ASSEMBLY_VERSION "5.1.0.0"
+#define SXS_ASSEMBLY_NAME "Microsoft.Windows.Shell.browseui"
+#include <shlobj.h>
+#include <shlobjp.h>
+#include "browseui.rc"
+123 24 "browseui.manifest"

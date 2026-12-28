@@ -1,0 +1,17 @@
+Accept the SAX document locator so parsing into MXXMLWriter does not abort with E_NOTIMPL.
+
+diff --git a/@reactos/dll/win32/msxml3/mxwriter.c b/@reactos/dll/win32/msxml3/mxwriter.c
+index d46a3bc41b14b2b1341c04ffef33882202ecb406..f6556ed18645d4fc381664016f494ea2835c4709 100644
+--- a/@reactos/dll/win32/msxml3/mxwriter.c
++++ b/@reactos/dll/win32/msxml3/mxwriter.c
+@@ -1200,8 +1200,8 @@ static HRESULT WINAPI SAXContentHandler_putDocumentLocator(
+     ISAXLocator *locator)
+ {
+     mxwriter *This = impl_from_ISAXContentHandler( iface );
+-    FIXME("(%p)->(%p)\n", This, locator);
+-    return E_NOTIMPL;
++    TRACE("(%p)->(%p)\n", This, locator);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI SAXContentHandler_startDocument(ISAXContentHandler *iface)

@@ -1,0 +1,433 @@
+diff --git a/shell/shell32/assocarray.cpp b/shell/shell32/assocarray.cpp
+index 1409a72d3cee64d496f5cbef6f4acdd17b93a417..e13dc3ee89c61dc86e159b4f80491fec5f379790 100644
+--- a/shell/shell32/assocarray.cpp
++++ b/shell/shell32/assocarray.cpp
+@@ -560,7 +560,7 @@ static const AQXLATE s_rgaqxStrings[] =
+ {
+     MAKEAQX(ASSOCSTR_COMMAND, AQVS_COMMAND, NULL),
+     MAKEAQX(ASSOCSTR_EXECUTABLE, AQVS_APPLICATION_PATH, NULL),
+-    MAKEAQX(ASSOCSTR_FRIENDLYDOCNAME, AQS_FRIENDLYTYPENAME, , NULL),   //  friendly name of the document type
++    MAKEAQX(ASSOCSTR_FRIENDLYDOCNAME, AQS_FRIENDLYTYPENAME, NULL),   //  friendly name of the document type
+     MAKEAQX(ASSOCSTR_FRIENDLYAPPNAME, AQVS_APPLICATION_FRIENDLYNAME, NULL),
+     MAKEAQX(ASSOCSTR_NOOPEN, AQNS_NAMED_MUI_STRING, L"NoOpen"),
+     MAKEAQX(ASSOCSTR_SHELLNEWVALUE, (ASSOCQUERY)0, NULL),
+diff --git a/shell/shell32/atldisp.h b/shell/shell32/atldisp.h
+index 871ae8eec1e8d1883e4c586503d9a3127248f543..9649e4be9009fd241989e7d4e037c61034b13e7b 100644
+--- a/shell/shell32/atldisp.h
++++ b/shell/shell32/atldisp.h
+@@ -47,14 +47,14 @@ protected:
+ 
+ 
+ template <class T, const GUID* pclsid, const IID* piid, const GUID* plibid, WORD wMajor, WORD wMinor, class tihclass>
+-CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::CShell32AtlIDispatch()
++CShell32AtlIDispatch<T, pclsid, piid, plibid, wMajor, wMinor, tihclass>::CShell32AtlIDispatch()
+ {
+     // This allocator should have zero inited the memory, so assert the member variables are empty.
+     ASSERT(!_pClassTypeInfo);
+ }
+ 
+ template <class T, const GUID* pclsid, const IID* piid, const GUID* plibid, WORD wMajor, WORD wMinor, class tihclass>
+-CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::~CShell32AtlIDispatch()
++CShell32AtlIDispatch<T, pclsid, piid, plibid, wMajor, wMinor, tihclass>::~CShell32AtlIDispatch()
+ {
+     if (_pClassTypeInfo)
+         _pClassTypeInfo->Release();
+@@ -65,7 +65,7 @@ CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::~CShell32AtlIDisp
+ 
+ // *** IProvideClassInfo ***
+ template <class T, const GUID* pclsid, const IID* piid, const GUID* plibid, WORD wMajor, WORD wMinor, class tihclass>
+-HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::GetClassInfo(ITypeInfo ** ppTI)
++HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, wMajor, wMinor, tihclass>::GetClassInfo(ITypeInfo ** ppTI)
+ {
+     if (!_pClassTypeInfo) 
+         GetTypeInfoFromLibId(LANGIDFROMLCID(g_lcidLocale), LIBID_Shell32, 1, 0, *pclsid, &_pClassTypeInfo);
+@@ -84,7 +84,7 @@ HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::GetClassI
+ 
+ // *** IDispatch ***
+ template <class T, const GUID* pclsid, const IID* piid, const GUID* plibid, WORD wMajor, WORD wMinor, class tihclass>
+-HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::GetTypeInfo(UINT itinfo, LCID lcid, ITypeInfo** ppITypeInfo)
++HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, wMajor, wMinor, tihclass>::GetTypeInfo(UINT itinfo, LCID lcid, ITypeInfo** ppITypeInfo)
+ {
+     HRESULT hr = S_OK;
+ 
+@@ -123,7 +123,7 @@ HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::GetTypeIn
+ 
+ 
+ template <class T, const GUID* pclsid, const IID* piid, const GUID* plibid, WORD wMajor, WORD wMinor, class tihclass>
+-HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::GetIDsOfNames(REFIID // riid
++HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, wMajor, wMinor, tihclass>::GetIDsOfNames(REFIID // riid
+     , LPOLESTR* rgszNames, UINT cNames, LCID lcid, DISPID* rgdispid)
+ {
+     ITypeInfo* pInfo;
+@@ -139,7 +139,7 @@ HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::GetIDsOfN
+ }
+ 
+ template <class T, const GUID* pclsid, const IID* piid, const GUID* plibid, WORD wMajor, WORD wMinor, class tihclass>
+-HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::Invoke(DISPID dispidMember, REFIID riid, LCID lcid, WORD wFlags, DISPPARAMS * pdispparams, VARIANT * pvarResult, EXCEPINFO * pexcepinfo, UINT * puArgErr)
++HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, wMajor, wMinor, tihclass>::Invoke(DISPID dispidMember, REFIID riid, LCID lcid, WORD wFlags, DISPPARAMS * pdispparams, VARIANT * pvarResult, EXCEPINFO * pexcepinfo, UINT * puArgErr)
+ {
+     HRESULT hr = E_FAIL;
+     DISPPARAMS dispparams = {0};
+@@ -176,7 +176,7 @@ HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::Invoke(DI
+                         OLEMISC_CANTLINKINSIDE | OLEMISC_INSIDEOUT)
+ 
+ template <class T, const GUID* pclsid, const IID* piid, const GUID* plibid, WORD wMajor, WORD wMinor, class tihclass>
+-HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::GetMiscStatus(DWORD dwAspect, DWORD *pdwStatus)
++HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, wMajor, wMinor, tihclass>::GetMiscStatus(DWORD dwAspect, DWORD *pdwStatus)
+ {
+     *pdwStatus = DW_MISC_STATUS;
+     return S_OK;
+@@ -184,7 +184,7 @@ HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::GetMiscSt
+ 
+ 
+ template <class T, const GUID* pclsid, const IID* piid, const GUID* plibid, WORD wMajor, WORD wMinor, class tihclass>
+-HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::DoVerbUIActivate(LPCRECT prcPosRect, HWND hwndParent, HWND hwnd)
++HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, wMajor, wMinor, tihclass>::DoVerbUIActivate(LPCRECT prcPosRect, HWND hwndParent, HWND hwnd)
+ {
+     HRESULT hr = IOleObjectImpl<T>::DoVerbUIActivate(prcPosRect, hwndParent);
+     
+@@ -196,7 +196,7 @@ HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::DoVerbUIA
+ 
+ 
+ template <class T, const GUID* pclsid, const IID* piid, const GUID* plibid, WORD wMajor, WORD wMinor, class tihclass>
+-HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, 1, 0, tihclass>::TranslateAcceleratorPriv(T * pThis, MSG *pMsg, IOleClientSite * pocs)
++HRESULT CShell32AtlIDispatch<T, pclsid, piid, plibid, wMajor, wMinor, tihclass>::TranslateAcceleratorPriv(T * pThis, MSG *pMsg, IOleClientSite * pocs)
+ {
+     HRESULT hr = S_FALSE;
+ 
+diff --git a/shell/shell32/colhndlr.cpp b/shell/shell32/colhndlr.cpp
+index 9df005a855fc6a6d340a9b08de07a294ec097bb1..c7e32bc0b3126d7ed15578b76828a759c5829d19 100644
+--- a/shell/shell32/colhndlr.cpp
++++ b/shell/shell32/colhndlr.cpp
+@@ -240,7 +240,8 @@ STDMETHODIMP CPropStgColumns::GetItemData(LPCSHCOLUMNID pscid, LPCSHCOLUMNDATA p
+     VariantInit(pvarData);
+ 
+     // is this even a property we support?
+-    for (int iProp = 0; iProp < _iCount; iProp++)
++    int iProp;
++    for (iProp = 0; iProp < _iCount; iProp++)
+     {
+         if (IsEqualSCID(*_rgColumns[iProp].pscid, *pscid))
+         {
+diff --git a/shell/shell32/cpduihlp.h b/shell/shell32/cpduihlp.h
+index 6410689f8037a986926b882ca95ee71e0d11b329..156121db0f542d6fddce967cafbf6badf5652b51 100644
+--- a/shell/shell32/cpduihlp.h
++++ b/shell/shell32/cpduihlp.h
+@@ -111,7 +111,7 @@ class CDuiValuePtr
+                return &m_pv; 
+             }
+ 
+-        operator !() const
++        bool operator !() const
+             { return NULL == m_pv; }
+ 
+         bool IsNULL(void) const
+diff --git a/shell/shell32/exedrop.cpp b/shell/shell32/exedrop.cpp
+index fe8009a94cd1169ab764582350e67991970b714c..75141cdf03dba06ab873edb18c094e8c8ec789c6 100644
+--- a/shell/shell32/exedrop.cpp
++++ b/shell/shell32/exedrop.cpp
+@@ -231,7 +231,8 @@ STDMETHODIMP CExeDropTarget::Drop(IDataObject *pdtobj, DWORD grfKeyState, POINTL
+                 int cchParam = ei.lpParameters ? lstrlen(ei.lpParameters) + 1 : 0;
+                 BOOL fLFNAware = App_IsLFNAware(_szFile);
+                 
+-                for (UINT i = 0; DragQueryFile((HDROP)medium.hGlobal, i, szPath, ARRAYSIZE(szPath)); i++)
++                UINT i;
++    for (i = 0; DragQueryFile((HDROP)medium.hGlobal, i, szPath, ARRAYSIZE(szPath)); i++)
+                 {
+                     if (fLFNAware)
+                         PathQuoteSpaces(szPath);
+diff --git a/shell/shell32/folderthumb.cpp b/shell/shell32/folderthumb.cpp
+index 9b21c385e414bca4f4448c78712ba3189bf1b57d..b46bde6f6ccd0b5bedcbd768bb45bc8ef9842f50 100644
+--- a/shell/shell32/folderthumb.cpp
++++ b/shell/shell32/folderthumb.cpp
+@@ -1202,7 +1202,8 @@ HRESULT CFolderExtractImage::_FindMiniPreviews(LPITEMIDLIST apidlPreviews[], BOO
+                 FILETIME ft;
+                 if (SUCCEEDED(GetDateProperty(_psf, pidl, &SCID_WRITETIME, &ft)))
+                 {
+-                    for (int i = 0; i < uNumPreviewsSoFar; i++)
++                    int i;
++    for (i = 0; i < uNumPreviewsSoFar; i++)
+                     {
+                         if (CompareFileTime(&aFileTimes[i], &ft) < 0)
+                         {
+diff --git a/shell/shell32/hwshlexc.cpp b/shell/shell32/hwshlexc.cpp
+index 35d02c5844cd560a780e120cbce901daf461ba40..1814a6211e733a08af5578f5f60c1dd976f9b044 100644
+--- a/shell/shell32/hwshlexc.cpp
++++ b/shell/shell32/hwshlexc.cpp
+@@ -278,7 +278,8 @@ HRESULT CoUnmarshalFromCmdLine(LPCTSTR pszCmdLine, REFIID riid, void **ppv)
+         pszCmdLine += lstrlen(TEXT("/DataObject:"));
+ 
+         char buf[255]; // big enough for standard marshall buffer (which is 68 bytes)
+-        for (ULONG cb = 0; *pszCmdLine && (cb < sizeof(buf)); cb++)
++        ULONG cb;
++    for (cb = 0; *pszCmdLine && (cb < sizeof(buf)); cb++)
+         {
+             buf[cb] = (*pszCmdLine - 'A') + ((*(pszCmdLine + 1) - 'A') << 4);
+             if (*(pszCmdLine + 1))
+diff --git a/shell/shell32/mergfldr.cpp b/shell/shell32/mergfldr.cpp
+index beca2ccbc0de6f9db061b73ddba8fa690a5bfd01..f79f314c6f350fbb9900aceb360e8ccfd6599e59 100644
+--- a/shell/shell32/mergfldr.cpp
++++ b/shell/shell32/mergfldr.cpp
+@@ -1804,7 +1804,8 @@ STDMETHODIMP CMergedFolder::GetUIObjectOf(HWND hwnd, UINT cidl, LPCITEMIDLIST *a
+             UINT cidlItems = 0;
+             IShellFolder *psf, *psfKeep; // not ref counted
+             LPITEMIDLIST pidlItem;
+-            for (UINT i = 0; i < cidl; i++)
++            UINT i;
++    for (i = 0; i < cidl; i++)
+             {
+                 if (SUCCEEDED(_NamespaceForItem(apidl[i], ASFF_DEFNAMESPACE_UIOBJ, ASFF_DEFNAMESPACE_UIOBJ, &psf, &pidlItem, NULL)))
+                 {
+@@ -3567,7 +3568,8 @@ HRESULT CMergedFolder::_GetContextMenu(HWND hwnd, UINT cidl, LPCITEMIDLIST *apid
+         {
+             IShellFolder *psf, *psfCommon, *psfUser;  // not ref counted
+             LPITEMIDLIST pidl;
+-            for (UINT i = 0; i < cidl; i++)
++            UINT i;
++    for (i = 0; i < cidl; i++)
+             {
+                 if (SUCCEEDED(_NamespaceForItem(apidl[i], ASFF_COMMON, ASFF_COMMON, &psf, &pidl, NULL, TRUE)))
+                 {
+@@ -4430,7 +4432,8 @@ HRESULT CMergedFldrDropTarget::_FindTargetNamespace(CMergedFldrNamespace *pnsToM
+ 
+     // if the source of the drag drop is in one of our name spaces
+     // we prefer that as the target name space
+-    for (CMergedFolder*pmf = this->_pmf; pmf && (NULL == *ppnsDstRoot); pmf = pmf->_Parent())
++    CMergedFolder* pmf;
++    for (pmf = this->_pmf; pmf && (NULL == *ppnsDstRoot); pmf = pmf->_Parent())
+     {
+         pmf->_FindNamespace(pnsToMatch->FolderAttrib(), pnsToMatch->FolderAttrib(), &pnsToMatch->GetGUID(), ppnsMatched);
+ 
+@@ -4857,7 +4860,8 @@ HRESULT CMergedFldrContextMenu::_Initialize(CMergedFolder *pmf, UINT cidl, LPCIT
+     if (apidlNew)
+     {
+         hr = S_OK;
+-        for (UINT i = 0; SUCCEEDED(hr) && i < cidl; i++)
++        UINT i;
++        for (i = 0; SUCCEEDED(hr) && i < cidl; i++)
+         {
+             hr = SHILClone(apidl[i], &(apidlNew[i]));
+         }
+@@ -5305,7 +5309,8 @@ HRESULT CMergedCategorizer::GetCategory(UINT cidl, LPCITEMIDLIST *apidl, DWORD *
+ 
+     if (_pmf)
+     {
+-        for (UINT i = 0; i < cidl; i++)
++        UINT i;
++    for (i = 0; i < cidl; i++)
+         {
+             rgCategoryIds[i] = -1;
+             CMergedFldrNamespace *pns;
+diff --git a/shell/shell32/prnfldr.cpp b/shell/shell32/prnfldr.cpp
+index eae8f9e98b6b6bde5d3ad639674f0835038b4e03..189422706a41cd20688181b94b0c51eb51307573 100644
+--- a/shell/shell32/prnfldr.cpp
++++ b/shell/shell32/prnfldr.cpp
+@@ -3969,7 +3969,8 @@ STDMETHODIMP CPrintersData::GetData(FORMATETC *pformatetcIn, STGMEDIUM *pmedium)
+         UINT cbRequired = sizeof(DROPFILES) + sizeof(TCHAR); // dbl null terminated
+         LPIDA pida = DataObj_GetHIDA(this, &medium);
+ 
+-        for (UINT i = 0; i < pida->cidl; i++)
++        UINT i;
++    for (i = 0; i < pida->cidl; i++)
+         {
+             LPIDPRINTER pidp = (LPIDPRINTER)IDA_GetIDListPtr(pida, i);
+             cbRequired += ualstrlen(pidp->cName) * sizeof(pidp->cName[0]) + sizeof(pidp->cName[0]);
+@@ -5361,7 +5362,8 @@ HRESULT CPrinterFolder::SplitSelection(IDataObject *pdo,
+             UINT uPrinters = 0, uLinks = 0, uAddPrn = 0;
+ 
+             // walk through the PIDLs array to count the number of PIDLs of each type
+-            for (UINT i = 0; i < pida->cidl; i++)
++            UINT i;
++    for (i = 0; i < pida->cidl; i++)
+             {
+                 pidl = (LPCITEMIDLIST)IDA_GetIDListPtr(pida, i);
+                 pidlType = _IDListType(pidl);
+diff --git a/shell/shell32/prnfldr.h b/shell/shell32/prnfldr.h
+index 1e2ab66aa1ffb20c6a7977514b040d559f85d91c..9b55adeff17386b4c025d423182aa71d06a2a8c0 100644
+--- a/shell/shell32/prnfldr.h
++++ b/shell/shell32/prnfldr.h
+@@ -196,7 +196,7 @@ private:
+     static LPCTSTR GetStatusString(PFOLDER_PRINTER_DATA pData, LPTSTR pBuff, UINT uSize);
+     static INT GetCompareDisplayName(LPCTSTR pName1, LPCTSTR pName2);
+     INT CompareData(LPCIDPRINTER pidp1, LPCIDPRINTER pidp2, LPARAM iCol);
+-    static ReduceToLikeKinds(UINT *pcidl, LPCITEMIDLIST **papidl, BOOL fPrintObjects);
++    static BOOL ReduceToLikeKinds(UINT *pcidl, LPCITEMIDLIST **papidl, BOOL fPrintObjects);
+     DWORD SpoolerVersion();
+     void CheckToRegisterNotify();
+     void CheckToRefresh();
+diff --git a/shell/shell32/prop.cpp b/shell/shell32/prop.cpp
+index 3dfbdf40da461fbc9d4af4661da8e8f1e014222b..98e2bf560c59f1b73cbf8f93920f44b48d2d557b 100644
+--- a/shell/shell32/prop.cpp
++++ b/shell/shell32/prop.cpp
+@@ -1194,7 +1194,8 @@ STDAPI _UniversalizeSet(IPropertyStorage* pstg, IN OUT UINT* puCodePage, PROPID
+                 
+                 if (SUCCEEDED(hr) && cFetched > 0)
+                 {
+-                    for (ULONG i = 0; i < cFetched; i++)
++                    ULONG i;
++                    for (i = 0; i < cFetched; i++)
+                     {
+                         rgpspec[i].ulKind = PRSPEC_PROPID;
+                         rgpspec[i].propid = rgstat[i].propid;
+diff --git a/shell/shell32/regfldr.cpp b/shell/shell32/regfldr.cpp
+index 9eb8dee617813e53cbb6402c5bd16b94dd5868e0..40893cf5ff79a3566bcf9036db61610f2260c369 100644
+--- a/shell/shell32/regfldr.cpp
++++ b/shell/shell32/regfldr.cpp
+@@ -641,11 +641,9 @@ UNALIGNED CLSID& CRegFolder::_GetPIDLRCLSID(LPCIDLREGITEM pidlr)
+         return pdeidl->clsidShellFolder;
+     }
+ 
+-    return (pidlr->idri.bFlags != _bFlagsLegacy) ?
+-        // return the new padded clsid
+-        ((UNALIGNED CLSID&)((LPIDREGITEMEX)&(pidlr->idri))->rgbPadding[_cbPadding]) :
+-        // return the old non-padded clsid
+-        (pidlr->idri.clsid);
++    if (pidlr->idri.bFlags != _bFlagsLegacy)
++        return ((UNALIGNED CLSID&)((LPIDREGITEMEX)&(pidlr->idri))->rgbPadding[_cbPadding]);
++    return const_cast<UNALIGNED CLSID&>(pidlr->idri.clsid);
+ }
+ 
+ // This fct is called only for IDREGITEMs created within this file.  It is not
+@@ -691,7 +689,8 @@ int CRegFolder::_ReqItemIndex(LPCIDLREGITEM pidlr)
+ {
+     const CLSID clsid = _GetPIDLRCLSID(pidlr);    // alignment
+ 
+-    for (int i = _nRequiredItems - 1; i >= 0; i--)
++    int i;
++    for (i = _nRequiredItems - 1; i >= 0; i--)
+     {
+         if (IsEqualGUID(clsid, *_aReqItems[i].pclsid))
+         {
+@@ -1539,7 +1538,8 @@ void CRegFolder::_Delete(HWND hwnd, UINT uFlags, IDataObject *pdtobj)
+         LPCITEMIDLIST *ppidlFS = NULL;
+ 
+         // calc number of regitems and index of first
+-        for (UINT i = 0; i < pida->cidl; i++)
++        UINT i;
++    for (i = 0; i < pida->cidl; i++)
+         {
+             LPCITEMIDLIST pidl = IDA_GetIDListPtr(pida, i);
+             LPCIDLREGITEM pidlr = _IsReg(pidl);
+diff --git a/shell/shell32/regtreeitems.cpp b/shell/shell32/regtreeitems.cpp
+index ad750dfd7c877b82269411127054e3924ba14f91..0a4f46420d432e0f70912b2510609a9ee8f3f8e5 100644
+--- a/shell/shell32/regtreeitems.cpp
++++ b/shell/shell32/regtreeitems.cpp
+@@ -143,7 +143,7 @@ public:
+                 IThemeStyle * pThemeColorNew;
+                 IThemeSize * pThemeSizeNew;
+ 
+-                hr = pThemeManager->GetSpecialScheme((bCheck ? SZ_SSDEFAULVISUALSTYLEON : SZ_SSDEFAULVISUALSTYLEOFF), &pThemeSchemeNew, &pThemeColorNew, &pThemeSizeNew);
++                hr = pThemeManager->GetSpecialScheme((BSTR)(bCheck ? SZ_SSDEFAULVISUALSTYLEON : SZ_SSDEFAULVISUALSTYLEOFF), &pThemeSchemeNew, &pThemeColorNew, &pThemeSizeNew);
+                 if (SUCCEEDED(hr))
+                 {
+                     hr = pThemeColorNew->put_SelectedSize(pThemeSizeNew);
+diff --git a/shell/shell32/rundlg.cpp b/shell/shell32/rundlg.cpp
+index d8f7fe55b03bebbd0cd0c46d32164e04b7e7f25b..6b2ef5e88fbf80ecff7018376d85994415c710fe 100644
+--- a/shell/shell32/rundlg.cpp
++++ b/shell/shell32/rundlg.cpp
+@@ -25,6 +25,7 @@ void ExchangeWindowPos(HWND hwnd0, HWND hwnd1);
+ #define WM_SETUPAUTOCOMPLETE (WM_APP)
+ 
+ // implements the Dialog that can navigate through the Shell Name Space and ShellExec() commands.
++DWORD CALLBACK CheckRunInSeparateThreadProc(void *pv);
+ class CRunDlg : public IDropTarget
+ {
+ public:
+@@ -53,7 +54,7 @@ private:
+ 
+     friend DWORD CALLBACK CheckRunInSeparateThreadProc(void *pv);
+     friend BOOL_PTR CALLBACK RunDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam);
+-    friend WINAPI RunFileDlg(HWND hwndParent, HICON hIcon, LPCTSTR pszWorkingDir, LPCTSTR pszTitle,
++    friend int WINAPI RunFileDlg(HWND hwndParent, HICON hIcon, LPCTSTR pszWorkingDir, LPCTSTR pszTitle,
+         LPCTSTR pszPrompt, DWORD dwFlags);
+ 
+     LONG            m_cRef;
+diff --git a/shell/shell32/scnotify.cpp b/shell/shell32/scnotify.cpp
+index 5fa604ee80accce35a5ceca2ada08990bc6f69e1..d4bacaa24e5d221421aaabd218df93edde7e5130 100644
+--- a/shell/shell32/scnotify.cpp
++++ b/shell/shell32/scnotify.cpp
+@@ -207,7 +207,7 @@ BOOL CAnyAlias::IsSpecial(int csidlReal, int csidlAlias)
+     return (_fSpecial && csidlReal == _csidlReal && csidlAlias == _csidlAlias);
+ }
+ 
+-CAnyAlias::_CustomTranslate()
++BOOL CAnyAlias::_CustomTranslate()
+ {
+     if (!_fCheckedCustom)
+     {
+diff --git a/shell/shell32/shlobjs.cpp b/shell/shell32/shlobjs.cpp
+index 289e34932197914aaddd5fa56372b2d1b0cb472c..18daddc956edc8926c0f837ae9b471ba7052507c 100644
+--- a/shell/shell32/shlobjs.cpp
++++ b/shell/shell32/shlobjs.cpp
+@@ -116,7 +116,8 @@ void CDKA::_AddEnumKeys(HKEY hk)
+     for (int i = 0; RegEnumKey(hk, i, dkai.sz, ARRAYSIZE(dkai.sz)) == ERROR_SUCCESS; i++)
+     {
+         // Check if the key is already in the list.
+-        for (int idsa = 0; idsa < GetItemCount(); idsa++)
++        int idsa;
++    for (idsa = 0; idsa < GetItemCount(); idsa++)
+         {
+             PDKAITEM pdkai = GetItemPtr(idsa);
+             if (lstrcmpi(dkai.sz, pdkai->sz)==0)
+diff --git a/shell/shell32/startpin.cpp b/shell/shell32/startpin.cpp
+index 4b49ef141643622fa974ea1e1842d1f4d6955bad..557d257becdb1d6d179658625c83e8a384a7a2e9 100644
+--- a/shell/shell32/startpin.cpp
++++ b/shell/shell32/startpin.cpp
+@@ -1042,7 +1042,8 @@ HRESULT CPinList::Save(CStartMenuPin *psmpin)
+ 
+     COMPILETIME_ASSERT(ARRAYSIZE(c_rgcsidlRelative) == ARRAYSIZE(wi.rgpidl));
+ 
+-    for (int i = 0; i < ARRAYSIZE(c_rgcsidlRelative); i++)
++    int i;
++    for (i = 0; i < ARRAYSIZE(c_rgcsidlRelative); i++)
+     {
+         SHGetSpecialFolderLocation(NULL, c_rgcsidlRelative[i], &wi.rgpidl[i]);
+     }
+diff --git a/shell/shell32/stgfldr.cpp b/shell/shell32/stgfldr.cpp
+index ab2e908b3e1ba56ebd777b2ba90914c58a7da3e7..307bed15a13a83a1d4854fa49f9cd04fa043bbf5 100644
+--- a/shell/shell32/stgfldr.cpp
++++ b/shell/shell32/stgfldr.cpp
+@@ -1500,7 +1500,8 @@ HRESULT CStgEnum::Next(ULONG celt, LPITEMIDLIST *rgelt, ULONG *pceltFetched)
+ 
+     // now return items, if all is good and we have stuff to pass back.
+     
+-    for (UINT cItems = 0; (cItems != celt) && SUCCEEDED(hr) && (hr != S_FALSE) ; )
++    UINT cItems;
++    for (cItems = 0; (cItems != celt) && SUCCEEDED(hr) && (hr != S_FALSE) ; )
+     {
+         STATSTG statstg = { 0 };
+         hr = _pEnum->Next(1, &statstg, NULL);
+diff --git a/shell/shell32/tracker.cpp b/shell/shell32/tracker.cpp
+index e98b96211f19fe83693c0de5d4d68f291824d081..c7c8827238de5cde8fc2a75de66e02e1a74e2a12 100644
+--- a/shell/shell32/tracker.cpp
++++ b/shell/shell32/tracker.cpp
+@@ -12,25 +12,25 @@
+ // NTRAID95363-2000-03-19:  These four inlines are copied from private\net\svcdlls\trksvcs\common\trklib.hxx
+ // They should be moved to linkdata.hxx
+ 
+-inline
++inline BOOL
+ CDomainRelativeObjId::operator == (const CDomainRelativeObjId &Other) const
+ {
+     return(_volume == Other._volume && _object == Other._object);
+ }
+ 
+-inline
++inline BOOL
+ CDomainRelativeObjId::operator != (const CDomainRelativeObjId &Other) const
+ {
+     return !(*this == Other);
+ }
+ 
+-inline
++inline BOOL
+ CVolumeId:: operator == (const CVolumeId & Other) const
+ {
+     return(0 == memcmp(&_volume, &Other._volume, sizeof(_volume)));
+ }
+ 
+-inline
++inline BOOL
+ CVolumeId:: operator != (const CVolumeId & Other) const
+ {
+     return ! (Other == *this);

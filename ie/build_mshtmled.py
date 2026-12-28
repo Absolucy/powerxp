@@ -9,7 +9,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from ie_common import (
+	BUILD_ROOT,
+	stage_component,
+	publish,
 	BASE_DEFINES,
 	C_ONLY_FLAGS,
 	CLANG,
@@ -36,13 +41,12 @@ from ie_common import (
 MOD_DIR = IE_DIR / "mshtmled"
 OBJ_DIR = MOD_DIR / "obj"
 GEN_DIR = MOD_DIR / "gen"
-INC_DIR = MOD_DIR / "inc"
-PATCHED_DIR = MOD_DIR / "patched"
+INC_DIR = GEN_DIR / "inc"
 
 MSHTML_MOD_DIR = IE_DIR / "mshtml"
 MSHTML_OBJ_DIR = MSHTML_MOD_DIR / "obj"
 MSHTML_GEN_DIR = MSHTML_MOD_DIR / "gen"
-MSHTML_INC_DIR = MSHTML_MOD_DIR / "inc"
+MSHTML_INC_DIR = MSHTML_GEN_DIR / "inc"
 
 MSHTML_ROOT = XP_ROOT / "inetcore/mshtml"
 MSHTML_SRC = MSHTML_ROOT / "src"
@@ -101,23 +105,6 @@ MSHTML_DEFINES = [
 	"-D_USRDLL",
 ]
 
-PPC_ATLTHUNK_ASM = """\
-# PowerPC Windows NT ATL WndProc thunk.
-# _stdcallthunk is a valid PPC function descriptor: { .._AtlPpcWndProcThunk, &m_proc }.
-# On entry r2 = &m_proc (m_proc at 0(r2), m_this at 4(r2)); r3 = hWnd (replaced by m_this).
-	.text
-	.globl .._AtlPpcWndProcThunk
-	.align 2
-.._AtlPpcWndProcThunk:
-	lwz 11, 0(2)
-	lwz 3, 4(2)
-	lwz 12, 0(11)
-	lwz 2, 4(11)
-	mtctr 12
-	bctr
-"""
-
-
 def _wine_env() -> dict[str, str]:
 	env = os.environ.copy()
 	env["DISPLAY"] = ""
@@ -154,82 +141,15 @@ def generate_optshold() -> None:
 	write_if_changed(GEN_DIR / "optshold_i.c", '#include "OptsHold_i.c"\n')
 
 
-def stage_headers() -> None:
-	INC_DIR.mkdir(parents=True, exist_ok=True)
-
-	# Patch atlwin.h to support _M_PPC function-descriptor WndProc thunks
-	atlwin = (ATL21_INC / "atlwin.h").read_text(errors="replace")
-	old_err = "#else\n#error Only AMD64, IA64, and X86 supported\n#endif"
-	ppc_block = (
-		"#elif defined(_M_PPC)\n"
-		'extern "C" void _AtlPpcWndProcThunk(void);\n'
-		"struct _stdcallthunk\n"
-		"{\n"
-		"\tDWORD m_code;\n"
-		"\tDWORD m_toc;\n"
-		"\tDWORD m_proc;\n"
-		"\tvoid *m_this;\n"
-		"\tvoid Init(DWORD_PTR proc, void *pThis)\n"
-		"\t{\n"
-		"\t\textern void *_AtlPpcWndProcThunk_code __asm__(\".._AtlPpcWndProcThunk\");\n"
-		"\t\tm_code = (DWORD)(DWORD_PTR)&_AtlPpcWndProcThunk_code;\n"
-		"\t\tm_toc = (DWORD)(DWORD_PTR)&m_proc;\n"
-		"\t\tm_proc = (DWORD)proc;\n"
-		"\t\tm_this = pThis;\n"
-		"\t}\n"
-		"};\n"
-		"#else\n"
-		"#error Only AMD64, IA64, and X86 supported\n"
-		"#endif"
-	)
-	assert old_err in atlwin, "atlwin.h #error marker not found"
-	write_if_changed(INC_DIR / "atlwin.h", atlwin.replace(old_err, ppc_block, 1))
-
-	# Patch ATL21 MSVC6 for-loop scope leaks
-	atlctl = (ATL21_INC / "atlctl.cpp").read_text(errors="replace")
-	old_ac = "    int nCnt = 0;\n    // Get count of unique pages\n    for(int i = 0; pMap[i].pclsidPropPage != NULL; i++)"
-	new_ac = "    int nCnt = 0;\n    int i;\n    // Get count of unique pages\n    for(i = 0; pMap[i].pclsidPropPage != NULL; i++)"
-	assert old_ac in atlctl
-	write_if_changed(INC_DIR / "atlctl.cpp", atlctl.replace(old_ac, new_ac, 1))
-
-	atlwin_cpp = (ATL21_INC / "atlwin.cpp").read_text(errors="replace")
-	old_aw = "// first search for an existing entry\n\n\tfor(int i = 0; i < m_nEntries; i++)"
-	new_aw = "// first search for an existing entry\n\n\tint i;\n\tfor(i = 0; i < m_nEntries; i++)"
-	assert old_aw in atlwin_cpp
-	write_if_changed(INC_DIR / "atlwin.cpp", atlwin_cpp.replace(old_aw, new_aw, 1))
+def stage_headers(sources: Path) -> None:
+	for name in ("atlwin.h", "atlctl.cpp", "atlwin.cpp"):
+		publish(sources / "public/sdk/inc/atl21" / name, INC_DIR / name)
 
 	stage_ci_headers(
 		[EDIT_SRC, EDUTIL_SRC],
 		[GEN_DIR, EDIT_SRC, EDUTIL_SRC, ATL21_INC, MSHTML_GEN_DIR, MSHTML_SRC / "site/include", MSHTML_SRC / "core/include"],
 		INC_DIR,
 	)
-
-
-def stage_patches() -> dict[str, Path]:
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
-	patched: dict[str, Path] = {}
-
-	def _patch(src: Path, reps: list[tuple[str, str]]) -> Path:
-		txt = src.read_text(errors="replace")
-		for old, new in reps:
-			assert old in txt, f"Patch pattern not found in {src.name}: {old!r}"
-			txt = txt.replace(old, new)
-		dst = PATCHED_DIR / src.name
-		write_if_changed(dst, txt)
-		return dst
-
-	patched["ctltrack.cxx"] = _patch(EDIT_SRC / "ctltrack.cxx", [
-		("    for (int iCtrl = 0 ; iCtrl < _aryControlElements.Size() ; iCtrl++)",
-		 "    int iCtrl;\n    for (iCtrl = 0 ; iCtrl < _aryControlElements.Size() ; iCtrl++)"),
-	])
-	patched["dlghelpr.cxx"] = _patch(EDIT_SRC / "dlghelpr.cxx", [
-		("    static fLoaded = FALSE;", "    static BOOL fLoaded = FALSE;"),
-	])
-	patched["edcom.cxx"] = _patch(EDUTIL_SRC / "edcom.cxx", [
-		("    for(int i = 0; i < nNumElem; i++)",
-		 "    int i;\n    for(i = 0; i < nNumElem; i++)"),
-	])
-	return patched
 
 
 def build(jobs: int) -> None:
@@ -239,14 +159,13 @@ def build(jobs: int) -> None:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
 	GEN_DIR.mkdir(parents=True, exist_ok=True)
 	INC_DIR.mkdir(parents=True, exist_ok=True)
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
 
 	generate_optshold()
-	stage_headers()
-	patched = stage_patches()
-
-	asm_path = MOD_DIR / "ppc_atlthunk.s"
-	write_if_changed(asm_path, PPC_ATLTHUNK_ASM)
+	sources = stage_component(BUILD_ROOT, XP_ROOT, "mshtmled")
+	stage_headers(sources)
+	edit = sources / "inetcore/mshtml/src/edit"
+	edutil = sources / "inetcore/mshtml/src/edutil"
+	asm_path = edit / "ppc_atlthunk.s"
 
 	mshtml_inc = [
 		f"-I{INC_DIR}",
@@ -255,7 +174,7 @@ def build(jobs: int) -> None:
 		f"-I{EDIT_SRC}",
 		f"-I{EDUTIL_SRC}",
 		f"-I{MSHTML_INC_DIR}",
-		f"-I{MSHTML_MOD_DIR / 'site_inc'}",
+		f"-I{MSHTML_GEN_DIR / 'site_inc'}",
 		f"-I{MSHTML_GEN_DIR}",
 		f"-I{MSHTML_SRC / 'f3/include'}",
 		f"-I{MSHTML_SRC / 'site/include'}",
@@ -290,6 +209,7 @@ def build(jobs: int) -> None:
 		f"-I{MSHTML_SRC / 'intl/include'}",
 		f"-I{MSHTML_SRC / 'intl/intlcore'}",
 		f"-I{MSHTML_SRC / 'intl/fontlinkcore'}",
+		f"-I{MSHTML_ROOT}",
 		f"-I{MSHTML_ROOT / 'external/inc'}",
 		f"-I{MSHTML_ROOT / 'external/inc/msls'}",
 		f"-I{SH32_DIR / 'inc'}",
@@ -308,7 +228,7 @@ def build(jobs: int) -> None:
 	base_flags = [
 		"--target=powerpcle-pc-windows-msvc",
 		"-mcpu=603", "-mhard-float", "-O2",
-		"-ivfsoverlay", str(MSHTML_MOD_DIR / "vfs_overlay.json"),
+		"-ivfsoverlay", str(MSHTML_GEN_DIR / "vfs_overlay.json"),
 		"-fms-extensions", "-fms-compatibility", "-fms-compatibility-version=13.00",
 		"-fno-builtin", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-ftrivial-auto-var-init=zero",
 		"-ffunction-sections", "-fdata-sections",
@@ -351,13 +271,13 @@ def build(jobs: int) -> None:
 
 	objs: list[Path] = []
 	for name in EDIT_SOURCES:
-		src = patched.get(name, EDIT_SRC / name)
+		src = edit / name if (edit / name).is_file() else EDIT_SRC / name
 		obj = OBJ_DIR / f"edit_{src.stem.lower()}.obj"
 		objs.append(obj)
 		ninja.append(f"build {esc(str(obj))}: cxx {esc(str(src))}")
 
 	for name in EDUTIL_SOURCES:
-		src = patched.get(name, EDUTIL_SRC / name)
+		src = edutil / name if (edutil / name).is_file() else EDUTIL_SRC / name
 		obj = OBJ_DIR / f"edutil_{src.stem.lower()}.obj"
 		objs.append(obj)
 		ninja.append(f"build {esc(str(obj))}: cxx {esc(str(src))}")

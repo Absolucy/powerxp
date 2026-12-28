@@ -13,6 +13,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import prepare_sources
+
 WIN32K_DIR = Path(__file__).resolve().parent
 HARNESS_DIR = WIN32K_DIR.parent
 XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
@@ -195,14 +198,6 @@ def is_stale(outputs: list[Path], inputs: list[Path]) -> bool:
 	return any(p.exists() and p.stat().st_mtime > oldest_out for p in inputs)
 
 
-def replace_once(text: str, old: str, new: str, label: str) -> str:
-	if old not in text:
-		raise RuntimeError(f"Expected snippet not found for {label}: {old!r}")
-	if text.count(old) != 1:
-		raise RuntimeError(f"Snippet matched {text.count(old)} times for {label}: {old!r}")
-	return text.replace(old, new, 1)
-
-
 def write_if_changed(path: Path, text: str) -> None:
 	path.parent.mkdir(parents=True, exist_ok=True)
 	if path.is_symlink():
@@ -211,632 +206,18 @@ def write_if_changed(path: Path, text: str) -> None:
 		path.write_text(text)
 
 
-def symlink_tree(rel: str) -> None:
-	src_root = XP_ROOT / rel
-	if not src_root.exists():
-		return
-	for dirpath, dirnames, filenames in os.walk(src_root):
-		cur_src = Path(dirpath)
-		rel_dir = cur_src.relative_to(XP_ROOT)
-		cur_dst = OVERLAY_DIR / rel_dir
-		cur_dst.mkdir(parents=True, exist_ok=True)
-		dirnames[:] = [d for d in dirnames if d.lower() not in ("obj", "objfre", "objchk")]
-		for fname in filenames:
-			src_file = cur_src / fname
-			dst_file = cur_dst / fname
-			if dst_file.exists() or dst_file.is_symlink():
-				continue
-			dst_file.symlink_to(src_file)
-
-
-def write_overlay(rel: str, transform) -> Path:
-	src_path = XP_ROOT / rel
-	dst_path = OVERLAY_DIR / rel
-	original = src_path.read_text(errors="replace")
-	updated = transform(original)
-	if updated == original:
-		raise RuntimeError(f"Overlay transform made no changes to {rel}")
-	write_if_changed(dst_path, updated)
-	return dst_path
-
-
 def prepare_overlays(clean: bool = False) -> None:
-	if clean and OVERLAY_DIR.exists():
-		shutil.rmtree(OVERLAY_DIR)
-	OVERLAY_DIR.mkdir(parents=True, exist_ok=True)
-	for sub in CORE_SYMLINK_SUBTREES:
-		symlink_tree(sub)
-
-	# 1. windows/core/ntgdi/gre/engine.hxx: select portable IEEE efloat.hxx (amd64) on _PPC_.
-	write_overlay(
-		"windows/core/ntgdi/gre/engine.hxx",
-		lambda t: replace_once(
-			t,
-			"#if defined(_AMD64_)\n#include \"..\\math\\daytona\\amd64\\efloat.hxx\"\n",
-			"#if defined(_AMD64_) || defined(_PPC_)\n#include \"..\\math\\daytona\\amd64\\efloat.hxx\"\n",
-			"engine.hxx PPC efloat.hxx",
-		),
+	scaler = "windows/core/ntgdi/fondrv/tt/scaler"
+	aliases = [
+		("inc/ntdef.h", "../@prepared/public/sdk/inc/ntdef.h"),
+		("inc/ntgdistr.h", "../public/internal/windows/inc/ntgdistr.h"),
+		("inc/winDDIts.h", str(XP_ROOT / "public/internal/termsrv/inc/winddits.h")),
+	]
+	aliases.extend((f"{scaler}/{hdr.name.upper()}", hdr.name) for hdr in sorted((XP_ROOT / scaler).glob("*.h")))
+	prepare_sources(
+		HARNESS_DIR, XP_ROOT, OVERLAY_DIR, CORE_SYMLINK_SUBTREES, aliases, clean,
+		layers=("win32-gdi", "win32k"),
 	)
-
-	# 2. overlay/inc/ntdef.h: enable DECLSPEC_IMPORT on _M_PPC (required for kernel DATA imports like SeExports).
-	ov_inc = OVERLAY_DIR / "inc"
-	ov_inc.mkdir(parents=True, exist_ok=True)
-	ntdef_src = SRC_DIR / "public/sdk/inc/ntdef.h"
-	ntdef_txt = replace_once(
-		ntdef_src.read_text(errors="replace"),
-		"#if (defined(_M_IX86) || defined(_M_IA64) || defined(_M_AMD64)) && !defined(MIDL_PASS)\n#define DECLSPEC_IMPORT __declspec(dllimport)",
-		"#if (defined(_M_IX86) || defined(_M_IA64) || defined(_M_AMD64) || defined(_M_PPC)) && !defined(MIDL_PASS)\n#define DECLSPEC_IMPORT __declspec(dllimport)",
-		"ntdef.h PPC DECLSPEC_IMPORT",
-	)
-	write_if_changed(ov_inc / "ntdef.h", ntdef_txt)
-
-	# 2b. overlay/inc/ntosp.h: forward to out/src ntosp.h and supply PPC Interlocked* + SList + KFLOATING_SAVE.
-	# Map SList functions to ntkrnlmp's exported ExpInterlocked*SList BEFORE #include_next <ntosp.h>
-	# so ntosp.h's inline lookaside list helpers (ExAllocateFromPagedLookasideList etc.) bind to them too.
-	ntosp_wrap = """#ifndef _WIN32K_PPC_NTOSP_WRAP_
-#define _WIN32K_PPC_NTOSP_WRAP_
-#define InterlockedPopEntrySList ExpInterlockedPopEntrySList
-#define InterlockedPushEntrySList ExpInterlockedPushEntrySList
-#define ExInterlockedFlushSList ExpInterlockedFlushSList
-#include_next <ntosp.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-typedef struct _KFLOATING_SAVE {
-	ULONG Dummy;
-} KFLOATING_SAVE, *PKFLOATING_SAVE;
-NTKERNELAPI NTSTATUS NTAPI KeSaveFloatingPointState(OUT PKFLOATING_SAVE FloatSave);
-NTKERNELAPI NTSTATUS NTAPI KeRestoreFloatingPointState(IN PKFLOATING_SAVE FloatSave);
-NTKERNELAPI LONG FASTCALL InterlockedIncrement(IN LONG volatile *Addend);
-NTKERNELAPI LONG FASTCALL InterlockedDecrement(IN LONG volatile *Addend);
-NTKERNELAPI LONG FASTCALL InterlockedExchange(IN OUT LONG volatile *Target, IN LONG Value);
-NTKERNELAPI LONG FASTCALL InterlockedExchangeAdd(IN OUT LONG volatile *Addend, IN LONG Increment);
-NTKERNELAPI LONG FASTCALL InterlockedCompareExchange(IN OUT LONG volatile *Destination, IN LONG ExChange, IN LONG Comperand);
-NTKERNELAPI LONGLONG FASTCALL ExfInterlockedCompareExchange64(IN OUT LONGLONG volatile *Destination, IN PLONGLONG ExChange, IN PLONGLONG Comperand);
-#ifndef InterlockedExchangePointer
-#define InterlockedExchangePointer(Target, Value) ((PVOID)InterlockedExchange((PLONG)(Target), (LONG)(Value)))
-#endif
-#ifndef InterlockedCompareExchangePointer
-#define InterlockedCompareExchangePointer(Destination, ExChange, Comperand) ((PVOID)InterlockedCompareExchange((PLONG)(Destination), (LONG)(ExChange), (LONG)(Comperand)))
-#endif
-#ifndef InterlockedCompareExchange64
-#define InterlockedCompareExchange64(Destination, ExChange, Comperand) ExfInterlockedCompareExchange64(Destination, &(ExChange), &(Comperand))
-#endif
-#ifdef __cplusplus
-}
-#endif
-#endif
-"""
-	write_if_changed(ov_inc / "ntosp.h", ntosp_wrap)
-
-	# Linux case-sensitivity alias for #include <winDDIts.h>
-	winddits_alias = ov_inc / "winDDIts.h"
-	if not winddits_alias.exists() and not winddits_alias.is_symlink():
-		winddits_alias.symlink_to(XP_ROOT / "public/internal/termsrv/inc/winddits.h")
-
-	# 3. overlay/inc/ntgdistr.h: enable portable IEEE EFLOAT_S / EFLOAT_* constants on _PPC_.
-	ntgdistr_src = SRC_DIR / "public/internal/windows/inc/ntgdistr.h"
-	ntgdistr_txt = replace_once(
-		ntgdistr_src.read_text(errors="replace"),
-		"#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432)",
-		"#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432) || defined(_PPC_)",
-		"ntgdistr.h PPC EFLOAT",
-	)
-	write_if_changed(ov_inc / "ntgdistr.h", ntgdistr_txt)
-
-	# 4. Uppercase .H symlinks in tt/scaler for ttfd/tt.h (#include "FSERROR.H", etc.).
-	scaler_dir = OV_CORE / "ntgdi/fondrv/tt/scaler"
-	for hdr in list(scaler_dir.glob("*.h")):
-		up = scaler_dir / hdr.name.upper()
-		if not up.exists() and not up.is_symlink():
-			up.symlink_to(hdr.name)
-
-	# 5. bmfd/fdcvt.c: align pvView parameter type with fd.h (PVOID vs PBYTE).
-	write_overlay(
-		"windows/core/ntgdi/fondrv/bmfd/fdcvt.c",
-		lambda t: replace_once(
-			t,
-			"BOOL bBmfdLoadFont    // forward declaration\n(\nHFF        iFile,\nPBYTE      pvView,\n",
-			"BOOL bBmfdLoadFont    // forward declaration\n(\nHFF        iFile,\nPVOID      pvView,\n",
-			"bmfd/fdcvt.c bBmfdLoadFont",
-		),
-	)
-
-	# 6. gre/ntgdi.c: align pDriverInfo2 parameter type with ntgdi.h (VOID * vs DRIVER_INFO_2W *).
-	write_overlay(
-		"windows/core/ntgdi/gre/ntgdi.c",
-		lambda t: replace_once(
-			replace_once(
-				t,
-				"NtGdiResetDC(\n    HDC             hdc,\n    LPDEVMODEW      pdm,\n    BOOL           *pbBanding,\n    DRIVER_INFO_2W *pDriverInfo2,\n    PVOID           ppUMdhpdev\n    )\n{\n    LPDEVMODEW      pdmTmp = NULL;",
-				"NtGdiResetDC(\n    HDC             hdc,\n    LPDEVMODEW      pdm,\n    BOOL           *pbBanding,\n    VOID           *pDriverInfo2Arg,\n    PVOID           ppUMdhpdev\n    )\n{\n    DRIVER_INFO_2W *pDriverInfo2 = (DRIVER_INFO_2W *)pDriverInfo2Arg;\n    LPDEVMODEW      pdmTmp = NULL;",
-				"ntgdi.c NtGdiResetDC",
-			),
-			"NtGdiOpenDCW(\n    PUNICODE_STRING     pustrDevice,\n    DEVMODEW *          pdm,\n    PUNICODE_STRING     pustrLogAddr,\n    ULONG               iType,\n    HANDLE              hspool,\n    DRIVER_INFO_2W     *pDriverInfo2,\n    PVOID               ppUMdhpdev\n    )\n{\n    HDC             hdc = NULL;",
-			"NtGdiOpenDCW(\n    PUNICODE_STRING     pustrDevice,\n    DEVMODEW *          pdm,\n    PUNICODE_STRING     pustrLogAddr,\n    ULONG               iType,\n    HANDLE              hspool,\n    VOID               *pDriverInfo2Arg,\n    PVOID               ppUMdhpdev\n    )\n{\n    DRIVER_INFO_2W     *pDriverInfo2 = (DRIVER_INFO_2W *)pDriverInfo2Arg;\n    HDC             hdc = NULL;",
-			"ntgdi.c NtGdiOpenDCW",
-		),
-	)
-
-	# 7. Enable IEEE float EFLOAT branch on _PPC_ across GDI and all font drivers (matching amd64/ia64).
-	for rel in (
-		"windows/core/ntgdi/gre/xformobj.cxx",
-		"windows/core/ntgdi/gre/xformgdi.cxx",
-		"windows/core/ntgdi/gre/trig.cxx",
-		"windows/core/ntgdi/fondrv/vtfd/service.h",
-		"windows/core/ntgdi/fondrv/vtfd/fdfc.c",
-		"windows/core/ntgdi/fondrv/vtfd/fdquery.c",
-		"windows/core/ntgdi/fondrv/bmfd/fd.h",
-		"windows/core/ntgdi/fondrv/bmfd/cvt.h",
-		"windows/core/ntgdi/fondrv/tt/ttfd/fd.h",
-		"windows/core/ntgdi/fondrv/tt/ttfd/xform.h",
-		"windows/core/ntgdi/fondrv/tt/ttfd/fdfc.c",
-	):
-		write_overlay(
-			rel,
-			lambda t: t.replace(
-				"defined(_AMD64_) || defined(_IA64_)",
-				"defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)",
-			),
-		)
-
-	# 8. gre C++98 standard compliance (MSVC for-init scope, friend lookup, temporary lvalue refs, implicit int).
-	write_overlay(
-		"windows/core/ntgdi/gre/alphablt.cxx",
-		lambda t: replace_once(
-			t,
-			"((XCLIPOBJ *)pco)->vSetup(rmo.prgnGet(),(ERECTL)rclDstCopy);",
-			"ERECTL rclDstTmp = rclDstCopy;\n                        ((XCLIPOBJ *)pco)->vSetup(rmo.prgnGet(), rclDstTmp);",
-			"alphablt.cxx vSetup",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/gre/cache.cxx",
-		lambda t: replace_once(
-			t,
-			"    for ( GLYPHPOS *pgp = pgpStart; pgp < pgpEnd; pgp += 1 )",
-			"    GLYPHPOS *pgp;\n    for ( pgp = pgpStart; pgp < pgpEnd; pgp += 1 )",
-			"cache.cxx for-scope pgp",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/gre/fntcache.cxx",
-		lambda t: replace_once(t, 'extern "C"          gbJpn98FixPitch;', 'extern "C" BOOL     gbJpn98FixPitch;', "fntcache.cxx implicit int"),
-	)
-	write_overlay(
-		"windows/core/ntgdi/gre/rgngdi.cxx",
-		lambda t: replace_once(t, "\nGreExtSelectClipRgnLocked(", "\nint GreExtSelectClipRgnLocked(", "rgngdi.cxx return type"),
-	)
-	write_overlay(
-		"windows/core/ntgdi/gre/umpd.cxx",
-		lambda t: replace_once(t, "\nUMPD_ldevFillTable(", "\nBOOL UMPD_ldevFillTable(", "umpd.cxx return type"),
-	)
-	write_overlay(
-		"windows/core/ntgdi/gre/pftobj.hxx",
-		lambda t: replace_once(
-			t,
-			"class PFT\n{",
-			"BOOL bInitPublicPFT();\nBOOL bInitPrivatePFT();\n"
-			"class PFE *ppfeGetAMatch(class XDCOBJ&, ENUMLOGFONTEXDVW*, PWSZ, ULONG, FLONG, FLONG*, POINTL*, FLONG*, BOOL = FALSE);\n\n"
-			"class PFT\n{",
-			"pftobj.hxx friend forward decls",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/gre/drvsup.cxx",
-		lambda t: replace_once(
-			replace_once(
-				t,
-				"    for (ULONG v = 0;",
-				"    ULONG v;\n    for (v = 0;",
-				"drvsup.cxx for-scope v",
-			),
-			"    for (ULONG i = 0; i < pmdev1->chdev; i++)",
-			"    ULONG i;\n    for (i = 0; i < pmdev1->chdev; i++)",
-			"drvsup.cxx for-scope i",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/gre/drawstream.cxx",
-		lambda t: replace_once(
-			replace_once(
-				replace_once(
-					replace_once(
-						replace_once(
-							replace_once(
-								t,
-								"    SURFACE *pSurfDst = dcoDst.pSurface();",
-								"    pSurfDst = dcoDst.pSurface();",
-								"drawstream.cxx pSurfDst",
-							),
-							"    EBRUSHOBJ *pbo = NULL;",
-							"    pbo = NULL;",
-							"drawstream.cxx pbo",
-						),
-						"    ECLIPOBJ *pco = NULL;\n    BOOL      bForce = !erclDstClip.bContain(erclDstBounds);",
-						"    pco = NULL;\n    bForce = !erclDstClip.bContain(erclDstBounds);",
-						"drawstream.cxx pco/bForce",
-					),
-					"    ERECTL erclDstClip(*prclDstClip);\n"
-					"    ERECTL erclDstBounds(*prclDstBounds);\n"
-					"    EPOINTL eptlDstOffset(0,0);",
-					"    ERECTL erclDstClip(*prclDstClip);\n"
-					"    ERECTL erclDstBounds(*prclDstBounds);\n"
-					"    EPOINTL eptlDstOffset(0,0);\n"
-					"    SURFACE *pSurfDst = NULL;\n"
-					"    EBRUSHOBJ *pbo = NULL;\n"
-					"    ECLIPOBJ *pco = NULL;\n"
-					"    BOOL bForce = FALSE;",
-					"drawstream.cxx hoist locals above goto exit",
-				),
-				"    if(!gGreDrawStream)",
-				"    ULONG * pul = NULL;\n\n    if(!gGreDrawStream)",
-				"drawstream.cxx hoist pul",
-			),
-			"    ULONG * pul = (ULONG *) pvIn;\n\n    if(*pul++ != 'DrwS')",
-			"    pul = (ULONG *) pvIn;\n\n    if(*pul++ != 'DrwS')",
-			"drawstream.cxx GreDrawStream pul assign",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/gre/pathobj.hxx",
-		lambda t: replace_once(
-			t,
-			"typedef PATHALLOC *PPATHALLOC;",
-			"typedef PATHALLOC *PPATHALLOC;\nBOOL bInitPathAlloc();\nPATHALLOC *newpathalloc();\nVOID freepathalloc(PATHALLOC *);",
-			"pathobj.hxx friend forward decls",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/gre/pathwide.cxx",
-		lambda t: replace_once(
-			replace_once(
-				replace_once(
-					replace_once(
-						t,
-						"    case ENDCAP_SQUARE:\n        EVECTORFX vecRight;\n        EVECTORFX vecLeft;\n\n        vecRight = vecInSquare();\n        vecLeft  = vecRight;\n\n        vecRight += vecInPerp();\n        vecLeft  -= vecInPerp();\n\n        vAddRight(vecRight);\n        vAddRight(vecLeft);\n        break;",
-						"    case ENDCAP_SQUARE:\n        {\n            EVECTORFX vecRight;\n            EVECTORFX vecLeft;\n            vecRight = vecInSquare();\n            vecLeft  = vecRight;\n            vecRight += vecInPerp();\n            vecLeft  -= vecInPerp();\n            vAddRight(vecRight);\n            vAddRight(vecLeft);\n        }\n        break;",
-						"pathwide.cxx endcap square",
-					),
-					"    case ENDCAP_BUTT:\n\tEVECTORFX vecInP;\n\n        vecInP = vecInPerp();\n        vAddRight(vecInP, FALSE);\n        vAddRight(vecInP, TRUE);\n        break;",
-					"    case ENDCAP_BUTT:\n        {\n            EVECTORFX vecInP;\n            vecInP = vecInPerp();\n            vAddRight(vecInP, FALSE);\n            vAddRight(vecInP, TRUE);\n        }\n        break;",
-					"pathwide.cxx endcap butt",
-				),
-				"    case ENDCAP_ROUND:\n        EVECTORFX vec;\n\n        if (bAllRound())\n            vec = vecInDraw();\n        else\n            vec = vecInPerp();\n\n        vAddRight(vec, FALSE);\n        wpen.vAddRoundEndCap(*this, *pldIn, FALSE, bAllRound());\n        vAddRight(vec, TRUE);\n        break;",
-				"    case ENDCAP_ROUND:\n        {\n            EVECTORFX vec;\n            if (bAllRound())\n                vec = vecInDraw();\n            else\n                vec = vecInPerp();\n            vAddRight(vec, FALSE);\n            wpen.vAddRoundEndCap(*this, *pldIn, FALSE, bAllRound());\n            vAddRight(vec, TRUE);\n        }\n        break;",
-				"pathwide.cxx endcap round",
-			),
-			"    case ENDCAP_BUTT:\n        EVECTORFX vecOutP;\n\n        vecOutP = vecOutPerp();\n        vAddRight(vecOutP, TRUE);\n        vAddRight(vecOutP, FALSE);\n        break;",
-			"    case ENDCAP_BUTT:\n        {\n            EVECTORFX vecOutP;\n            vecOutP = vecOutPerp();\n            vAddRight(vecOutP, TRUE);\n            vAddRight(vecOutP, FALSE);\n        }\n        break;",
-			"pathwide.cxx startcap butt",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/gre/pftobj.cxx",
-		lambda t: replace_once(
-			replace_once(
-				t,
-				"        for\n        (\n          HASHBUCKET **ppbkt = &pfh->apbkt[iBucket];",
-				"        HASHBUCKET **ppbkt;\n        for\n        (\n          ppbkt = &pfh->apbkt[iBucket];",
-				"pftobj.cxx ppbkt",
-			),
-			"        for ( HASHBUCKET *pbktProbe = phbkt;",
-			"        HASHBUCKET *pbktProbe;\n        for ( pbktProbe = phbkt;",
-			"pftobj.cxx pbktProbe",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/gre/sprite.cxx",
-		lambda t: replace_once(
-			replace_once(
-				replace_once(
-					t,
-					"            (*((ERECTL *) prclDirty)) *=\n                ERECTL(0, 0, psurfSrc->sizl().cx, psurfSrc->sizl().cy);",
-					"            ERECTL rclBounds(0, 0, psurfSrc->sizl().cx, psurfSrc->sizl().cy);\n            (*((ERECTL *) prclDirty)) *= rclBounds;",
-					"sprite.cxx ERECTL temp ref",
-				),
-				"                for (ULONG i = 0; i < pState->cMultiMon; i++)",
-				"                ULONG i;\n                for (i = 0; i < pState->cMultiMon; i++)",
-				"sprite.cxx for-scope i",
-			),
-			"        for (ULONG iIndex = 0; iIndex < pStateMeta->cMultiMon; iIndex++)",
-			"        ULONG iIndex;\n        for (iIndex = 0; iIndex < pStateMeta->cMultiMon; iIndex++)",
-			"sprite.cxx for-scope iIndex",
-		)
-		.replace(
-			"        for (METASPRITE *pTmp = pStateMeta->pListMeta;",
-			"        METASPRITE *pTmp;\n        for (pTmp = pStateMeta->pListMeta;",
-		)
-		.replace(
-			"        for (METASPRITE *pTmp = pStateOld->pListMeta;",
-			"        METASPRITE *pTmp;\n        for (pTmp = pStateOld->pListMeta;",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/gre/ttgdi.cxx",
-		lambda t: replace_once(
-			t,
-			"            for( UINT ii = 0; ii < prfnt->uiNumLinks; ii++ )",
-			"            UINT ii;\n            for( ii = 0; ii < prfnt->uiNumLinks; ii++ )",
-			"ttgdi.cxx for-scope ii",
-		),
-	)
-
-	# 9. userk C overlays (lvalue casts, prototype mismatches, pointer switch case).
-	write_overlay("windows/core/ntuser/kernel/acons.c", lambda t: t.replace("#define pacon ((PACON)pcur)", "#define pacon (*(PACON *)&(pcur))"))
-	write_overlay(
-		"windows/core/ntuser/kernel/desktop.c",
-		lambda t: replace_once(
-			t,
-			"NTSTATUS ParseDesktop(\n    PVOID                        pContainerObject,\n    POBJECT_TYPE                 pObjectType,",
-			"NTSTATUS ParseDesktop(\n    PVOID                        pContainerObject,\n    PVOID                        pObjectTypeArg,",
-			"desktop.c ParseDesktop sig",
-		).replace(
-			"    PWINDOWSTATION  pwinsta = pContainerObject;",
-			"    POBJECT_TYPE    pObjectType = (POBJECT_TYPE)pObjectTypeArg;\n    PWINDOWSTATION  pwinsta = pContainerObject;",
-			1,
-		),
-	)
-	write_overlay(
-		"windows/core/ntuser/kernel/hooks.c",
-		lambda t: replace_once(t, "(BYTE)pqmsg->msg.wParam = (BYTE)emsg.paramL;", "*(PBYTE)&pqmsg->msg.wParam = (BYTE)emsg.paramL;", "hooks.c lvalue cast"),
-	)
-	write_overlay(
-		"windows/core/ntuser/kernel/init.c",
-		lambda t: replace_once(
-			replace_once(
-				replace_once(t, "        switch (pcur->rt) {", "        switch ((ULONG_PTR)pcur->rt) {", "init.c switch"),
-				"        case RT_ICON:",
-				"        case (ULONG_PTR)RT_ICON:",
-				"init.c RT_ICON",
-			),
-			"        case RT_CURSOR:",
-			"        case (ULONG_PTR)RT_CURSOR:",
-			"init.c RT_CURSOR",
-		),
-	)
-	write_overlay(
-		"windows/core/ntuser/kernel/ntinput.c",
-		lambda t: replace_once(
-			t,
-			"VOID RawInputThread(\n    PRIT_INIT pInitData)\n{\n    KPRIORITY      Priority;",
-			"VOID RawInputThread(\n    PVOID pInitDataArg)\n{\n    PRIT_INIT      pInitData = (PRIT_INIT)pInitDataArg;\n    KPRIORITY      Priority;",
-			"ntinput.c RawInputThread",
-		),
-	)
-	write_overlay(
-		"windows/core/ntuser/kernel/ntstubs.c",
-		lambda t: replace_once(
-			replace_once(
-				t,
-				"BOOL NtUserSetObjectInformation(  // API SetUserObjectInformationA/W\n    IN HANDLE hObject,\n    IN int nIndex,\n    IN PVOID pvInfo,",
-				"BOOL NtUserSetObjectInformation(  // API SetUserObjectInformationA/W\n    IN HANDLE hObject,\n    IN int nIndex,\n    IN LPCVOID pvInfo,",
-				"ntstubs.c NtUserSetObjectInformation",
-			),
-			"(PBYTE)pData += cbWriteSize;",
-			"*(PBYTE *)&pData += cbWriteSize;",
-			"ntstubs.c lvalue cast",
-		),
-	)
-	write_overlay("windows/core/ntuser/kernel/rare.c", lambda t: replace_once(t, "#define uDataRead ((UINT)fWinIniChanged)", "#define uDataRead (*(UINT *)&(fWinIniChanged))", "rare.c uDataRead"))
-	write_overlay(
-		"windows/core/ntuser/inc/ntcb.h",
-		lambda t: replace_once(
-			t,
-			"CALC_SIZE_STRING_OUT((LONG)retval);",
-			"{ LONG _cchOut = (LONG)retval; CALC_SIZE_STRING_OUT(_cchOut); retval = (LRESULT)_cchOut; }",
-			"ntcb.h CALC_SIZE_STRING_OUT",
-		),
-	)
-	write_overlay(
-		"windows/core/ntuser/kernel/winsta.c",
-		lambda t: replace_once(t, "(PBYTE)ccxpwchDest += pNameInfo->Name.Length;", "*(PBYTE *)&ccxpwchDest += pNameInfo->Name.Length;", "winsta.c lvalue cast"),
-	)
-
-	# 10. ttfd/fdfon.c lvalue casts (pdire is register-qualified, so assign directly).
-	write_overlay(
-		"windows/core/ntgdi/fondrv/tt/ttfd/fdfon.c",
-		lambda t: t.replace("((PBYTE)pdire) += SIZE_DIR_ENTRY", "pdire = (sfnt_DirectoryEntry *)((PBYTE)pdire + SIZE_DIR_ENTRY)"),
-	)
-
-	# 11. halftone/ht MSVC lvalue-cast overlays
-	write_overlay(
-		"windows/core/ntgdi/halftone/ht/htalias.c",
-		lambda t: replace_once(t, "(LONG)cAAData = cIn;", "cAAData = (DWORD)cIn;", "htalias.c cAAData"),
-	)
-	write_overlay(
-		"windows/core/ntgdi/halftone/ht/htapi.c",
-		lambda t: replace_once(
-			replace_once(
-				t,
-				"#define _RegDataIdx     ((DWORD)(dwBuf[0]))\n"
-				"#define _MaxMulDiv      ((FD6)(dwBuf[0]))\n"
-				"#define _cC             ((DWORD)(dwBuf[1]))\n"
-				"#define _cM             ((DWORD)(dwBuf[2]))\n"
-				"#define _cY             ((DWORD)(dwBuf[3]))\n"
-				"#define _MaxCMY         ((DWORD)(dwBuf[4]))\n"
-				"#define _Idx            ((DWORD)(dwBuf[5]))",
-				"#define _RegDataIdx     (*(DWORD *)&(dwBuf[0]))\n"
-				"#define _MaxMulDiv      (*(FD6 *)&(dwBuf[0]))\n"
-				"#define _cC             (*(DWORD *)&(dwBuf[1]))\n"
-				"#define _cM             (*(DWORD *)&(dwBuf[2]))\n"
-				"#define _cY             (*(DWORD *)&(dwBuf[3]))\n"
-				"#define _MaxCMY         (*(DWORD *)&(dwBuf[4]))\n"
-				"#define _Idx            (*(DWORD *)&(dwBuf[5]))",
-				"htapi.c dwBuf macros",
-			),
-			"(LPBYTE)pOutputBuffer += (cbBufSize - cbBufScan);",
-			"(*(LPBYTE *)&(pOutputBuffer)) += (cbBufSize - cbBufScan);",
-			"htapi.c pOutputBuffer",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/halftone/ht/htmath.c",
-		lambda t: replace_once(
-			t,
-			"#define NEG_U64(QH, QL)                                                     \\\n"
-			"        (DWORD)(QH)=(DWORD)~(DWORD)(QH); (DWORD)(QL)=(DWORD)~(DWORD)(QL);   \\\n"
-			"\tif (!(++((DWORD)(QL)))) { ++((DWORD)(QH)); }\n\n"
-			"#define U64AddU64(QH, QL, Q0H, Q0L)                                         \\\n"
-			"\tif (((DWORD)(QL)+=(DWORD)(Q0L))<(DWORD)(Q0L)) { ++((DWORD)(QH)); }  \\\n"
-			"        (DWORD)(QH) += (DWORD)(Q0H)\n\n"
-			"#define U64AddU32(QH, QL, uD)                                               \\\n"
-			"\tif (((DWORD)(QL)+=(DWORD)(uD))<(DWORD)(uD)) { ++((DWORD)(QH)); }\n\n"
-			"#define U64DivFD6_1(xH, xL, uD) {                                           \\\n"
-			"        DWORD   xT;                                                         \\\n"
-			"\tif (((DWORD)(xL)+=(DWORD)FD6_p5)<(DWORD)FD6_p5) { ++((DWORD)(xH)); }\\\n"
-			"        (DWORD)(uD)=(DWORD)(((xT=(DWORD)((DWORD)(xH) << 12) |               \\\n"
-			"                                 (DWORD)((DWORD)(xL) >> 20)) /              \\\n"
-			"                             (DWORD)62500) << 16);                          \\\n"
-			"        (DWORD)(uD)|=(DWORD)((DWORD)((DWORD)((xT % (DWORD)62500)<<16) |     \\\n"
-			"                                     (DWORD)(((DWORD)(xL)>>4) & 0xffffL)) / \\\n"
-			"                             (DWORD)62500);  }",
-			"#define NEG_U64(QH, QL)                                                     \\\n"
-			"        (*(DWORD *)&(QH))=~(DWORD)(QH); (*(DWORD *)&(QL))=~(DWORD)(QL);     \\\n"
-			"\tif (!(++(*(DWORD *)&(QL)))) { ++(*(DWORD *)&(QH)); }\n\n"
-			"#define U64AddU64(QH, QL, Q0H, Q0L)                                         \\\n"
-			"\tif (((*(DWORD *)&(QL))+=(DWORD)(Q0L))<(DWORD)(Q0L)) { ++(*(DWORD *)&(QH)); } \\\n"
-			"        (*(DWORD *)&(QH)) += (DWORD)(Q0H)\n\n"
-			"#define U64AddU32(QH, QL, uD)                                               \\\n"
-			"\tif (((*(DWORD *)&(QL))+=(DWORD)(uD))<(DWORD)(uD)) { ++(*(DWORD *)&(QH)); }\n\n"
-			"#define U64DivFD6_1(xH, xL, uD) {                                           \\\n"
-			"        DWORD   xT;                                                         \\\n"
-			"\tif (((*(DWORD *)&(xL))+=(DWORD)FD6_p5)<(DWORD)FD6_p5) { ++(*(DWORD *)&(xH)); }\\\n"
-			"        (*(DWORD *)&(uD))=(DWORD)(((xT=(DWORD)((DWORD)(xH) << 12) |         \\\n"
-			"                                 (DWORD)((DWORD)(xL) >> 20)) /              \\\n"
-			"                             (DWORD)62500) << 16);                          \\\n"
-			"        (*(DWORD *)&(uD))|=(DWORD)((DWORD)((DWORD)((xT % (DWORD)62500)<<16) | \\\n"
-			"                                     (DWORD)(((DWORD)(xL)>>4) & 0xffffL)) / \\\n"
-			"                             (DWORD)62500);  }",
-			"htmath.c U64 macros",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/halftone/ht/htsetbmp.h",
-		lambda t: replace_once(
-			t,
-			"#define PPAT_NEXT(pCur, pEnd, cbWrap)                                       \\\n"
-			"{                                                                           \\\n"
-			"    if (((LPBYTE)(pCur) += SIZE_PER_PAT) >= (LPBYTE)(pEnd)) {               \\\n"
-			"                                                                            \\\n"
-			"        (LPBYTE)(pCur) += (cbWrap);                                         \\\n"
-			"    }                                                                       \\\n"
-			"}\n\n"
-			"#define PPAT_NEXT_CONTINUE(pCur, pEnd, cbAdd, cbWrap)                       \\\n"
-			"{                                                                           \\\n"
-			"    if (((LPBYTE)(pCur) += (cbAdd)) < (LPBYTE)(pEnd)) {                     \\\n"
-			"                                                                            \\\n"
-			"        continue;                                                           \\\n"
-			"    }                                                                       \\\n"
-			"                                                                            \\\n"
-			"    (LPBYTE)(pCur) += (cbWrap);                                             \\\n"
-			"}",
-			"#define PPAT_NEXT(pCur, pEnd, cbWrap)                                       \\\n"
-			"{                                                                           \\\n"
-			"    if (((*(LPBYTE *)&(pCur)) += SIZE_PER_PAT) >= (LPBYTE)(pEnd)) {         \\\n"
-			"        (*(LPBYTE *)&(pCur)) += (cbWrap);                                   \\\n"
-			"    }                                                                       \\\n"
-			"}\n\n"
-			"#define PPAT_NEXT_CONTINUE(pCur, pEnd, cbAdd, cbWrap)                       \\\n"
-			"{                                                                           \\\n"
-			"    if (((*(LPBYTE *)&(pCur)) += (cbAdd)) < (LPBYTE)(pEnd)) {               \\\n"
-			"        continue;                                                           \\\n"
-			"    }                                                                       \\\n"
-			"    (*(LPBYTE *)&(pCur)) += (cbWrap);                                       \\\n"
-			"}",
-			"htsetbmp.h PPAT macros",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/halftone/ht/htgetbmp.h",
-		lambda t: t
-			.replace("*((LPDWORD)pbDst)++ = ~*((LPDWORD)pbSrc)++;", "*(LPDWORD)pbDst = ~*(LPDWORD)pbSrc; pbDst += sizeof(DWORD); pbSrc += sizeof(DWORD);")
-			.replace("*((LPDWORD)pbDst)++ |= ~*((LPDWORD)pbSrc)++;", "*(LPDWORD)pbDst |= ~*(LPDWORD)pbSrc; pbDst += sizeof(DWORD); pbSrc += sizeof(DWORD);")
-			.replace("*((LPDWORD)pbDst)++ |= *((LPDWORD)pbSrc)++;", "*(LPDWORD)pbDst |= *(LPDWORD)pbSrc; pbDst += sizeof(DWORD); pbSrc += sizeof(DWORD);"),
-	)
-	def patch_lpbyte_lvalue(t: str) -> str:
-		t = t.replace("#define pbDst   ((LPBYTE)pDstBGR)", "#define pbDst   (*(LPBYTE *)&(pDstBGR))")
-		t = t.replace("#define pbIn    ((LPBYTE)pIn)", "#define pbIn    (*(LPBYTE *)&(pIn))")
-		t = t.replace("#define pwIn    ((LPWORD)pInCur)", "#define pwIn    (*(LPWORD *)&(pInCur))")
-		t = t.replace("#define pbIB    ((LPBYTE)pInBuf)", "#define pbIB    (*(LPBYTE *)&(pInBuf))")
-		t = t.replace("#define pbIB        ((LPBYTE)pInBuf)", "#define pbIB        (*(LPBYTE *)&(pInBuf))")
-		t = t.replace("#define pwIn        ((LPWORD)pbIn)", "#define pwIn        (*(LPWORD *)&(pbIn))")
-		t = t.replace("#define pdwIn       ((LPDWORD)pbIn)", "#define pdwIn       (*(LPDWORD *)&(pbIn))")
-		return re.sub(r"\(LPBYTE\)([A-Za-z_][A-Za-z0-9_.\->]*)\s*(\+=|-=)", r"(*(LPBYTE *)&(\1)) \2", t)
-
-	write_overlay(
-		"windows/core/ntgdi/halftone/ht/htpat.h",
-		lambda t: replace_once(
-			t,
-			"#define INC_PPAT(p,i)           (LPBYTE)(p) += (i * SIZE_PER_PAT)",
-			"#define INC_PPAT(p,i)           (*(LPBYTE *)&(p)) += (i * SIZE_PER_PAT)",
-			"htpat.h INC_PPAT",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/halftone/ht/htstret.h",
-		lambda t: t.replace(
-			"while (((LPBYTE)pDst += AAHdr.AABufInc) != (LPBYTE)AAHdr.pAABufEnd);",
-			"while (((*(LPBYTE *)&(pDst)) += AAHdr.AABufInc) != (LPBYTE)AAHdr.pAABufEnd);",
-		),
-	)
-	write_overlay(
-		"windows/core/ntgdi/halftone/ht/htsetbmp.c",
-		lambda t: t
-			.replace("*((LPDWORD)pwDst)++ = GET_16BPP_COPY_DW_MASK(", "*(*(LPDWORD *)&(pwDst))++ = GET_16BPP_COPY_DW_MASK(")
-			.replace("#define pW      ((LPWORD)pB)", "#define pW      (*(LPWORD *)&(pB))")
-			.replace("#define pDW     ((LPDWORD)pB)", "#define pDW     (*(LPDWORD *)&(pB))"),
-	)
-	for rel in (
-		"windows/core/ntgdi/halftone/ht/htgetbmp.c",
-		"windows/core/ntgdi/halftone/ht/htpat.c",
-		"windows/core/ntgdi/halftone/ht/htstret.c",
-	):
-		write_overlay(rel, patch_lpbyte_lvalue)
-
-	# Allow win32k to boot cleanly without drivers\dxg.sys by wiring a safe 96-entry
-	# no-op DRVFN table into gpDxFuncs when EngLoadImage(L"drivers\\dxg.sys") returns NULL.
-	def patch_ddsup(t: str) -> str:
-		noop_decl = (
-			"static ULONG_PTR APIENTRY DxNoopFallback(VOID) { return 0; }\n"
-			"static ULONG_PTR APIENTRY DxTrueFallback(VOID) { return 1; }\n"
-			"static DRVFN gaNoopDxFuncs[96];\n"
-			"static BOOLEAN gbNoopDxInit = FALSE;\n"
-			"static VOID InitNoopDxFuncs(VOID)\n"
-			"{\n"
-			"    if (!gbNoopDxInit) {\n"
-			"        for (ULONG i = 0; i < 96; i++) {\n"
-			"            gaNoopDxFuncs[i].iFunc = i;\n"
-			"            gaNoopDxFuncs[i].pfn = (PFN)DxNoopFallback;\n"
-			"        }\n"
-			"        gaNoopDxFuncs[INDEX_DxDdEnableDirectDraw].pfn = (PFN)DxTrueFallback;\n"
-			"        gbNoopDxInit = TRUE;\n"
-			"    }\n"
-			"}\n"
-		)
-		t = replace_once(
-			t,
-			"DRVFN *gpDxFuncs = NULL;\n",
-			"DRVFN *gpDxFuncs = NULL;\n" + noop_decl,
-			"ddsup.cxx noop table decl",
-		)
-		t = replace_once(
-			t,
-			'        WARNING("Failed on loading dxg.sys");\n'
-			'\n'
-			'        //\n'
-			'        // fall through to error handling code.\n'
-			'        //\n'
-			'        NtStatus = STATUS_DLL_NOT_FOUND;\n',
-			'        WARNING("dxg.sys not present; using no-op DirectDraw fallback table");\n'
-			'        InitNoopDxFuncs();\n'
-			'        gpDxFuncs = gaNoopDxFuncs;\n'
-			'        return STATUS_SUCCESS;\n',
-			"ddsup.cxx optional dxg fallback",
-		)
-		return t
-
-	write_overlay("windows/core/ntgdi/gre/ddsup.cxx", patch_ddsup)
 
 
 def listmung(list_text: str, tpl_text: str) -> str:
@@ -1043,7 +424,9 @@ def build_host_kbdtool() -> Path:
 	kbdx_h = XP_ROOT / "sdktools/kbdtool/kbdx.h"
 	winuser_h = XP_ROOT / "public/sdk/inc/winuser.h"
 	winuserp_h = XP_ROOT / "public/internal/windows/inc/winuserp.h"
-	if not is_stale([kbdtool_bin], [src_c, getopt_c, kbdx_h]):
+	host_inc = OVERLAY_DIR / "sdktools/kbdtool/host"
+	inputs = [src_c, getopt_c, kbdx_h, winuser_h, winuserp_h, host_inc / "windef.h", host_inc / "winuserp.h"]
+	if not is_stale([kbdtool_bin], inputs):
 		return kbdtool_bin
 
 	host_dir.mkdir(parents=True, exist_ok=True)
@@ -1057,53 +440,8 @@ def build_host_kbdtool() -> Path:
 				seen.add(m.group(1))
 				vk_lines.append(f"#define {m.group(1)} {m.group(2)}")
 
-	windef_shim = """#pragma once
-#include <stdint.h>
-#include <ctype.h>
-#include <string.h>
-#include <strings.h>
-typedef void VOID;
-typedef int BOOL;
-typedef unsigned char BYTE;
-typedef unsigned short USHORT, WORD, WCHAR;
-typedef unsigned int UINT, DWORD;
-typedef long LONG;
-typedef unsigned long ULONG;
-typedef char *LPSTR, *PSTR;
-typedef const char *LPCSTR;
-#ifndef TRUE
-#define TRUE 1
-#define FALSE 0
-#endif
-#define LOBYTE(w) ((BYTE)((w) & 0xff))
-#define max(a, b) (((a) > (b)) ? (a) : (b))
-#define _stricmp strcasecmp
-#define _strcmpi strcasecmp
-#define _strnicmp strncasecmp
-#define _strdup strdup
-#define LCMAP_UPPERCASE 0x00000200
-static inline int LCMapStringW(DWORD locale, DWORD flags, const WCHAR *src, int cchSrc, WCHAR *dst, int cchDst) {
-	(void)locale; (void)flags;
-	if (cchSrc <= 0 || cchDst <= 0) return 0;
-	for (int i = 0; i < cchSrc && i < cchDst; i++) {
-		WCHAR c = src[i];
-		dst[i] = (c < 128) ? (WCHAR)toupper((int)c) : c;
-	}
-	return cchSrc < cchDst ? cchSrc : cchDst;
-}
-static inline char *_strupr(char *s) {
-	for (char *p = s; *p; p++) *p = (char)toupper((unsigned char)*p);
-	return s;
-}
-static inline char *_strlwr(char *s) {
-	for (char *p = s; *p; p++) *p = (char)tolower((unsigned char)*p);
-	return s;
-}
-"""
 	windows_shim = '#pragma once\n#include "windef.h"\n' + "\n".join(vk_lines) + "\n"
-	write_if_changed(host_dir / "windef.h", windef_shim)
 	write_if_changed(host_dir / "windows.h", windows_shim)
-	write_if_changed(host_dir / "winuserp.h", "#pragma once\n")
 
 	# kbdtxt2c.c has a few MSVC-isms; -DWIN32 keeps getopt.c from pulling POSIX <unistd.h>.
 	res = run(
@@ -1118,6 +456,7 @@ static inline char *_strlwr(char *s) {
 			"-Dstrupr=_strupr",
 			"-Dstrlwr=_strlwr",
 			"-w",
+			f"-I{host_inc}",
 			f"-I{host_dir}",
 			f"-I{XP_ROOT / 'sdktools/kbdtool'}",
 			str(src_c),
@@ -1701,7 +1040,7 @@ def write_ninja() -> tuple[Path, list[dict], list[Path]]:
 			rule = "cxx" if is_cxx else "cc"
 			base_flags = COMMON_CXX_FLAGS if is_cxx else COMMON_C_FLAGS
 			flags = shlex.join([*base_flags, *defs, *inc_flags])
-			lines.append(f"build {ninja_escape(obj)}: {rule} {ninja_escape(src)}\n")
+			lines.append(f"build {ninja_escape(obj)}: {rule} {ninja_escape(src)} | overlay.layers\n")
 			lines.append(f"  flags = {flags}\n")
 			lines.append(f"  desc = {name}/{src.name}\n")
 
@@ -1730,7 +1069,7 @@ def write_ninja() -> tuple[Path, list[dict], list[Path]]:
 			flags = shlex.join([*COMMON_C_FLAGS, *kmode_defs, *kmode_inc])
 		else:
 			flags = shlex.join([*COMMON_ASM_FLAGS, *kmode_inc])
-		lines.append(f"build {ninja_escape(obj)}: {kind} {ninja_escape(src)}\n")
+		lines.append(f"build {ninja_escape(obj)}: {kind} {ninja_escape(src)} | overlay.layers\n")
 		lines.append(f"  flags = {flags}\n")
 		lines.append(f"  desc = kmode/{src.name}\n")
 

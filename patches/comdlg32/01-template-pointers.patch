@@ -1,0 +1,35 @@
+diff --git a/shell/comdlg32/font.c b/shell/comdlg32/font.c
+index 8abc2c3cf0d0921e5a561562ab27e06420535396..c3f9280dea66ae8e8f9dfa095e7221ec7fb340a1 100644
+--- a/shell/comdlg32/font.c
++++ b/shell/comdlg32/font.c
+@@ -491,7 +491,7 @@ BOOL WINAPI ChooseFontA(
+         }
+         else
+         {
+-            (DWORD_PTR)pCFW->lpTemplateName = (DWORD_PTR)pCFA->lpTemplateName;
++            pCFW->lpTemplateName = (LPCWSTR)(DWORD_PTR)pCFA->lpTemplateName;
+         }
+     }
+     else
+diff --git a/shell/comdlg32/prnsetup.c b/shell/comdlg32/prnsetup.c
+index 5aa9e5ce977e27046e57b4b96287414caaab1bd5..d111bcf189f5ce2974b7b556fc93d71d1b907179 100644
+--- a/shell/comdlg32/prnsetup.c
++++ b/shell/comdlg32/prnsetup.c
+@@ -8577,7 +8577,7 @@ BOOL ThunkPrintDlg(
+             //
+             //  Integer.
+             //
+-            (DWORD_PTR)pPDW->lpPrintTemplateName = (DWORD_PTR)pPDA->lpPrintTemplateName;
++            pPDW->lpPrintTemplateName = (LPCWSTR)(DWORD_PTR)pPDA->lpPrintTemplateName;
+         }
+     }
+     else
+@@ -8617,7 +8617,7 @@ BOOL ThunkPrintDlg(
+             //
+             //  Integer.
+             //
+-            (DWORD_PTR)pPDW->lpSetupTemplateName = (DWORD_PTR)pPDA->lpSetupTemplateName;
++            pPDW->lpSetupTemplateName = (LPCWSTR)(DWORD_PTR)pPDA->lpSetupTemplateName;
+         }
+     }
+     else

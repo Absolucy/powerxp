@@ -10,6 +10,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import publish, stage_component
+
 MOD_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = MOD_DIR.parent
 OUT_DIR = BUILD_ROOT / "out"
@@ -20,7 +23,6 @@ LIB_DIR = OUT_DIR / "lib"
 OBJ_DIR = MOD_DIR / "obj"
 GEN_LOCAL_DIR = MOD_DIR / "gen"
 INC_DIR = MOD_DIR / "inc"
-PATCHED_DIR = MOD_DIR / "patched"
 
 XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
 WINMM_SRC = XP_ROOT / "multimedia/media/winmm"
@@ -154,88 +156,20 @@ def preprocess_def(src: Path, dst: Path) -> None:
 	dst.write_text("\n".join(lines) + "\n")
 
 
-def stage_generated() -> Path:
+def stage_generated() -> tuple[Path, Path]:
 	GEN_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
 	INC_DIR.mkdir(parents=True, exist_ok=True)
-	PATCHED_DIR.mkdir(parents=True, exist_ok=True)
 
 	def_out = GEN_LOCAL_DIR / "winmm.def"
 	preprocess_def(WINMM_SRC / "winmm.def", def_out)
 
-	# Case-alias Mcihwnd.ico -> mcihwnd.ico for llvm-rc on Linux.
-	ico_dst = INC_DIR / "Mcihwnd.ico"
-	if not ico_dst.exists():
-		shutil.copy2(WINMM_SRC / "mcihwnd.ico", ico_dst)
+	stage = stage_component(BUILD_ROOT, XP_ROOT, "winmm")
+	# The resource compiler resolves mci.rc relative to winmm.rc.
+	publish(WINMM_SRC / "mcihwnd.ico", INC_DIR / "Mcihwnd.ico")
+	publish(WINMM_SRC / "winmm.rc", INC_DIR / "winmm.rc")
+	publish(stage / "multimedia/media/winmm/mci.rc", INC_DIR / "mci.rc")
 
-	# llvm-rc rejects unary -1L inside RCDATA; 0xFFFFFFFFL is bit-identical.
-	mci_rc = (WINMM_SRC / "mci.rc").read_text(errors="replace")
-	mci_rc = mci_rc.replace('L"mapper\\0",         -1L,', 'L"mapper\\0",         0xFFFFFFFFL,')
-	(INC_DIR / "mci.rc").write_text(mci_rc)
-	shutil.copy2(WINMM_SRC / "winmm.rc", INC_DIR / "winmm.rc")
-
-	# Patch MSVC lvalue casts and duplicate winioctl.h under INITGUID for Clang.
-	mcip = (WINMM_SRC / "mciparse.c").read_text(errors="replace")
-	for old, new in [
-		("(LPBYTE)lpScan = (LPBYTE)lpScan + mciEatCommandEntry(lpScan, NULL, &wID);", "lpScan = (LPWSTR)((LPBYTE)lpScan + mciEatCommandEntry(lpScan, NULL, &wID));"),
-		("(LPBYTE)lpScan = (LPBYTE)lpScan + wLen;", "lpScan = (LPWSTR)((LPBYTE)lpScan + wLen);"),
-		("(LPBYTE)lpItem = (LPBYTE)lpItem +\n                     mciEatCommandEntry(lpItem, &dwValue, &wID);", "lpItem = (LPWSTR)((LPBYTE)lpItem + mciEatCommandEntry(lpItem, &dwValue, &wID));"),
-		("(LPBYTE)lpItem = (LPBYTE)lpItem +\n                        mciEatCommandEntry (lpItem, &dwValue, &wID);", "lpItem = (LPWSTR)((LPBYTE)lpItem + mciEatCommandEntry (lpItem, &dwValue, &wID));"),
-		("(LPBYTE)lpFirstCommandItem = (LPBYTE)lpFirstCommandItem + uLen;", "lpFirstCommandItem = (LPWSTR)((LPBYTE)lpFirstCommandItem + uLen);"),
-		("(LPBYTE)lpOutputParams = (LPBYTE)lpOutputParams + wHeaderSize;", "lpOutputParams = (LPDWORD)((LPBYTE)lpOutputParams + wHeaderSize);"),
-		("(LPBYTE)lpCurrentCommandItem = (LPBYTE)lpCurrentCommandItem + uLen;", "lpCurrentCommandItem = (LPWSTR)((LPBYTE)lpCurrentCommandItem + uLen);"),
-		("(LPBYTE)lpCurrentCommandItem = (LPBYTE)lpCurrentCommandItem\n                           + mciEatCommandEntry (lpCurrentCommandItem, &dwValue, &wID);", "lpCurrentCommandItem = (LPWSTR)((LPBYTE)lpCurrentCommandItem + mciEatCommandEntry (lpCurrentCommandItem, &dwValue, &wID));"),
-	]:
-		if old not in mcip:
-			raise RuntimeError(f"mciparse.c patch target not found: {old!r}")
-		mcip = mcip.replace(old, new)
-	(PATCHED_DIR / "mciparse.c").write_text(mcip)
-
-	joy = (WINMM_SRC / "joy.c").read_text(errors="replace")
-	joy = joy.replace("#include <winioctl.h>\n", "")
-	joy = joy.replace("(void*)g_pdijc = (void*)g_pdi = NULL;", "g_pdijc = NULL; g_pdi = NULL;")
-	joy = joy.replace("(void*)pdidTemp = NULL;", "pdidTemp = NULL;")
-	(PATCHED_DIR / "joy.c").write_text(joy)
-
-	wave = (WINMM_SRC / "wave.c").read_text(errors="replace")
-	wave = wave.replace("(UINT_PTR)hwo = WAVE_MAPPER;", "hwo = (HWAVEOUT)(UINT_PTR)WAVE_MAPPER;")
-	# Without msacm32.drv (wavemapper), WAVE_MAPPER must fall back to the first physical wave device.
-	old_mapper = (
-		"    if (WAVE_MAPPER == id)\n"
-		"    {\n"
-		"        id = 0;\n"
-		"    \tfor (pwavedrv = pwavedrvZ->Next; pwavedrv != pwavedrvZ; pwavedrv = pwavedrv->Next)\n"
-		"    \t{\n"
-		"\t    if (pwavedrv->fdwDriver & MMDRV_MAPPER) break;\n"
-		"\t}\n"
-		"    } else {"
-	)
-	new_mapper = (
-		"    if (WAVE_MAPPER == id)\n"
-		"    {\n"
-		"        id = 0;\n"
-		"        for (pwavedrv = pwavedrvZ->Next; pwavedrv != pwavedrvZ; pwavedrv = pwavedrv->Next)\n"
-		"        {\n"
-		"            if (pwavedrv->fdwDriver & MMDRV_MAPPER) break;\n"
-		"        }\n"
-		"        if (pwavedrv == pwavedrvZ)\n"
-		"        {\n"
-		"            for (pwavedrv = pwavedrvZ->Next; pwavedrv != pwavedrvZ; pwavedrv = pwavedrv->Next)\n"
-		"            {\n"
-		"                if (pwavedrv->NumDevs > 0) break;\n"
-		"            }\n"
-		"        }\n"
-		"    } else {"
-	)
-	if old_mapper not in wave:
-		raise RuntimeError("wave.c WAVE_MAPPER fallback patch target not found")
-	wave = wave.replace(old_mapper, new_mapper, 1)
-	(PATCHED_DIR / "wave.c").write_text(wave)
-
-	midi = (WINMM_SRC / "midiemu.c").read_text(errors="replace")
-	midi = midi.replace("((LPBYTE)lpdwBuffer) += (x);", "lpdwBuffer = (LPDWORD)((LPBYTE)lpdwBuffer + (x));")
-	(PATCHED_DIR / "midiemu.c").write_text(midi)
-
-	return def_out
+	return def_out, stage / "multimedia/media/winmm"
 
 
 def verify_dll(dll_path: Path, expected_base: int, export_tables: dict[str, set[str]]) -> None:
@@ -309,7 +243,7 @@ def main() -> int:
 	(OBJ_DIR / "macsnd").mkdir(parents=True, exist_ok=True)
 	LIB_DIR.mkdir(parents=True, exist_ok=True)
 
-	winmm_def = stage_generated()
+	winmm_def, patched = stage_generated()
 
 	winmm_inc = [
 		"-I", str(INC_DIR),
@@ -399,7 +333,7 @@ def main() -> int:
 	]
 
 	for fname in WINMM_C_SOURCES:
-		src = (PATCHED_DIR / fname) if (PATCHED_DIR / fname).exists() else (WINMM_SRC / fname)
+		src = (patched / fname) if (patched / fname).exists() else (WINMM_SRC / fname)
 		obj = OBJ_DIR / "winmm" / (Path(fname).stem + ".obj")
 		winmm_objs.append(obj)
 		ninja_lines.append(f"build {esc(str(obj))}: cc_winmm {esc(str(src))}")
@@ -409,7 +343,7 @@ def main() -> int:
 	winmm_objs.append(stub_obj)
 	ninja_lines.append(f"build {esc(str(stub_obj))}: cc_winmm {esc(str(stub_src))}")
 
-	ninja_lines.append(f"build {esc(str(winmm_res))}: rc_winmm {esc(str(INC_DIR / 'winmm.rc'))}")
+	ninja_lines.append(f"build {esc(str(winmm_res))}: rc_winmm {esc(str(INC_DIR / 'winmm.rc'))} | {esc(str(INC_DIR / 'mci.rc'))} {esc(str(INC_DIR / 'Mcihwnd.ico'))}")
 	ninja_lines.append(f"  pp = {shlex.quote(str(winmm_rc_pp))}")
 
 	winmm_libs = [

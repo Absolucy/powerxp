@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import publish, stage_component
 
 APPS_DIR = Path(__file__).resolve().parent
 BUILD_ROOT = APPS_DIR.parent
@@ -138,33 +140,18 @@ def qflags(flags: list[str]) -> str:
 	return " ".join(shlex.quote(f).replace("$", "$$") for f in flags)
 
 
-def write_if_changed(path: Path, text: str) -> None:
-	if path.exists() and path.read_text(errors="replace") == text:
-		return
-	path.write_text(text)
-
-
 def build(jobs: int, keep_going: int) -> int:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
 	GEN_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
 	STUBS_DIR.mkdir(parents=True, exist_ok=True)
 
-	write_if_changed(GEN_LOCAL_DIR / "TCHAR.h", "#include <tchar.h>\n")
-	regfile_h = (REGEDIT_SRC / "regfile.h").read_text(errors="replace").replace(
-		"VOID RegEdit_OnCommandUnloadHive(hWnd);",
-		"VOID RegEdit_OnCommandUnloadHive(HWND hWnd);",
-	)
-	write_if_changed(GEN_LOCAL_DIR / "regfile.h", regfile_h)
-	for fn in ["regedit.c", "regfile.c", "regmain.c", "regporte.c"]:
-		write_if_changed(GEN_LOCAL_DIR / fn, (REGEDIT_SRC / fn).read_text(errors="replace"))
-
-	rc_txt = (REGEDIT_SRC / "regedit.rc").read_text(errors="replace")
-	rc_txt = re.sub(
-		r'"([A-Za-z0-9_]+\.(?:ICO|CUR|BMP))"',
-		lambda m: f'"{m.group(1).lower()}"',
-		rc_txt,
-	)
-	write_if_changed(GEN_LOCAL_DIR / "regedit.rc", rc_txt)
+	sources = stage_component(BUILD_ROOT, XP_ROOT, "regedit")
+	publish(sources / "support/TCHAR.h", GEN_LOCAL_DIR / "TCHAR.h")
+	for name in ("regfile.h", "regedit.rc"):
+		publish(sources / "base/fs/utils/regedit" / name, GEN_LOCAL_DIR / name)
+	# Quoted includes must find regfile.h beside the sources.
+	for name in ("regedit.c", "regfile.c", "regmain.c", "regporte.c"):
+		publish(REGEDIT_SRC / name, GEN_LOCAL_DIR / name)
 
 	incs = [
 		GEN_LOCAL_DIR,

@@ -1,0 +1,35 @@
+Avoid MSVC cast lvalues when updating wide stream buffers.
+
+diff --git a/base/crts/crtw32/stdio/_filbuf.c b/base/crts/crtw32/stdio/_filbuf.c
+index 943f895c1823af1f8fa5ccdc9639d0e9a0ec49f4..80fdb9b939af09f4bc97021eec8a9173f9423edc 100644
+--- a/base/crts/crtw32/stdio/_filbuf.c
++++ b/base/crts/crtw32/stdio/_filbuf.c
+@@ -219,7 +219,7 @@ int __cdecl _filwbuf (
+         return(0xff & *stream->_ptr++);
+ #else   /* _UNICODE */
+         stream->_cnt -= sizeof(wchar_t);
+-        return (0xffff & *((wchar_t *)(stream->_ptr))++);
++        { wchar_t _wc = *(wchar_t *)stream->_ptr; stream->_ptr += sizeof(wchar_t); return (0xffff & _wc); }
+ #endif  /* _UNICODE */
+ 
+ #endif  /* _NTSUBSET_ */
+diff --git a/base/crts/crtw32/stdio/ungetwc.c b/base/crts/crtw32/stdio/ungetwc.c
+index 079f4c04933d995a90b1f2350339e7db101da6f5..8b3f6c470611f26ee4bee1d8192563b712abd58f 100644
+--- a/base/crts/crtw32/stdio/ungetwc.c
++++ b/base/crts/crtw32/stdio/ungetwc.c
+@@ -208,12 +208,12 @@ wint_t __cdecl ungetwc (
+ 
+                 if (str->_flag & _IOSTRG) {
+                         /* If stream opened by swscanf do not modify buffer */
+-                        if (*--((wchar_t *)(str->_ptr)) != (wchar_t)ch) {
+-                                ++((wchar_t *)(str->_ptr));
++                        str->_ptr -= sizeof(wchar_t); if (*(wchar_t *)str->_ptr != (wchar_t)ch) {
++                                str->_ptr += sizeof(wchar_t);
+                                 return WEOF;
+                         }
+                 } else
+-                        *--((wchar_t *)(str->_ptr)) = (wchar_t)(ch & 0xffff);
++                        { str->_ptr -= sizeof(wchar_t); *(wchar_t *)str->_ptr = (wchar_t)(ch & 0xffff); }
+ 
+                 str->_cnt += sizeof(wchar_t);
+ 

@@ -9,7 +9,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from ie_common import (
+	stage_component,
 	BASE_DEFINES,
 	BUILD_ROOT,
 	C_ONLY_FLAGS,
@@ -38,7 +41,7 @@ from ie_common import (
 MOD_DIR = IE_DIR / "imgfilt"
 OBJ_DIR = MOD_DIR / "obj"
 GEN_DIR = MOD_DIR / "gen"
-INC_DIR = MOD_DIR / "inc"
+INC_DIR = GEN_DIR / "inc"
 
 IMGFILT_ROOT = XP_ROOT / "inetcore/mshtml/imgfilt"
 IMGUTIL_SRC = IMGFILT_ROOT / "imgutil"
@@ -73,6 +76,7 @@ def run_midl(idl: Path, out_h: Path, out_i: Path, extra_inc: list[Path]) -> None
 		*[a for d in extra_inc for a in ("/I", win_path(d))],
 		"/I", win_path(XP_ROOT / "public/internal/inetcore/inc"),
 		"/I", win_path(XP_ROOT / "public/sdk/inc"),
+		"/out", win_path(GEN_DIR),
 		"/header", win_path(out_h),
 		"/iid", win_path(out_i),
 		"/proxy", "nul",
@@ -169,8 +173,7 @@ def build(jobs: int) -> None:
 	ninja.append(f"build {esc(str(na_obj))}: cxx {esc(str(SH32_DIR / 'stubs/new_array.cpp'))}")
 	ninja.append("  extra =")
 
-	pure_c = MOD_DIR / "purecall.c"
-	write_if_changed(pure_c, "int _purecall(void) { return 0; }\n")
+	pure_c = stage_component(BUILD_ROOT, XP_ROOT, "imgfilt") / "inetcore/mshtml/imgfilt/purecall.c"
 	pure_obj = OBJ_DIR / "purecall.obj"
 	ninja.append(f"build {esc(str(pure_obj))}: cc {esc(str(pure_c))}")
 	ninja.append("  extra =")

@@ -10,6 +10,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from sources import stage_component
+
 VIDEO_DIR = Path(__file__).resolve().parent
 HARNESS_DIR = VIDEO_DIR.parent
 XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
@@ -107,7 +110,10 @@ def ensure_gamma_header() -> Path:
 def write_ninja(build_display_dlls: bool, gamma_h: Path) -> Path:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
 
+	headers = stage_component(HARNESS_DIR, XP_ROOT, "driver-headers")
 	base_incs = [
+		headers / "public/ddk/inc",
+		headers / "public/ifskit/inc",
 		DRV_INC,
 		GEN_DIR / "inc",
 		HARNESS_DIR / "hal_mac99",

@@ -6,7 +6,6 @@ dhcpc.exe, ipconfig.exe, ping.exe, tracert.exe, netstat.exe, nettest.exe.
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -79,7 +78,7 @@ COMMON_FLAGS = [
 ]
 
 SDK_INC_DIRS = [
-	NET_DIR / "um_inc",
+	NET_DIR / "gen/um_inc",
 	GEN_DIR / "inc",
 	SRC_DIR / "public/sdk/inc",
 	SRC_DIR / "public/sdk/inc/crt",
