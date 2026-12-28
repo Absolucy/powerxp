@@ -1,0 +1,22 @@
+#pragma once
+#define HAVE_LIBXML2 1
+#define HAVE_LIBXSLT 1
+#define HAVE_ISNAN 1
+#define HAVE_ISINF 1
+#define HAVE_FINITE 1
+#define HAVE_SYS_STAT_H 1
+#define HAVE_STAT 1
+#define HAVE_STDINT_H 1
+#define HAVE_STDLIB_H 1
+#define HAVE_STRING_H 1
+#define HAVE_TIME_H 1
+#define HAVE_MATH_H 1
+#define HAVE_FLOAT_H 1
+#define HAVE_LIMITS_H 1
+#define HAVE_CTYPE_H 1
+#define HAVE_ERRNO_H 1
+#define HAVE_FCNTL_H 1
+#define HAVE_SYS_TYPES_H 1
+#define HAVE_LOCALTIME 1
+#define HAVE_GMTIME 1
+#define HAVE_STRFTIME 1

@@ -229,9 +229,10 @@ def populate_windows_tree(
 				"ws2help.dll", "ws2_32.dll", "wshtcpip.dll", "dnsapi.dll",
 				"msafd.dll", "mswsock.dll", "wsock32.dll", "iphlpapi.dll", "icmp.dll",
 				"dhcpc.exe", "ipconfig.exe", "ping.exe", "tracert.exe", "netstat.exe", "nettest.exe",
-				"version.dll", "msls31.dll", "mlang.dll", "wininet.dll", "urlmon.dll",
+				"version.dll", "msls31.dll", "usp10.dll", "mlang.dll", "wininet.dll", "urlmon.dll",
 				"schannel.dll", "wintrust.dll", "w32time.dll",
-				"imgutil.dll", "pngfilt.dll", "mshtml.dll", "mshtmled.dll", "jscript.dll",
+				"imgutil.dll", "pngfilt.dll", "mshtml.dll", "mshtmled.dll",
+				"jscript.dll", "vbscript.dll", "msxml3.dll", "stdole2.tlb",
 				"inetcpl.cpl", "inetcplc.dll",
 				"browseui.dll", "browselc.dll", "shdocvw.dll", "shdoclc.dll", "shell32.dll",
 				"cards.dll", "getuname.dll", "themeui.dll", "powrprof.dll", "batmeter.dll",
@@ -551,11 +552,13 @@ def populate_windows_tree(
 					'<p>Running native 32-bit little-endian PowerPC Trident (<code>mshtml.dll</code>), '
 					'<code>urlmon.dll</code>, and <code>wininet.dll</code> on Windows XP SP1 Build 2600.1106.</p>\r\n'
 					'<table><tr><th>Component</th><th>Status</th></tr>\r\n'
-					'<tr><td>HTML / CSS Layout</td><td>mshtml.dll + mshtmled.dll + msls31.dll + mlang.dll</td></tr>\r\n'
+					'<tr><td>HTML / CSS Layout</td><td>mshtml.dll + mshtmled.dll + msls31.dll + usp10.dll + mlang.dll</td></tr>\r\n'
 					'<tr><td>Networking</td><td>wininet.dll + urlmon.dll over native tcpip.sys</td></tr>\r\n'
 					'<tr><td>TLS / HTTPS</td><td>TLS 1.2 / 1.3 (ChaCha20-Poly1305 + X25519) via schannel.dll</td></tr>\r\n'
 					'<tr><td>Images</td><td>BMP, GIF, JPEG, ICO + pngfilt.dll / imgutil.dll</td></tr>\r\n'
-					'<tr><td>Scripting</td><td id="js-status">jscript.dll (script did not run)</td></tr>\r\n'
+					'<tr><td>JScript</td><td id="js-status">jscript.dll (script did not run)</td></tr>\r\n'
+					'<tr><td>VBScript</td><td id="vbs-status">vbscript.dll (script did not run)</td></tr>\r\n'
+					'<tr><td>MSXML 3.0</td><td id="xml-status">msxml3.dll (script did not run)</td></tr>\r\n'
 					'</table>\r\n'
 					'<p><button id="js-btn" onclick="bump()">Click me (0)</button> '
 					'<span id="js-detail"></span></p>\r\n'
@@ -575,7 +578,36 @@ def populate_windows_tree(
 					'  for (var i = 0; i < arr.length; i++) sum += arr[i];\r\n'
 					'  document.getElementById("js-status").innerText = eng + " LIVE + innerText (sum=" + sum + ", re=" + (re ? re[1] : "no") + ")";\r\n'
 					'  document.getElementById("js-detail").innerText = "Year: " + (new Date()).getFullYear() + " | Math.sqrt(144)=" + Math.sqrt(144);\r\n'
+					'  try {\r\n'
+					'    var dom = new ActiveXObject("Msxml2.DOMDocument.3.0");\r\n'
+					'    dom.async = false;\r\n'
+					'    dom.setProperty("SelectionLanguage", "XPath");\r\n'
+					'    var ok = dom.loadXML("<os arch=\\"ppc\\"><item>XP</item><item>SP1</item></os>");\r\n'
+					'    var nodes = dom.selectNodes("//item");\r\n'
+					'    var xsl = new ActiveXObject("Msxml2.DOMDocument.3.0");\r\n'
+					'    xsl.async = false;\r\n'
+					'    xsl.loadXML("<xsl:stylesheet version=\\"1.0\\" xmlns:xsl=\\"http://www.w3.org/1999/XSL/Transform\\">'
+					'<xsl:output method=\\"text\\"/>'
+					'<xsl:template match=\\"/os\\">XSLT:<xsl:value-of select=\\"@arch\\"/>=<xsl:for-each select=\\"item\\"><xsl:value-of select=\\".\\"/> </xsl:for-each></xsl:template>'
+					'</xsl:stylesheet>");\r\n'
+					'    var xout = dom.transformNode(xsl);\r\n'
+					'    document.getElementById("xml-status").innerText = "MSXML3 LIVE (load=" + ok + ", xpath=" + nodes.length + ", " + xout + ")";\r\n'
+					'  } catch (e) {\r\n'
+					'    document.getElementById("xml-status").innerText = "MSXML3 ERR: " + e.message;\r\n'
+					'  }\r\n'
 					'})();\r\n'
+					'</script>\r\n'
+					'<script type="text/vbscript">\r\n'
+					'Function VbsCheck()\r\n'
+					'  Dim re, ms, eng, s\r\n'
+					'  eng = ScriptEngine & " " & ScriptEngineMajorVersion & "." & ScriptEngineMinorVersion\r\n'
+					'  Set re = New RegExp\r\n'
+					'  re.Pattern = "([0-9]+)"\r\n'
+					'  Set ms = re.Execute("Build 2600 PPC")\r\n'
+					'  s = eng & " LIVE (re=" & ms(0).SubMatches(0) & ", rev=" & StrReverse("CPP") & ")"\r\n'
+					'  document.getElementById("vbs-status").innerText = s\r\n'
+					'End Function\r\n'
+					'VbsCheck\r\n'
 					'</script>\r\n'
 					'</div></body></html>\r\n',
 					encoding="utf-8",

@@ -943,6 +943,31 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 			},
 		}
 
+	def _msxml3_clsid(desc: str, progid: str = "", viprogid: str = "", threading: str = "Both") -> dict:
+		d: dict = {
+			"": (REG_SZ, utf16le_z(desc)),
+			"InprocServer32": {
+				"": (REG_SZ, utf16le_z("msxml3.dll")),
+				"ThreadingModel": (REG_SZ, utf16le_z(threading)),
+			},
+			"TypeLib": {"": (REG_SZ, utf16le_z("{F5078F18-C551-11D3-89B9-0000F81FE221}"))},
+			"Version": {"": (REG_SZ, utf16le_z("3.0"))},
+		}
+		if progid:
+			d["ProgID"] = {"": (REG_SZ, utf16le_z(progid))}
+		if viprogid:
+			d["VersionIndependentProgID"] = {"": (REG_SZ, utf16le_z(viprogid))}
+		return d
+
+	def _progid(desc: str, clsid: str, olescript: bool = False) -> dict:
+		d: dict = {
+			"": (REG_SZ, utf16le_z(desc)),
+			"CLSID": {"": (REG_SZ, utf16le_z(clsid))},
+		}
+		if olescript:
+			d["OLEScript"] = {}
+		return d
+
 	_merge_tree(root, {
 		"Classes": {
 			".wav": {"": (REG_SZ, utf16le_z("soundrec"))},
@@ -1006,6 +1031,91 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 						"{F0B7A1A3-9847-11CF-8F20-00805F2CD064}": {},
 					},
 				},
+				# VBScript Active Scripting engine + VBScript.RegExp
+				"{B54F3741-5B07-11CF-A4B0-00AA004A55E8}": {
+					"": (REG_SZ, utf16le_z("VB Script Language")),
+					"InprocServer32": {
+						"": (REG_SZ, utf16le_z("vbscript.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Both")),
+					},
+					"ProgID": {"": (REG_SZ, utf16le_z("VBScript"))},
+					"OLEScript": {},
+					"Implemented Categories": {
+						"{F0B7A1A1-9847-11CF-8F20-00805F2CD064}": {},
+						"{F0B7A1A2-9847-11CF-8F20-00805F2CD064}": {},
+					},
+				},
+				"{B54F3742-5B07-11CF-A4B0-00AA004A55E8}": {
+					"": (REG_SZ, utf16le_z("VB Script Language Authoring")),
+					"InprocServer32": {
+						"": (REG_SZ, utf16le_z("vbscript.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Both")),
+					},
+					"ProgID": {"": (REG_SZ, utf16le_z("VBScript Author"))},
+					"OLEScript": {},
+					"Implemented Categories": {
+						"{0AEE2A92-BCBB-11D0-8C72-00C04FC2B085}": {},
+					},
+				},
+				"{B54F3743-5B07-11CF-A4B0-00AA004A55E8}": {
+					"": (REG_SZ, utf16le_z("VB Script Language Encoding")),
+					"InprocServer32": {
+						"": (REG_SZ, utf16le_z("vbscript.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Both")),
+					},
+					"ProgID": {"": (REG_SZ, utf16le_z("VBScript.Encode"))},
+					"OLEScript": {},
+					"Implemented Categories": {
+						"{F0B7A1A1-9847-11CF-8F20-00805F2CD064}": {},
+						"{F0B7A1A2-9847-11CF-8F20-00805F2CD064}": {},
+						"{F0B7A1A3-9847-11CF-8F20-00805F2CD064}": {},
+					},
+				},
+				"{3F4DACA4-160D-11D2-A8E9-00104B365C9F}": {
+					"": (REG_SZ, utf16le_z("VBScript Regular Expression")),
+					"InprocServer32": {
+						"": (REG_SZ, utf16le_z("vbscript.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Apartment")),
+					},
+					"ProgID": {"": (REG_SZ, utf16le_z("VBScript.RegExp"))},
+					"TypeLib": {"": (REG_SZ, utf16le_z("{3F4DACA7-160D-11D2-A8E9-00104B365C9F}"))},
+					"Version": {"": (REG_SZ, utf16le_z("5.5"))},
+				},
+				# MSXML 3.0 (DOM, XPath, XSLT, SAX2, MXWriter, XMLSchemaCache, XMLHTTP, ServerXMLHTTP)
+				"{2933BF90-7B36-11D2-B20E-00C04F983E60}": _msxml3_clsid("XML DOM Document", "Microsoft.XMLDOM.1.0", "Microsoft.XMLDOM"),
+				"{F6D90F11-9C73-11D3-B32E-00C04F990BB4}": _msxml3_clsid("XML DOM Document", "Msxml2.DOMDocument", "Msxml2.DOMDocument"),
+				"{F5078F1B-C551-11D3-89B9-0000F81FE221}": _msxml3_clsid("XML DOM Document 2.6", "Msxml2.DOMDocument.2.6", "Msxml2.DOMDocument"),
+				"{F5078F32-C551-11D3-89B9-0000F81FE221}": _msxml3_clsid("XML DOM Document 3.0", "Msxml2.DOMDocument.3.0", "Msxml2.DOMDocument"),
+				"{2933BF91-7B36-11D2-B20E-00C04F983E60}": _msxml3_clsid("Free threaded XML DOM Document", "Microsoft.FreeThreadedXMLDOM.1.0", "Microsoft.FreeThreadedXMLDOM"),
+				"{F6D90F12-9C73-11D3-B32E-00C04F990BB4}": _msxml3_clsid("Free threaded XML DOM Document", "Msxml2.FreeThreadedDOMDocument", "Msxml2.FreeThreadedDOMDocument"),
+				"{F5078F1C-C551-11D3-89B9-0000F81FE221}": _msxml3_clsid("Free threaded XML DOM Document 2.6", "Msxml2.FreeThreadedDOMDocument.2.6", "Msxml2.FreeThreadedDOMDocument"),
+				"{F5078F33-C551-11D3-89B9-0000F81FE221}": _msxml3_clsid("Free threaded XML DOM Document 3.0", "Msxml2.FreeThreadedDOMDocument.3.0", "Msxml2.FreeThreadedDOMDocument"),
+				"{ED8C108E-4349-11D2-91A4-00C04F7969E8}": _msxml3_clsid("XML HTTP Request", "Microsoft.XMLHTTP.1.0", "Microsoft.XMLHTTP", "Apartment"),
+				"{F6D90F16-9C73-11D3-B32E-00C04F990BB4}": _msxml3_clsid("XML HTTP", "Msxml2.XMLHTTP", "Msxml2.XMLHTTP", "Apartment"),
+				"{F5078F1E-C551-11D3-89B9-0000F81FE221}": _msxml3_clsid("XML HTTP 2.6", "Msxml2.XMLHTTP.2.6", "Msxml2.XMLHTTP", "Apartment"),
+				"{F5078F35-C551-11D3-89B9-0000F81FE221}": _msxml3_clsid("XML HTTP 3.0", "Msxml2.XMLHTTP.3.0", "Msxml2.XMLHTTP", "Apartment"),
+				"{AFBA6B42-5692-48EA-8141-DC517DCF0EF1}": _msxml3_clsid("Server XML HTTP", "Msxml2.ServerXMLHTTP", "Msxml2.ServerXMLHTTP", "Apartment"),
+				"{AFB40FFD-B609-40A3-9828-F88BBE11E4E3}": _msxml3_clsid("Server XML HTTP 3.0", "Msxml2.ServerXMLHTTP.3.0", "Msxml2.ServerXMLHTTP", "Apartment"),
+				"{373984C9-B845-449B-91E7-45AC83036ADE}": _msxml3_clsid("XML Schema Cache", "Msxml2.XMLSchemaCache", "Msxml2.XMLSchemaCache"),
+				"{F5078F1D-C551-11D3-89B9-0000F81FE221}": _msxml3_clsid("XML Schema Cache 2.6", "Msxml2.XMLSchemaCache.2.6", "Msxml2.XMLSchemaCache"),
+				"{F5078F34-C551-11D3-89B9-0000F81FE221}": _msxml3_clsid("XML Schema Cache 3.0", "Msxml2.XMLSchemaCache.3.0", "Msxml2.XMLSchemaCache"),
+				"{2933BF94-7B36-11D2-B20E-00C04F983E60}": _msxml3_clsid("XSL Template", "Msxml2.XSLTemplate", "Msxml2.XSLTemplate"),
+				"{F5078F21-C551-11D3-89B9-0000F81FE221}": _msxml3_clsid("XSL Template 2.6", "Msxml2.XSLTemplate.2.6", "Msxml2.XSLTemplate"),
+				"{F5078F36-C551-11D3-89B9-0000F81FE221}": _msxml3_clsid("XSL Template 3.0", "Msxml2.XSLTemplate.3.0", "Msxml2.XSLTemplate"),
+				"{079AA557-4A18-424A-8EEE-E39F0A8D41B9}": _msxml3_clsid("SAX XML Reader", "Msxml2.SAXXMLReader", "Msxml2.SAXXMLReader"),
+				"{3124C396-FB13-4836-A6AD-1317F1713688}": _msxml3_clsid("SAX XML Reader 3.0", "Msxml2.SAXXMLReader.3.0", "Msxml2.SAXXMLReader"),
+				"{FC220AD8-A72A-4EE8-926E-0B7AD152A020}": _msxml3_clsid("MXXMLWriter", "Msxml2.MXXMLWriter", "Msxml2.MXXMLWriter"),
+				"{3D813DFE-6C91-4A4E-8F41-04346A841D9C}": _msxml3_clsid("MXXMLWriter 3.0", "Msxml2.MXXMLWriter.3.0", "Msxml2.MXXMLWriter"),
+				"{A4C23EC3-6B70-4466-9127-550077239978}": _msxml3_clsid("MXHTMLWriter", "Msxml2.MXHTMLWriter", "Msxml2.MXHTMLWriter"),
+				"{853D1540-C1A7-4AA9-A226-4D3BD301146D}": _msxml3_clsid("MXHTMLWriter 3.0", "Msxml2.MXHTMLWriter.3.0", "Msxml2.MXHTMLWriter"),
+				"{4DD441AD-526D-4A77-9F1B-9841ED802FB0}": _msxml3_clsid("SAXAttributes", "Msxml2.SAXAttributes", "Msxml2.SAXAttributes"),
+				"{3E784A01-F3AE-4DC0-9354-9526B9370EBA}": _msxml3_clsid("SAXAttributes 3.0", "Msxml2.SAXAttributes.3.0", "Msxml2.SAXAttributes"),
+				"{88D969D5-F192-11D4-A65F-0040963251E5}": _msxml3_clsid("MXNamespaceManager", "Msxml2.MXNamespaceManager", "Msxml2.MXNamespaceManager"),
+				"{F5078F19-C551-11D3-89B9-0000F81FE221}": _msxml3_clsid("XML Parser", "Msxml2.XMLParser", "Msxml2.XMLParser"),
+				"{F5078F20-C551-11D3-89B9-0000F81FE221}": _msxml3_clsid("XML Parser 2.6", "Msxml2.XMLParser.2.6", "Msxml2.XMLParser"),
+				"{F5078F31-C551-11D3-89B9-0000F81FE221}": _msxml3_clsid("XML Parser 3.0", "Msxml2.XMLParser.3.0", "Msxml2.XMLParser"),
+				"{CFC399AF-D876-11D0-9C10-00C04FC99C8E}": _msxml3_clsid("XML Document", "msxml", "msxml", "Apartment"),
+				"{48123BC4-99D9-11D1-A6B3-00C04FD91555}": _msxml3_clsid("XML Document", "xmlfile", "xmlfile", "Apartment"),
 				"{3050F4F5-98B5-11CF-BB82-00AA00BDCE0B}": {
 					"": (REG_SZ, utf16le_z("Trident HTMLEditor")),
 					"ProgID": {"": (REG_SZ, utf16le_z("Trident.HTMLEditor.1"))},
@@ -1109,6 +1219,50 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 				"CLSID": {"": (REG_SZ, utf16le_z("{F414C261-6AC0-11CF-B6D1-00AA00BBBB58}"))},
 				"OLEScript": {},
 			},
+			# VBScript ProgIDs
+			"VBScript": _progid("VB Script Language", "{B54F3741-5B07-11CF-A4B0-00AA004A55E8}", olescript=True),
+			"VBS": _progid("VB Script Language", "{B54F3741-5B07-11CF-A4B0-00AA004A55E8}", olescript=True),
+			"VBScript Author": _progid("VB Script Language Authoring", "{B54F3742-5B07-11CF-A4B0-00AA004A55E8}", olescript=True),
+			"VBS Author": _progid("VB Script Language Authoring", "{B54F3742-5B07-11CF-A4B0-00AA004A55E8}", olescript=True),
+			"VBScript.Encode": _progid("VB Script Language Encoding", "{B54F3743-5B07-11CF-A4B0-00AA004A55E8}", olescript=True),
+			"VBScript.RegExp": _progid("VBScript Regular Expression", "{3F4DACA4-160D-11D2-A8E9-00104B365C9F}", olescript=True),
+			# MSXML 3.0 ProgIDs
+			"Microsoft.XMLDOM": _progid("XML DOM Document", "{2933BF90-7B36-11D2-B20E-00C04F983E60}"),
+			"Microsoft.XMLDOM.1.0": _progid("XML DOM Document", "{2933BF90-7B36-11D2-B20E-00C04F983E60}"),
+			"MSXML.DOMDocument": _progid("XML DOM Document", "{2933BF90-7B36-11D2-B20E-00C04F983E60}"),
+			"Microsoft.FreeThreadedXMLDOM": _progid("Free threaded XML DOM Document", "{2933BF91-7B36-11D2-B20E-00C04F983E60}"),
+			"Microsoft.FreeThreadedXMLDOM.1.0": _progid("Free threaded XML DOM Document", "{2933BF91-7B36-11D2-B20E-00C04F983E60}"),
+			"Microsoft.XMLHTTP": _progid("XML HTTP Request", "{ED8C108E-4349-11D2-91A4-00C04F7969E8}"),
+			"Microsoft.XMLHTTP.1.0": _progid("XML HTTP Request", "{ED8C108E-4349-11D2-91A4-00C04F7969E8}"),
+			"Msxml2.DOMDocument": _progid("XML DOM Document", "{F6D90F11-9C73-11D3-B32E-00C04F990BB4}"),
+			"Msxml2.DOMDocument.2.6": _progid("XML DOM Document 2.6", "{F5078F1B-C551-11D3-89B9-0000F81FE221}"),
+			"Msxml2.DOMDocument.3.0": _progid("XML DOM Document 3.0", "{F5078F32-C551-11D3-89B9-0000F81FE221}"),
+			"Msxml2.FreeThreadedDOMDocument": _progid("Free threaded XML DOM Document", "{F6D90F12-9C73-11D3-B32E-00C04F990BB4}"),
+			"Msxml2.FreeThreadedDOMDocument.2.6": _progid("Free threaded XML DOM Document 2.6", "{F5078F1C-C551-11D3-89B9-0000F81FE221}"),
+			"Msxml2.FreeThreadedDOMDocument.3.0": _progid("Free threaded XML DOM Document 3.0", "{F5078F33-C551-11D3-89B9-0000F81FE221}"),
+			"Msxml2.XMLHTTP": _progid("XML HTTP", "{F6D90F16-9C73-11D3-B32E-00C04F990BB4}"),
+			"Msxml2.XMLHTTP.2.6": _progid("XML HTTP 2.6", "{F5078F1E-C551-11D3-89B9-0000F81FE221}"),
+			"Msxml2.XMLHTTP.3.0": _progid("XML HTTP 3.0", "{F5078F35-C551-11D3-89B9-0000F81FE221}"),
+			"Msxml2.ServerXMLHTTP": _progid("Server XML HTTP", "{AFBA6B42-5692-48EA-8141-DC517DCF0EF1}"),
+			"Msxml2.ServerXMLHTTP.3.0": _progid("Server XML HTTP 3.0", "{AFB40FFD-B609-40A3-9828-F88BBE11E4E3}"),
+			"Msxml2.XMLSchemaCache": _progid("XML Schema Cache", "{373984C9-B845-449B-91E7-45AC83036ADE}"),
+			"Msxml2.XMLSchemaCache.2.6": _progid("XML Schema Cache 2.6", "{F5078F1D-C551-11D3-89B9-0000F81FE221}"),
+			"Msxml2.XMLSchemaCache.3.0": _progid("XML Schema Cache 3.0", "{F5078F34-C551-11D3-89B9-0000F81FE221}"),
+			"Msxml2.XSLTemplate": _progid("XSL Template", "{2933BF94-7B36-11D2-B20E-00C04F983E60}"),
+			"Msxml2.XSLTemplate.2.6": _progid("XSL Template 2.6", "{F5078F21-C551-11D3-89B9-0000F81FE221}"),
+			"Msxml2.XSLTemplate.3.0": _progid("XSL Template 3.0", "{F5078F36-C551-11D3-89B9-0000F81FE221}"),
+			"Msxml2.SAXXMLReader": _progid("SAX XML Reader", "{079AA557-4A18-424A-8EEE-E39F0A8D41B9}"),
+			"Msxml2.SAXXMLReader.3.0": _progid("SAX XML Reader 3.0", "{3124C396-FB13-4836-A6AD-1317F1713688}"),
+			"Msxml2.MXXMLWriter": _progid("MXXMLWriter", "{FC220AD8-A72A-4EE8-926E-0B7AD152A020}"),
+			"Msxml2.MXXMLWriter.3.0": _progid("MXXMLWriter 3.0", "{3D813DFE-6C91-4A4E-8F41-04346A841D9C}"),
+			"Msxml2.MXHTMLWriter": _progid("MXHTMLWriter", "{A4C23EC3-6B70-4466-9127-550077239978}"),
+			"Msxml2.MXHTMLWriter.3.0": _progid("MXHTMLWriter 3.0", "{853D1540-C1A7-4AA9-A226-4D3BD301146D}"),
+			"Msxml2.SAXAttributes": _progid("SAXAttributes", "{4DD441AD-526D-4A77-9F1B-9841ED802FB0}"),
+			"Msxml2.SAXAttributes.3.0": _progid("SAXAttributes 3.0", "{3E784A01-F3AE-4DC0-9354-9526B9370EBA}"),
+			"Msxml2.MXNamespaceManager": _progid("MXNamespaceManager", "{88D969D5-F192-11D4-A65F-0040963251E5}"),
+			"Msxml2.XMLParser": _progid("XML Parser", "{F5078F19-C551-11D3-89B9-0000F81FE221}"),
+			"Msxml2.XMLParser.2.6": _progid("XML Parser 2.6", "{F5078F20-C551-11D3-89B9-0000F81FE221}"),
+			"Msxml2.XMLParser.3.0": _progid("XML Parser 3.0", "{F5078F31-C551-11D3-89B9-0000F81FE221}"),
 			"PROTOCOLS": {
 				"Handler": {
 					"http": {
@@ -1164,10 +1318,38 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 				},
 			},
 			"TypeLib": {
+				"{00020430-0000-0000-C000-000000000046}": {
+					"2.0": {
+						"": (REG_SZ, utf16le_z("OLE Automation")),
+						"0": {"win32": {"": (REG_SZ, utf16le_z("C:\\WINDOWS\\system32\\stdole2.tlb"))}},
+					},
+				},
 				"{3050F1C5-98B5-11CF-BB82-00AA00BDCE0B}": {
 					"4.0": {
 						"": (REG_SZ, utf16le_z("Microsoft HTML Object Library")),
 						"0": {"win32": {"": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\system32\\mshtml.tlb"))}},
+					},
+				},
+				"{F5078F18-C551-11D3-89B9-0000F81FE221}": {
+					"3.0": {
+						"": (REG_SZ, utf16le_z("Microsoft XML, v3.0")),
+						"0": {"win32": {"": (REG_SZ, utf16le_z("C:\\WINDOWS\\system32\\msxml3.dll"))}},
+					},
+				},
+				"{3F4DACA7-160D-11D2-A8E9-00104B365C9F}": {
+					"1.0": {
+						"": (REG_SZ, utf16le_z("Microsoft VBScript Regular Expressions 1.0")),
+						"0": {"win32": {"": (REG_SZ, utf16le_z("C:\\WINDOWS\\system32\\vbscript.dll\\2"))}},
+					},
+					"5.5": {
+						"": (REG_SZ, utf16le_z("Microsoft VBScript Regular Expressions 5.5")),
+						"0": {"win32": {"": (REG_SZ, utf16le_z("C:\\WINDOWS\\system32\\vbscript.dll\\3"))}},
+					},
+				},
+				"{3EEF9758-35FC-11D1-8CE4-00C04FC2B185}": {
+					"1.0": {
+						"": (REG_SZ, utf16le_z("Microsoft VBScript Globals")),
+						"0": {"win32": {"": (REG_SZ, utf16le_z("C:\\WINDOWS\\system32\\vbscript.dll"))}},
 					},
 				},
 			},

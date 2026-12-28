@@ -19,15 +19,16 @@ PowerXP boots directly from a hybrid APM+MBR USB stick image (`out/xp_usb.img`, 
 
 - **Boot and Kernel:** `osloader.exe`, `ntkrnlmp.exe`, `hal.dll` (Mac99 Uni-North + MPIC), `bootvid.dll`, `kdcom.dll`, `libcntpr.lib`
 - **Storage, Input, and Video Drivers:** `fastfat.sys`, `ramdisk.sys`, `wmilib.sys`, `kbdclass.sys`, `mouclass.sys`, `macusb.sys` (OHCI USB keyboard, mouse, hub, and mass storage), `macide.sys`, `macfb.sys` / `framebuf.dll`, `r128mp.sys` / `r128disp.dll`
-- **Win32 Subsystem and Core DLLs:** `ntdll.dll`, `smss.exe`, `csrsrv.dll`, `csrss.exe`, `basesrv.dll`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll`, `advapi32.dll`, `msvcrt.dll`, `rpcrt4.dll`, `ole32.dll`, `oleaut32.dll`, `sxs.dll`, `msimg32.dll`, `winmm.dll`, `macsnd.dll`
+- **Win32 Subsystem and Core DLLs:** `ntdll.dll`, `smss.exe`, `csrsrv.dll`, `csrss.exe`, `basesrv.dll`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll`, `advapi32.dll`, `msvcrt.dll`, `rpcrt4.dll`, `ole32.dll`, `oleaut32.dll` (full Wine/ReactOS OLE Automation + `ITypeLib`/`ITypeInfo` + PowerPC `DispCallFunc` + `stdole2.tlb`), `sxs.dll`, `msimg32.dll`, `winmm.dll`, `macsnd.dll`, `usp10.dll` (Uniscribe)
+- **Internet Explorer 6, Scripting, and XML:** `iexplore.exe`, `mshtml.dll`, `mshtmled.dll`, `msls31.dll`, `mlang.dll`, `wininet.dll`, `urlmon.dll`, `version.dll`, `schannel.dll` (TLS 1.2/1.3 via mbedTLS), `wintrust.dll`, `imgutil.dll`, `pngfilt.dll`, `inetcpl.cpl` + `inetcplc.dll`, `jscript.dll`, `vbscript.dll`, `msxml3.dll` (full DOM, XPath, XSLPattern, XSLT via static `libxml2` + `libxslt`, SAX2, MXWriter, XSD schema cache, and `XMLHTTP`)
 - **Shell, Theming, and Common Controls:** `winlogon.exe` (with built-in theme service), `uxtheme.dll`, `luna.msstyles`, `Bliss.bmp`, `comctl32.dll` (v5.82 and WinSxS v6.0), `comdlg32.dll`, `shlwapi.dll`, `shell32.dll` (48x48 XP Luna drive and folder icons), `shdocvw.dll` / `shdoclc.dll`, `browseui.dll` / `browselc.dll`, `explorer.exe`
 - **Networking Stack:** `ndis.sys`, `tdi.sys`, `tcpip.sys`, `afd.sys`, `gmacdrv.sys` (Apple GMAC / SunGEM Ethernet), `ws2help.dll`, `ws2_32.dll`, `wshtcpip.dll`, `msafd.dll`, `mswsock.dll`, `wsock32.dll`, `iphlpapi.dll`, `icmp.dll`, `dnsapi.dll`, plus `dhcpc.exe` (auto-launched by `winlogon.exe`), `ipconfig.exe`, `ping.exe`, `tracert.exe`, `netstat.exe`, and `nettest.exe`
 - **Applications:** `cmd.exe`, `calc.exe`, `notepad.exe`, `regedit.exe`, `taskmgr.exe`, `winver.exe`, `charmap.exe`, `sndvol32.exe`, `mplay32.exe`, `sol.exe`, `freecell.exe`, `winmine.exe` (plus `cards.dll`, `getuname.dll`), and 3D Pinball asset extraction (`apps/extract_pinball.py`)
-- **Control Panel:** `control.exe`, `rundll32.exe`, `desk.cpl` + `themeui.dll` (all 5 Display Properties tabs), `sysdm.cpl`, `main.cpl` (Mouse and Keyboard), `mmsys.cpl`, `intl.cpl`, `access.cpl`, `timedate.cpl`, `powercfg.cpl` + `powrprof.dll` + `batmeter.dll`
+- **Control Panel:** `control.exe`, `rundll32.exe`, `desk.cpl` + `themeui.dll` (all 5 Display Properties tabs), `sysdm.cpl`, `main.cpl` (Mouse and Keyboard), `mmsys.cpl`, `intl.cpl`, `access.cpl`, `timedate.cpl`, `powercfg.cpl` + `powrprof.dll` + `batmeter.dll`, `inetcpl.cpl` + `inetcplc.dll`
 
 ### Not Built / Out of Scope
 
-- Networking UI applets and higher-level browser stacks (`ncpa.cpl`, `inetcpl.cpl`, `telephon.cpl`, `wininet`, `urlmon`)
+- Remaining networking UI applets (`ncpa.cpl`, `telephon.cpl`)
 - HTML/DirectUI-dependent Control Panel applets (`appwiz.cpl`, `nusrmgr.cpl`)
 - Printing/spooler, WMI/COM+ services, and full text-mode/GUI Windows Setup
 
@@ -60,6 +61,7 @@ The build scripts currently reference local paths at the top of each script (`XP
 | `comctl32/`, `comctl32_v6/`, `comdlg32/`, `shlwapi/`, `shell32/`, `shdocvw/`, `browseui/`, `explorer/` | Common controls, common dialogs, shell libraries, and Explorer shell |
 | `winlogon/`, `apps/` | Minimal `winlogon.exe` with embedded theme service and auto-DHCP launch, classic Win32 apps, and Control Panel applets |
 | `net/` | Kernel networking drivers (`ndis`, `tdi`, `tcpip`, `afd`, `gmacdrv`), user-mode WinSock2/IP Helper/DNS DLLs, DHCPv4 client, and CLI tools |
+| `ie/` | Internet Explorer 6 (`iexplore`, `mshtml`, `mshtmled`, `wininet`, `urlmon`, `mlang`, `msls31`, `version`, `schannel`/`wintrust`, `imgutil`/`pngfilt`, `inetcpl`), `jscript.dll`, `vbscript.dll`, `msxml3.dll`, and `usp10.dll` |
 | `assets/`, `qemu_boot/` | Fonts, NLS tables, registry hive generator (`mk_system_hive.py`), disk/USB image builders, and QEMU runner |
 
 ## Build Order
@@ -121,6 +123,20 @@ python3 -P apps/build_cpls.py
 python3 -P net/build_net_drivers.py
 python3 -P net/build_net_usermode.py
 python3 -P net/build_net_tools.py
+python3 -P ie/build_ie_base.py
+python3 -P ie/build_usp10.py
+python3 -P ie/build_mlang.py
+python3 -P ie/build_tls.py
+python3 -P ie/build_wininet.py
+python3 -P ie/build_urlmon.py
+python3 -P ie/build_imgfilt.py
+python3 -P ie/build_mshtml.py
+python3 -P ie/build_mshtmled.py
+python3 -P ie/build_jscript.py
+python3 -P ie/build_vbscript.py
+python3 -P ie/build_msxml3.py
+python3 -P ie/build_inetcpl.py
+python3 -P ie/build_iexplore.py
 ```
 
 ### 5. Disk and USB Image Assembly
