@@ -1,0 +1,201 @@
+Select the PowerPC NT headers, expose the PPC unwind and divide routines,
+and enable imports without implicitly selecting Wx86. Use Clang barriers
+on PPC and leave the RTL splay links assignable.
+
+diff --git a/public/sdk/inc/align.h b/public/sdk/inc/align.h
+index fbf5e6dafd205c6977ca2883e6d98dd87ad1f499..54fe065aebf35e56dced6ff992e50cd65f3862a6 100644
+--- a/public/sdk/inc/align.h
++++ b/public/sdk/inc/align.h
+@@ -119,6 +119,8 @@ Revision History:
+ 
+ #define ALIGN_WORST             8
+ 
++#elif defined(_PPC_)
++#define ALIGN_WORST             8
+ #elif defined(_ALPHA_)
+ 
+ //
+diff --git a/public/sdk/inc/mce.h b/public/sdk/inc/mce.h
+index d15a16ea5ce8781a9667d8421d4c174b34454d01..1cd881331782d0236a4e088ddd5e0239af0faa62 100644
+--- a/public/sdk/inc/mce.h
++++ b/public/sdk/inc/mce.h
+@@ -28,7 +28,7 @@ Revision History:
+ // HalMcaLogInformation
+ //
+ 
+-#if defined(_X86_) || defined(_IA64_) || defined(_AMD64_)
++#if defined(_X86_) || defined(_IA64_) || defined(_AMD64_) || defined(_PPC_)
+ 
+ //
+ // ADDR register for each MCA bank
+@@ -75,7 +75,7 @@ typedef union _MCI_STATS {
+ 
+ #endif // _AMD64_
+ 
+-#if defined(_X86_)
++#if defined(_X86_) || defined(_PPC_)
+ 
+ //
+ // STATUS register for each MCA bank.
+@@ -108,7 +108,7 @@ typedef union _MCI_STATS {
+ 
+ #define MCA_EXTREG_V2MAX       24  // X86: Max. Number of extended registers
+ 
+-#if defined(_X86_) || defined(_AMD64_)
++#if defined(_X86_) || defined(_AMD64_) || defined(_PPC_)
+ 
+ typedef struct _MCA_EXCEPTION {
+ 
+diff --git a/public/sdk/inc/nt.h b/public/sdk/inc/nt.h
+index 44268dc13f0d6a201611989fd0d662a685e8314c..5560098e0648123e76c2380f480d83ba060e02b4 100644
+--- a/public/sdk/inc/nt.h
++++ b/public/sdk/inc/nt.h
+@@ -67,6 +67,9 @@ Revision History:
+ #elif defined(_IA64_)
+ #include "ntia64.h"
+ 
++#elif defined(_PPC_)
++#include "ntppc.h"
++
+ #else
+ #error "no target defined"
+ #endif // _AMD64_
+@@ -105,6 +108,9 @@ Revision History:
+ #elif defined(_IA64_)
+ #include "nxia64.h"
+ 
++#elif defined(_PPC_)
++#include "nxppc.h"
++
+ #else
+ #error "no target defined"
+ #endif // _AMD64_
+diff --git a/public/sdk/inc/ntppc.h b/public/sdk/inc/ntppc.h
+index c3f62270764e020b77cf0cd35c8f73ff4eed75aa..1c966fbeaad4a94d8064c03cb8d62e1b6abf8456 100644
+--- a/public/sdk/inc/ntppc.h
++++ b/public/sdk/inc/ntppc.h
+@@ -47,11 +47,7 @@ extern "C" {
+ // Define system time structure.
+ //
+ 
+-typedef struct _KSYSTEM_TIME {
+-    ULONG LowPart;
+-    LONG High1Time;
+-    LONG High2Time;
+-} KSYSTEM_TIME, *PKSYSTEM_TIME;
++/* KSYSTEM_TIME defined in ntkeapi.h */
+ 
+ //
+ // Define unsupported "keywords".
+@@ -85,6 +81,12 @@ typedef struct _KSYSTEM_TIME {
+ #define DEBUG_LOAD_SYMBOLS_BREAKPOINT   23  // load symbols breakpoint
+ #define DEBUG_UNLOAD_SYMBOLS_BREAKPOINT 24  // unload symbols breakpoint
+ #define DEBUG_COMMAND_STRING_BREAKPOINT 25  // command string breakpoint
++#define BREAKPOINT_BREAK          0
++#define BREAKPOINT_PRINT          1
++#define BREAKPOINT_PROMPT         2
++#define BREAKPOINT_LOAD_SYMBOLS   3
++#define BREAKPOINT_UNLOAD_SYMBOLS 4
++#define BREAKPOINT_COMMAND_STRING 5
+ 
+ //
+ // Define PowerPC specific read control space commands for the
+@@ -151,7 +153,11 @@ VOID
+ // Macros to emit eieio, sync, and isync instructions.
+ //
+ 
+-#if defined(_M_PPC) && defined(_MSC_VER) && (_MSC_VER>=1000)
++#if defined(__clang__) && defined(_M_PPC)
++void __builtin_isync(void);
++#define __builtin_eieio() __asm__ volatile("eieio" ::: "memory")
++#define __builtin_sync()  __asm__ volatile("sync" ::: "memory")
++#elif defined(_M_PPC) && defined(_MSC_VER) && (_MSC_VER>=1000)
+ void __emit( unsigned const __int32 );
+ #define __builtin_eieio() __emit( 0x7C0006AC )
+ #define __builtin_sync()  __emit( 0x7C0004AC )
+diff --git a/public/sdk/inc/ntrtl.h b/public/sdk/inc/ntrtl.h
+index 81d18c586d38412ec8351fdecd31cfe2170e2703..7fc48d38de19b5753f57503d6a568579a7dabd39 100644
+--- a/public/sdk/inc/ntrtl.h
++++ b/public/sdk/inc/ntrtl.h
+@@ -950,7 +950,7 @@ typedef RTL_SPLAY_LINKS *PRTL_SPLAY_LINKS;
+ //
+ 
+ #define RtlParent(Links) (           \
+-    (PRTL_SPLAY_LINKS)(Links)->Parent \
++    ((Links)->Parent) \
+     )
+ 
+ //
+@@ -965,7 +965,7 @@ typedef RTL_SPLAY_LINKS *PRTL_SPLAY_LINKS;
+ //
+ 
+ #define RtlLeftChild(Links) (           \
+-    (PRTL_SPLAY_LINKS)(Links)->LeftChild \
++    ((Links)->LeftChild) \
+     )
+ 
+ //
+@@ -981,7 +981,7 @@ typedef RTL_SPLAY_LINKS *PRTL_SPLAY_LINKS;
+ //
+ 
+ #define RtlRightChild(Links) (           \
+-    (PRTL_SPLAY_LINKS)(Links)->RightChild \
++    ((Links)->RightChild) \
+     )
+ 
+ //
+@@ -4576,7 +4576,7 @@ RtlExtendedMagicDivide (
+ 
+ #endif // defined(_AMD64_)
+ 
+-#if defined(_X86_) || defined(_IA64_)
++#if defined(_X86_) || defined(_IA64_) || defined(_PPC_)
+ 
+ DECLSPEC_DEPRECATED_DDK         // Use native __int64 math
+ NTSYSAPI
+diff --git a/public/sdk/inc/ntxcapi.h b/public/sdk/inc/ntxcapi.h
+index 5b03300e41f1c5d2f48860f4b58c38497f0a2ab2..dcd66b59f3c1249502edc76342439acc945618a5 100644
+--- a/public/sdk/inc/ntxcapi.h
++++ b/public/sdk/inc/ntxcapi.h
+@@ -331,6 +331,19 @@ RtlUnwind2 (
+     IN PCONTEXT ContextRecord
+     );
+ 
++#elif defined(_PPC_)
++
++NTSYSAPI
++VOID
++NTAPI
++RtlUnwind2 (
++    IN PVOID TargetFrame OPTIONAL,
++    IN PVOID TargetIp OPTIONAL,
++    IN PEXCEPTION_RECORD ExceptionRecord OPTIONAL,
++    IN PVOID ReturnValue,
++    IN PCONTEXT ContextRecord
++    );
++
+ #endif
+ 
+ //
+diff --git a/public/sdk/inc/winnt.h b/public/sdk/inc/winnt.h
+index a9653af368a173c7b125e7ba725ad62a06ce0dba..9e4c6c5b433edf0b0868e9c12785ffe7ebe946d8 100644
+--- a/public/sdk/inc/winnt.h
++++ b/public/sdk/inc/winnt.h
+@@ -116,7 +116,7 @@ typedef unsigned long POINTER_64_INT;
+ #include <basetsd.h>
+ 
+ 
+-#if (defined(_M_IX86) || defined(_M_IA64) || defined(_M_AMD64)) && !defined(MIDL_PASS)
++#if (defined(_M_IX86) || defined(_M_IA64) || defined(_M_AMD64) || defined(_M_PPC)) && !defined(MIDL_PASS)
+ #define DECLSPEC_IMPORT __declspec(dllimport)
+ #else
+ #define DECLSPEC_IMPORT
+@@ -4770,7 +4770,7 @@ typedef struct _NT_TIB64 {
+ } NT_TIB64, *PNT_TIB64;
+ 
+ 
+-#if !defined(_X86_) && !defined(_IA64_) && !defined(_AMD64_)
++#if !defined(_X86_) && !defined(_IA64_) && !defined(_AMD64_) && !defined(_PPC_)
+ #define WX86
+ #endif
+ 

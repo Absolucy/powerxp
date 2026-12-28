@@ -1,0 +1,123 @@
+Keep x86 assembly out of the PPC verifier. Use KeYieldProcessor and the
+null timer, and match the scatter/gather callback declarations.
+
+diff --git a/base/ntos/inc/verifier.h b/base/ntos/inc/verifier.h
+index 21746a9dd0786947b57cab9c82beaf74493f25d4..1865c98a0cf94ea71aed0f06293de41a9a75536a 100644
+--- a/base/ntos/inc/verifier.h
++++ b/base/ntos/inc/verifier.h
+@@ -141,7 +141,7 @@ VfGetScatterGatherList (
+     IN PMDL Mdl,
+     IN PVOID CurrentVa,
+     IN ULONG Length,
+-    IN PVOID ExecutionRoutine,
++    IN PDRIVER_LIST_CONTROL ExecutionRoutine,
+     IN PVOID Context,
+     IN BOOLEAN WriteToDevice
+     );
+diff --git a/base/ntos/verifier/vfhal.c b/base/ntos/verifier/vfhal.c
+index 0d1e8b425f116d979d2224ca2e0e30261115b294..ec8b50f967edfa9a57d649085f86c2f6b84f429a 100644
+--- a/base/ntos/verifier/vfhal.c
++++ b/base/ntos/verifier/vfhal.c
+@@ -1060,8 +1060,7 @@ Return Value:
+             VF_ASSERT( ! adapterInformation->Inactive,
+                 HV_ADAPTER_ALREADY_RELEASED,
+                 ("Driver has attempted to access an adapter (%p) that has already been released",
+-                DmaAdapter),
+-                );
++                DmaAdapter));
+ 
+             return adapterInformation;
+         }
+diff --git a/base/ntos/verifier/vfstack.c b/base/ntos/verifier/vfstack.c
+index 703a59e6417d2381c9acf727622b0e66d4803d59..78b893beea4710c507864c1d094a24c7989bb760 100644
+--- a/base/ntos/verifier/vfstack.c
++++ b/base/ntos/verifier/vfstack.c
+@@ -53,7 +53,7 @@ VfStackSeedStack(
+ 
+ --*/
+ {
+-#if !defined(_WIN64)
++#if defined(_X86_)
+     KIRQL oldIrql;
+     PKTHREAD Thread;
+     PULONG StartingAddress;
+diff --git a/base/ntos/verifier/vfutil.c b/base/ntos/verifier/vfutil.c
+index e8ec0624cf350ba7216fc42bfcb496c11c2df1cf..7c9078880c6abd44cdbea75f7e7fe602d14eeb83 100644
+--- a/base/ntos/verifier/vfutil.c
++++ b/base/ntos/verifier/vfutil.c
+@@ -59,7 +59,7 @@ VfUtilIsMemoryRangeReadable(
+             }
+         }
+ 
+-        ((PCHAR) Location)++;
++        Location = (PCHAR)Location + 1;
+         Length--;
+     }
+ 
+@@ -81,7 +81,7 @@ VfUtilIsMemoryRangeReadable(
+             }
+         }
+ 
+-        ((PCHAR) Location) += sizeof(ULONG_PTR);
++        Location = (PCHAR)Location + sizeof(ULONG_PTR);
+         Length -= sizeof(ULONG_PTR);
+     }
+ 
+@@ -103,7 +103,7 @@ VfUtilIsMemoryRangeReadable(
+             }
+         }
+ 
+-        ((PCHAR) Location)++;
++        Location = (PCHAR)Location + 1;
+         Length--;
+     }
+ 
+diff --git a/base/ntos/verifier/vihal.h b/base/ntos/verifier/vihal.h
+index e98d86b19c8b024f15be235d339f7843b830a4b2..6491abf731af4fc4ec9a7b660ec340712068e900 100644
+--- a/base/ntos/verifier/vihal.h
++++ b/base/ntos/verifier/vihal.h
+@@ -129,12 +129,13 @@ Revision History:
+ //////////////////////// Safe multi-processor 64 bit reads and writes
+ /////////////////////////////////////////////////////////////////////
+ 
+-#if defined (_X86_)
++#if defined (_X86_) || defined (_PPC_)
+ 
+-//
+-// Only save the time stamp counter on x86 machines
+-//
++#if defined (_X86_)
+ #define ViRdtsc ViRdtscX86
++#else
++#define ViRdtsc ViRdtscNull
++#endif
+ 
+ //
+ // Structure to do a locked 64 bit write /compare without
+@@ -161,7 +162,7 @@ typedef struct _TIMER64  {
+         if ((ULONG)(WriteLargeInteger).HighPart == (ReadTimer64).TimeHigh1) \
+ 		break; 							\
+ 			  						    \
+-        _asm { rep nop }; 				\
++        KeYieldProcessor(); 				\
+     }
+ 
+ #define SAFE_WRITE_TIMER64(WriteTimer64, ReadLargeInteger)	\
+@@ -488,7 +489,7 @@ VfGetScatterGatherList (
+     IN PMDL Mdl,
+     IN PVOID CurrentVa,
+     IN ULONG Length,
+-    IN PVOID ExecutionRoutine,
++    IN PDRIVER_LIST_CONTROL ExecutionRoutine,
+     IN PVOID Context,
+     IN BOOLEAN WriteToDevice
+     );
+@@ -917,7 +918,7 @@ VfGetPDO (
+ //
+ // System dependent way to get the caller's address
+ //
+-#if defined(_X86_)
++#if defined(_X86_) || defined(_PPC_)
+ 
+ #define GET_CALLING_ADDRESS(CallingAddress)						\
+ {																\

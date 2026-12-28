@@ -1,0 +1,91 @@
+Recognize PowerPC PE32 images and skip BAT-mapped KSEG0 drivers when
+reloading boot drivers. Use HalDisplayString during phase zero and
+assign C: to the boot volume even when mountmgr is absent.
+
+diff --git a/base/ntos/fstub/drivesup.c b/base/ntos/fstub/drivesup.c
+index b5033c6c328f0d9b11dc08cdca412b0c8598a1f3..c9d9a33d1fafc1bc4aaf40279efe639c9477ec1c 100644
+--- a/base/ntos/fstub/drivesup.c
++++ b/base/ntos/fstub/drivesup.c
+@@ -1022,9 +1022,17 @@ Return Value:
+         return 0xFF;
+     }
+ 
+-    if (!UseHardLinksIfNecessary) {
++    if (!UseHardLinksIfNecessary && status != STATUS_OBJECT_NAME_NOT_FOUND) {
+         return 0;
+     }
++    if (status == STATUS_OBJECT_NAME_NOT_FOUND) {
++        RtlAnsiStringToUnicodeString(&unicodeString, NtDeviceName, TRUE);
++        if (RtlEqualUnicodeString(&unicodeString, DeviceName, TRUE)) {
++            RtlFreeUnicodeString(&unicodeString);
++            return 'C';
++        }
++        RtlFreeUnicodeString(&unicodeString);
++    }
+ 
+     RtlInitUnicodeString(&floppyPrefix, L"\\Device\\Floppy");
+     RtlInitUnicodeString(&cdromPrefix, L"\\Device\\CdRom");
+@@ -1662,6 +1670,18 @@ Return Value:
+         diskCount = actualDiskCount;
+     }
+ 
++    if (!IoRemoteBootClient && NtDeviceName != NULL && NtDeviceName->Length > 0) {
++        UNICODE_STRING bootDev, bootLink;
++        RtlAnsiStringToUnicodeString(&bootDev, NtDeviceName, TRUE);
++        RtlInitUnicodeString(&bootLink, L"\\DosDevices\\C:");
++        if (NT_SUCCESS(IoCreateSymbolicLink(&bootLink, &bootDev))) {
++            if (NtSystemPath != NULL) {
++                NtSystemPath[0] = 'C';
++            }
++        }
++        RtlFreeUnicodeString(&bootDev);
++    }
++
+     harddiskDerangementArray = IopComputeHarddiskDerangements(diskCount);
+ 
+     for (k = 0; k < diskCount; k++) {
+diff --git a/base/ntos/init/bootvid.c b/base/ntos/init/bootvid.c
+index f4d2f4c8b1779b30823de5278104e70994d92a3b..625459d209b3a1852f42964ee4c738412eea2e5b 100644
+--- a/base/ntos/init/bootvid.c
++++ b/base/ntos/init/bootvid.c
+@@ -627,6 +627,9 @@ Arguments:
+ 
+         return TRUE;
+ 
++    } else if (InbvDisplayDebugStrings && Str != NULL) {
++        HalDisplayString(Str);
++        return TRUE;
+     } else {
+ 
+         return FALSE;
+diff --git a/base/ntos/mm/creasect.c b/base/ntos/mm/creasect.c
+index 597cd26cf4cf9a1e58f2eec7049826337e6bc44f..1327a0b55189ce008bac3c1319f9fb81478c36c0 100644
+--- a/base/ntos/mm/creasect.c
++++ b/base/ntos/mm/creasect.c
+@@ -3805,7 +3805,8 @@ Return Value:
+     }                                                               \
+                                                                     \
+     if (((Hdr)->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC) && \
+-        !((Hdr)->FileHeader.Machine == IMAGE_FILE_MACHINE_I386) ) { \
++        !(((Hdr)->FileHeader.Machine == IMAGE_FILE_MACHINE_I386) || \
++          ((Hdr)->FileHeader.Machine == IMAGE_FILE_MACHINE_POWERPC))) { \
+         return STATUS_INVALID_IMAGE_FORMAT;                         \
+     }                                                               \
+                                                                     \
+diff --git a/base/ntos/mm/sysload.c b/base/ntos/mm/sysload.c
+index a1833f5cee18f7a352153a928b52eac9d2a7bfa0..ac6db79cdaf822f422ebd2216442c6a30e485ff0 100644
+--- a/base/ntos/mm/sysload.c
++++ b/base/ntos/mm/sysload.c
+@@ -6625,6 +6625,12 @@ Environment:
+                                            KLDR_DATA_TABLE_ENTRY,
+                                            InLoadOrderLinks);
+ 
++#if defined(_PPC_)
++        if (MI_IS_PHYSICAL_ADDRESS (DataTableEntry->DllBase)) {
++            continue;
++        }
++#endif
++
+         NtHeader = RtlImageNtHeader (DataTableEntry->DllBase);
+ 
+         //

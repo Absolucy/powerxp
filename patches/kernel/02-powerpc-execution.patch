@@ -1,0 +1,86 @@
+Report the PowerPC image type to user mode. Use IAR when restarting an
+interrupted SList pop and GPR3 for the Win32 thread start address.
+Select the 32-bit queue and WMI paths for PPC.
+
+diff --git a/base/ntos/ex/nbqueue.c b/base/ntos/ex/nbqueue.c
+index a61cd24c0e30f24145c7360b83992da7f1fa0a52..e82a85fad921d82a2afef2b2248192834e3c912e 100644
+--- a/base/ntos/ex/nbqueue.c
++++ b/base/ntos/ex/nbqueue.c
+@@ -39,7 +39,7 @@ typedef union _NBQUEUE_POINTER {
+     LONG64 Data;
+ } NBQUEUE_POINTER, *PNBQUEUE_POINTER;
+ 
+-#elif defined(_X86_)
++#elif defined(_X86_) || defined(_PPC_)
+ 
+ typedef union _NBQUEUE_POINTER {
+     struct {
+@@ -108,7 +108,7 @@ UnpackNBQPointer (
+     return (PVOID)((LONG64)(Entry->Node));
+ }
+ 
+-#elif defined(_X86_)
++#elif defined(_X86_) || defined(_PPC_)
+ 
+ __inline
+ VOID
+diff --git a/base/ntos/init/init.c b/base/ntos/init/init.c
+index 6ab94e1dfdc741a44dcace32c94307de7444cb90..ff6744e2b6e7d9e01caf3e496282b36126704d99 100644
+--- a/base/ntos/init/init.c
++++ b/base/ntos/init/init.c
+@@ -1363,6 +1363,11 @@ Return Value:
+         SharedUserData->ImageNumberLow = IMAGE_FILE_MACHINE_IA64;
+         SharedUserData->ImageNumberHigh = IMAGE_FILE_MACHINE_IA64;
+ 
++#elif defined(_PPC_)
++
++        SharedUserData->ImageNumberLow = IMAGE_FILE_MACHINE_POWERPC;
++        SharedUserData->ImageNumberHigh = IMAGE_FILE_MACHINE_POWERPC;
++
+ #else
+ 
+ #error "no target architecture"
+diff --git a/base/ntos/ke/apcsup.c b/base/ntos/ke/apcsup.c
+index ccc0a95b763dd255e3901b04e97e84009fad72e1..7dd38c710debf4106153397473d1433bab06d0c6 100644
+--- a/base/ntos/ke/apcsup.c
++++ b/base/ntos/ke/apcsup.c
+@@ -133,6 +133,11 @@ Return Value:
+             TrapFrame->Eip = (ULONG)&ExpInterlockedPopEntrySListResume;
+         }
+ 
++#elif defined(_PPC_)
++        if ((TrapFrame->Iar >= (ULONG)&ExpInterlockedPopEntrySListResume) &&
++            (TrapFrame->Iar <= (ULONG)&ExpInterlockedPopEntrySListEnd)) {
++            TrapFrame->Iar = (ULONG)&ExpInterlockedPopEntrySListResume;
++        }
+ #else
+ #error "No Target Architecture"
+ #endif
+diff --git a/base/ntos/ps/create.c b/base/ntos/ps/create.c
+index afa5f0b7def7a50d1883d1d1e62105689a9dfd1b..e903f923a1c22c157b1d44165f25899685dac14e 100644
+--- a/base/ntos/ps/create.c
++++ b/base/ntos/ps/create.c
+@@ -506,6 +506,10 @@ Return Value:
+ 
+             Thread->Win32StartAddress = (PVOID)ThreadContext->Eax;
+ 
++#elif defined(_PPC_)
++
++            Thread->Win32StartAddress = (PVOID)ThreadContext->Gpr3;
++
+ #else
+ 
+ #error "no target architecture"
+diff --git a/base/ntos/wmi/dataprov.c b/base/ntos/wmi/dataprov.c
+index b959c4023346d9215a4e351a6f46f6db381e701c..87076c767bb8285e4ed28159c5b6826fc0cea409 100644
+--- a/base/ntos/wmi/dataprov.c
++++ b/base/ntos/wmi/dataprov.c
+@@ -223,7 +223,7 @@ typedef enum
+     PnPIdGuidIndex =      0,
+     PnPIdInstanceNamesGuidIndex,
+     MSAcpiInfoGuidIndex,
+-#if  defined(_AMD64_) || defined(_IA64_) || defined(i386) || defined(MEMPHIS)
++#if  defined(_AMD64_) || defined(_IA64_) || defined(i386) || defined(MEMPHIS) || defined(_PPC_)
+     SmbiosDataGuidIndex,
+     SysidUuidGuidIndex,
+     Sysid1394GuidIndex,

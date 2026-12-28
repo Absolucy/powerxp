@@ -1,0 +1,133 @@
+Declare disk types before their prototypes and match the quota and
+power callback signatures. Store the DMA regions on the hibernation
+context.
+
+diff --git a/base/ntos/inc/io.h b/base/ntos/inc/io.h
+index b106eef97cf58b3f42a9addc30d04f73e702d2eb..de585ab1ed7a414b2af98199b1e09319681cc213 100644
+--- a/base/ntos/inc/io.h
++++ b/base/ntos/inc/io.h
+@@ -5277,6 +5277,11 @@ IoWritePartitionTable(
+     IN struct _DRIVE_LAYOUT_INFORMATION *PartitionBuffer
+     );
+ 
++struct _CREATE_DISK;
++struct _DRIVE_LAYOUT_INFORMATION_EX;
++struct _SET_PARTITION_INFORMATION_EX;
++struct _DISK_GEOMETRY_EX;
++
+ NTKERNELAPI
+ NTSTATUS
+ IoCreateDisk(
+diff --git a/base/ntos/io/iomgr/qsquota.c b/base/ntos/io/iomgr/qsquota.c
+index f0a22c949d6b518c30c992eccbbb493a1069f5f1..1a596f18ca07dc51423401281e3f328740a31245 100644
+--- a/base/ntos/io/iomgr/qsquota.c
++++ b/base/ntos/io/iomgr/qsquota.c
+@@ -40,7 +40,7 @@ NtQueryQuotaInformationFile(
+     IN BOOLEAN ReturnSingleEntry,
+     IN PVOID SidList OPTIONAL,
+     IN ULONG SidListLength,
+-    IN PULONG StartSid OPTIONAL,
++    IN PSID StartSid OPTIONAL,
+     IN BOOLEAN RestartScan
+     )
+ 
+diff --git a/base/ntos/io/pnpmgr/pnppower.c b/base/ntos/io/pnpmgr/pnppower.c
+index f960398358175447009a4e50a98c59e594230b86..cbf70924b79ca354a4e456297040e204190d1657 100644
+--- a/base/ntos/io/pnpmgr/pnppower.c
++++ b/base/ntos/io/pnpmgr/pnppower.c
+@@ -48,9 +48,10 @@ IopFreePoDeviceNotifyListHead (
+ 
+ NTSTATUS
+ IoBuildPoDeviceNotifyList (
+-    IN OUT PPO_DEVICE_NOTIFY_ORDER  Order
++    IN OUT PVOID  OrderArg
+     )
+ {
++    PPO_DEVICE_NOTIFY_ORDER Order = (PPO_DEVICE_NOTIFY_ORDER)OrderArg;
+     PLIST_ENTRY             link;
+     PPO_DEVICE_NOTIFY       notify, parentnotify;
+     PDEVICE_NODE            node;
+@@ -308,7 +309,7 @@ IoBuildPoDeviceNotifyList (
+ 
+ PVOID
+ IoGetPoNotifyParent(
+-    IN PPO_DEVICE_NOTIFY Notify
++    IN PVOID NotifyArg
+     )
+ /*++
+ 
+@@ -329,6 +330,7 @@ Return Value:
+ 
+ {
+     PDEVICE_NODE Node;
++    PPO_DEVICE_NOTIFY Notify = (PPO_DEVICE_NOTIFY)NotifyArg;
+ 
+     Node = Notify->Node;
+     if (Node->Parent != IopRootDeviceNode) {
+@@ -341,8 +343,8 @@ Return Value:
+ 
+ VOID
+ IoMovePoNotifyChildren(
+-    IN PPO_DEVICE_NOTIFY Notify,
+-    IN PPO_DEVICE_NOTIFY_ORDER Order
++    IN PVOID NotifyArg,
++    IN PVOID OrderArg
+     )
+ /*++
+ 
+@@ -369,6 +371,8 @@ Return Value:
+     PDEVICE_NODE Child;
+     PPO_DEVICE_NOTIFY ChildNotify;
+     PPO_NOTIFY_ORDER_LEVEL Level;
++    PPO_DEVICE_NOTIFY Notify = (PPO_DEVICE_NOTIFY)NotifyArg;
++    PPO_DEVICE_NOTIFY_ORDER Order = (PPO_DEVICE_NOTIFY_ORDER)OrderArg;
+ 
+     Node = Notify->Node;
+     Child = Node->Child;
+@@ -415,9 +419,10 @@ IopFreePoDeviceNotifyListHead (
+ 
+ VOID
+ IoFreePoDeviceNotifyList (
+-    IN OUT PPO_DEVICE_NOTIFY_ORDER  Order
++    IN OUT PVOID  OrderArg
+     )
+ {
++    PPO_DEVICE_NOTIFY_ORDER Order = (PPO_DEVICE_NOTIFY_ORDER)OrderArg;
+     ULONG                   i;
+     PLIST_ENTRY ListHead;
+     PLIST_ENTRY Link;
+diff --git a/base/ntos/po/hiber.c b/base/ntos/po/hiber.c
+index 67df648dd03c982926ae71e285c01d04e6e8ade8..a3e3d81e559fd274967cf54ab37c034759bc5361 100644
+--- a/base/ntos/po/hiber.c
++++ b/base/ntos/po/hiber.c
+@@ -1632,7 +1632,7 @@ Return Value:
+             ((PCOMPRESSION_BLOCK) HiberContext->CompressionBlock)->Buffer;
+ 
+         // Allocate delayed IO buffer
+-        DmaIoPtr = NULL;
++        HiberContext->DmaIO = NULL;
+ 
+         {
+             PUCHAR Ptr;
+@@ -1646,7 +1646,7 @@ Return Value:
+                 // 3. Buffers themselves
+ 
+                 RtlZeroMemory (Ptr, Size);   // Clean IO and DumpLocalData
+-                DmaIoPtr = (DMA_IOREGIONS *) (Ptr + IO_DUMP_WRITE_DATA_SIZE);
++                HiberContext->DmaIO = (DMA_IOREGIONS *) (Ptr + IO_DUMP_WRITE_DATA_SIZE);
+ 
+                 DmaIoPtr->DumpLocalData = Ptr;
+                 Ptr += Size;
+diff --git a/base/ntos/po/sys.c b/base/ntos/po/sys.c
+index 5019dc879b5a998f1e198875478a47b4f23ba94a..7dd8732fd880fc32c53b5b6009cda31dadbfcd85 100644
+--- a/base/ntos/po/sys.c
++++ b/base/ntos/po/sys.c
+@@ -98,7 +98,7 @@ WCHAR           PopHibernationErrorSubtstitionString[128];
+ NTSTATUS
+ PopInvokeSystemStateHandler (
+     IN POWER_STATE_HANDLER_TYPE Type,
+-    IN PVOID Memory
++    IN PPOP_HIBER_CONTEXT HiberContext
+     );
+ 
+ VOID

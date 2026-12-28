@@ -18,7 +18,6 @@ OUT_DIR = BUILD_ROOT / "out"
 SRC_DIR = OUT_DIR / "src"
 GEN_DIR = OUT_DIR / "gen"
 LIB_DIR = OUT_DIR / "lib"
-PPC_DIR = BUILD_ROOT / "ppc"
 NT4_ROOT = Path("/home/lucy/Code/sources/misc/winnt4")
 XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
 
@@ -906,12 +905,12 @@ def main() -> int:
 	))
 
 	for fname in PPC_RTL_C_SRCS:
-		src = PPC_DIR / "base/ntos/rtl/ppc" / fname
+		src = SRC_DIR / "base/ntos/rtl/ppc" / fname
 		obj = OBJ_DIR / "rtl_ppc" / f"{Path(fname).stem}.obj"
 		jobs.append((src, obj, NTDLL_C_FLAGS + c_incs))
 
 	for fname in PPC_RTL_ASM_SRCS:
-		src = PPC_DIR / "base/ntos/rtl/ppc" / fname
+		src = SRC_DIR / "base/ntos/rtl/ppc" / fname
 		obj = OBJ_DIR / "rtl_ppc" / f"{Path(fname).stem}.obj"
 		jobs.append((src, obj, ASM_FLAGS + asm_incs))
 

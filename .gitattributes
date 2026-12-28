@@ -1,0 +1,2 @@
+# Context lines in Git diffs include a space before blank lines and leading tabs.
+patches/**/*.patch -text whitespace=-trailing-space,-space-before-tab

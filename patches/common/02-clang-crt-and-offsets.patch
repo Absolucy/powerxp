@@ -1,0 +1,53 @@
+Clang supplies the PowerPC varargs layout and constant field offsets.
+Expose the SEH keyword aliases only to C so C++ keeps its own try keyword.
+
+diff --git a/public/sdk/inc/crt/excpt.h b/public/sdk/inc/crt/excpt.h
+index b78b98b3f15411fb6d97429f247207ebd7c0ff3e..4fddc2d591ad6e7d7522b3b6ef2e4ffbe978dbb9 100644
+--- a/public/sdk/inc/crt/excpt.h
++++ b/public/sdk/inc/crt/excpt.h
+@@ -123,6 +123,12 @@ _CRTIMP EXCEPTION_DISPOSITION __C_specific_handler (
+ 
+ #ifdef  _MSC_VER
+ 
++#if !defined(__cplusplus)
++#define try                         __try
++#define except                      __except
++#define finally                     __finally
++#define leave                       __leave
++#endif
+ #define GetExceptionCode            _exception_code
+ #define exception_code              _exception_code
+ #define GetExceptionInformation     (struct _EXCEPTION_POINTERS *)_exception_info
+diff --git a/public/sdk/inc/crt/stdarg.h b/public/sdk/inc/crt/stdarg.h
+index 7c4a45560d576678f763d1fe8b2adf2acc36598c..4f36e012b5deea0383bb6b2375ad51acea20c94b 100644
+--- a/public/sdk/inc/crt/stdarg.h
++++ b/public/sdk/inc/crt/stdarg.h
+@@ -153,9 +153,15 @@ extern void * __builtin_va_start(va_list, ...);
+ #define _ALIGNIT(ap,t) \
+         ((((int)(ap))+(sizeof(t)<8?3:7)) & (sizeof(t)<8?~3:~7))
+ 
++#if defined(__clang__)
++#define va_start(ap,v)  __builtin_va_start(ap, v)
++#define va_arg(ap,t)    __builtin_va_arg(ap, t)
++#define va_end(ap)      __builtin_va_end(ap)
++#else
+ #define va_start(ap,v)  ( ap = (va_list)_ADDRESSOF(v) + _INTSIZEOF(v) )
+ #define va_arg(ap,t)    ( *(t *)((ap = (char *) (_ALIGNIT(ap, t) + _INTSIZEOF(t))) - _INTSIZEOF(t)) )
+ #define va_end(ap)      ( ap = (va_list)0 )
++#endif
+ 
+ #elif defined(_M_IA64)
+ 
+diff --git a/public/sdk/inc/ntdef.h b/public/sdk/inc/ntdef.h
+index 72df27639a888072d7bec818aafc3b942fefef4d..a896f1a2daee65b45929c96f362ad5e0a698928d 100644
+--- a/public/sdk/inc/ntdef.h
++++ b/public/sdk/inc/ntdef.h
+@@ -1359,7 +1359,7 @@ typedef struct  _OBJECTID {     // size is 20
+ // Calculate the byte offset of a field in a structure of type type.
+ //
+ 
+-#define FIELD_OFFSET(type, field)    ((LONG)(LONG_PTR)&(((type *)0)->field))
++#define FIELD_OFFSET(type, field)    ((LONG)__builtin_offsetof(type, field))
+ 
+ #if(_WIN32_WINNT > 0x0500)
+ 

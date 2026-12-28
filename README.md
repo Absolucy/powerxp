@@ -9,6 +9,7 @@ PowerXP boots directly from a hybrid APM+MBR USB stick image (`out/xp_usb.img`, 
 - [Current Status](#current-status)
 - [Prerequisites](#prerequisites)
 - [Repository Layout](#repository-layout)
+- [Kernel Sources](#kernel-sources)
 - [Build Order](#build-order)
 - [Booting and Testing](#booting-and-testing)
 - [Known Limitations](#known-limitations)
@@ -40,6 +41,7 @@ The build scripts currently reference local paths at the top of each script (`XP
 | :--- | :--- |
 | Custom LLVM/Clang/LLD for `powerpcle-pc-windows-msvc` | Compiles C, C++, and PowerPC NT assembly, archives native PowerPC long-form COFF import libraries, and links PE/COFF binaries (expected under `/opt/llvm-ppc-nt/bin`) |
 | Windows XP SP1 (`nt5src`) source tree | Upstream NT 5.1 sources compiled out-of-tree (`XP_ROOT`) |
+| Git | Apply kernel patches and prepare isolated copies for editing. The XP source tree can be a plain directory. |
 | Windows NT 4.0 (`winnt4`) source tree | Reference PowerPC NT4 sources used for PowerPC-specific kernel/user-mode ports (`NT4_ROOT`) |
 | Mac99 ARC firmware ISO and driver sources (`maciNTosh`) | Provides `arcloader_unin`/`arcunin` boot ISO for USB image assembly and Mac99 driver sources (`macfb`, `r128`, `macusb`, `macide`, `macsnd`) |
 | Python 3, Ninja, Wine, `mtools`, `xorriso`, `hfsutils` (`hformat`/`hmount`/`hcopy`/`humount`), `dosfstools` (`mkfs.fat`) | Build orchestration, resource/IDL compilation (`rc.exe` / `midl.exe` under Wine), and hybrid HFS+FAT16 image creation |
@@ -52,7 +54,9 @@ The build scripts currently reference local paths at the top of each script (`XP
 
 | Directory | Contents |
 | :--- | :--- |
-| `build.py`, `ppc/` | Kernel/HAL/bootvid/kdcom build harness and PowerPC NT kernel/RTL architecture files |
+| `build.py`, `tools/` | Prepare the XP source tree, generate offsets and syscall stubs, and build the kernel, HAL, bootvid and kdcom |
+| `overlays/common/`, `overlays/kernel/` | PowerPC SDK headers and kernel/RTL sources, laid out relative to `XP_ROOT` |
+| `patches/common/`, `patches/kernel/` | Ordered Git diffs for shared XP headers and kernel sources |
 | `hal_mac99/`, `bootvid/`, `kdcom/` | Mac99 HAL, linear framebuffer boot video driver, and serial kernel debugger transport |
 | `crt/`, `osloader/`, `drivers/`, `video/` | Kernel CRT (`libcntpr.lib`), ARC `osloader.exe`, boot/USB/IDE drivers, and display drivers |
 | `usermode/`, `win32/`, `win32k/`, `win32gui/` | `ntdll.dll`, `smss.exe`, `csrsrv`/`csrss`/`basesrv`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll` |
@@ -65,11 +69,41 @@ The build scripts currently reference local paths at the top of each script (`XP
 | `ie/` | Internet Explorer 6 (`iexplore`, `mshtml`, `mshtmled`, `wininet`, `urlmon`, `mlang`, `msls31`, `version`, `schannel`/`wintrust`, `imgutil`/`pngfilt`, `inetcpl`), `jscript.dll`, `vbscript.dll`, `msxml3.dll`, and `usp10.dll` |
 | `assets/`, `qemu_boot/` | Fonts, NLS tables, registry hive generator (`mk_system_hive.py`), disk/USB image builders, and QEMU runner |
 
+## Kernel Sources
+
+Run `python3 -P build.py` to prepare `out/src/` without compiling. The kernel build also runs this step automatically. The reference tree for the patches is `nt5src` at `edefc1a0082f675565585321c58da562387f760d`, under `Source/XPSP1/NT`.
+
+The harness starts with links to the XP subtrees. It applies `overlays/common/`, then `patches/common/*.patch`, then `overlays/kernel/` and `patches/kernel/*.patch`. Patch filenames sort lexically within each layer. Git checks the context against private copies before the harness updates `out/src/`. Unchanged patched files keep their timestamps. Adding or removing a path rebuilds the links and invalidates the kernel objects.
+
+- For a new file, edit the corresponding path in `overlays/` directly. For example, [ctxswap.s](overlays/kernel/base/ntos/ke/ppc/ctxswap.s) appears at `out/src/base/ntos/ke/ppc/ctxswap.s`. Add new compilation units to the appropriate `sources` list.
+- For a full replacement of an existing XP or earlier layer file, list its XP-relative path in `overlays/common.replacements` or `overlays/kernel.replacements`, one path per line. The harness rejects unlisted collisions and unused entries.
+- For changes to existing sources, edit a patch as shown below. Treat `out/src/` as read-only because many entries are links to the original tree.
+
+### Edit a patch
+
+Check out a patch into `out/edit/`. The helper copies the files as they were immediately before this patch, records that state in a local Git index and applies the patch for editing.
+
+```bash
+python3 -P build.py --edit-patch patches/kernel/08-clang-lvalues.patch
+# Edit out/edit/kernel/08-clang-lvalues/base/ntos/config/cmwrapr.c
+git -C out/edit/kernel/08-clang-lvalues diff
+python3 -P build.py --refresh-patch patches/kernel/08-clang-lvalues.patch
+python3 -P build.py --link
+```
+
+For a new patch, give `--edit-patch` a new filename and the XP-relative paths to include, for example `python3 -P build.py --edit-patch patches/kernel/11-scheduler.patch base/ntos/ke/thredsup.c`. Use the same filename with `--refresh-patch` after editing.
+
+Refresh preserves the patch description and checks the entire series before replacing the diff. Continue editing in the same directory and refresh again as needed. Move the edit directory aside for a fresh checkout. The normal build reads the saved patches. `--clean` rebuilds `out/src/` and leaves `out/edit/` alone.
+
+Run `python3 -P -m unittest discover -s tests` to test source preparation and patch editing with temporary fixtures.
+
 ## Build Order
 
 Run the component builders in dependency order from the repository root. Every script writes its final binaries into `out/` and import libraries into `out/lib/`.
 
 ### 1. Kernel, CRT, Bootloader, and Drivers
+
+The kernel link step generates the HAL, bootvid and kdcom import libraries from their `.def` files with `llvm-lib`.
 
 ```bash
 python3 -P build.py --clean --gen
@@ -159,13 +193,13 @@ python3 -P qemu_boot/build_disk.py --profile gui out/xp_disk.img
 
 ### QEMU (Mac99)
 
-Run the built-in headless runner or invoke `qemu-system-ppc-nt` directly against `out/arc_boot.img` and `out/xp_usb.img`:
+Rebuild the USB image after linking the kernel. With `out/arc_boot.img` available and no saved ARC boot entries, the headless runner can select `Start Windows NT Setup` at the six-second mark. ARC finds `\xp\osloader.exe` on the USB volume. The loader defaults to a RAM disk when there is enough memory. Allow time to copy the volume before checking the screenshots in `/tmp/nt5_qemu/`.
 
 ```bash
-python3 -P qemu_boot/boot_qemu.py
+python3 -P qemu_boot/boot_qemu.py --usb-disk out/xp_usb.img --arc-setup 6 --no-net --seconds 85 --shots 9,40,48,52,58,65,72,78
 ```
 
-Direct USB boot command:
+For a persistent USB boot, start QEMU interactively, select `Start Windows NT Setup` in ARC and press `2` at the XP boot mode prompt.
 
 ```bash
 qemu-system-ppc-nt \

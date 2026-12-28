@@ -1,0 +1,143 @@
+Use the PowerPC PTE definitions, owner checks and special pool lock.
+Exclude the x86 extra system PDE copy and the large page test from PPC.
+
+diff --git a/base/ntos/mm/debugsup.c b/base/ntos/mm/debugsup.c
+index 6a49b9b24ed867aa0ca4460379512340fe307e43..2d436a86033dbe10cb211953ce5bb1a3e8dceb58 100644
+--- a/base/ntos/mm/debugsup.c
++++ b/base/ntos/mm/debugsup.c
+@@ -102,7 +102,7 @@ Environment:
+ 
+     PteContents = *PointerPte;
+     
+-#if defined(NT_UP) || defined(_IA64_)
++#if defined(NT_UP) || defined(_IA64_) || defined(_PPC_)
+     if (PteContents.u.Hard.Write == 0)
+ #else
+     if (PteContents.u.Hard.Writable == 0)
+@@ -124,7 +124,7 @@ Environment:
+         // coherent.
+         //
+     
+-#if defined(NT_UP) || defined(_IA64_)
++#if defined(NT_UP) || defined(_IA64_) || defined(_PPC_)
+         PteContents.u.Hard.Write = 1;
+ #else
+         PteContents.u.Hard.Writable = 1;
+diff --git a/base/ntos/mm/mapcache.c b/base/ntos/mm/mapcache.c
+index cb33459d3c0f47691aeafc79359b1031ce9660ab..ce30aeeb1a2166c096295e127813e73194dafe3b 100644
+--- a/base/ntos/mm/mapcache.c
++++ b/base/ntos/mm/mapcache.c
+@@ -1676,7 +1676,7 @@ Environment:
+ 
+     MI_SET_GLOBAL_STATE (TempPte, 1);
+ 
+-#if defined (_WIN64)
++#if defined (_WIN64) || defined (_PPC_)
+     if (MI_DETERMINE_OWNER (PointerPte) == 0) {
+         TempPte.u.Long &= ~MM_PTE_OWNER_MASK;
+     }
+@@ -2133,7 +2133,7 @@ Recheck:
+     Pfn2->u2.ShareCount += 1;
+ 
+     MI_SET_GLOBAL_STATE (TempPte, 1);
+-#if defined (_WIN64)
++#if defined (_WIN64) || defined (_PPC_)
+     if (MI_DETERMINE_OWNER (PointerPte) == 0) {
+         TempPte.u.Long &= ~MM_PTE_OWNER_MASK;
+     }
+diff --git a/base/ntos/mm/mi.h b/base/ntos/mm/mi.h
+index 9dbad72b825bce191811e6dd3ce7fd0f88c4948f..400acb38684fcc3df60b56470014ddaca3dab548 100644
+--- a/base/ntos/mm/mi.h
++++ b/base/ntos/mm/mi.h
+@@ -52,6 +52,9 @@ Revision History:
+ #elif defined(_IA64_)
+ #include "..\mm\ia64\miia64.h"
+ 
++#elif defined(_PPC_)
++#include "../mm/ppc/mippc.h"
++
+ #else
+ #error "mm: a target architecture must be defined."
+ #endif
+@@ -2045,7 +2048,7 @@ typedef struct _MMWSL {
+ 
+ } MMWSL, *PMMWSL;
+ 
+-#if defined(_X86_)
++#if defined(_X86_) || defined(_PPC_)
+ extern PMMWSL MmWorkingSetList;
+ #endif
+ 
+diff --git a/base/ntos/mm/mmfault.c b/base/ntos/mm/mmfault.c
+index 415669ed86448b3c3f0a87c91d5cc0f81c8d5505..6a5ee43e3669a4c21c6ddb85bdd4055149e1a39f 100644
+--- a/base/ntos/mm/mmfault.c
++++ b/base/ntos/mm/mmfault.c
+@@ -233,11 +233,13 @@ Environment:
+ #if (_MI_PAGING_LEVELS < 3)
+         MiCheckPdeForPagedPool (VirtualAddress);
+ 
++#if !defined(_PPC_)
+         if (PointerPde->u.Hard.Valid == 1) {
+             if (PointerPde->u.Hard.LargePage == 1) {
+                 return STATUS_SUCCESS;
+             }
+         }
++#endif
+ #endif
+ 
+         if (
+diff --git a/base/ntos/mm/procsup.c b/base/ntos/mm/procsup.c
+index 7ed8993afa4f3375ad6423b941601e5934f50da7..32e14c03c3e7efefb9becea441805517880355bc 100644
+--- a/base/ntos/mm/procsup.c
++++ b/base/ntos/mm/procsup.c
+@@ -748,6 +748,7 @@ Environment:
+         }
+     }
+ 
++#if defined(_X86_)
+     if (MiMaximumSystemExtraSystemPdes) {
+ 
+         PointerFillPte = &PointerPte[MiGetPdeOffset(MiUseMaximumSystemSpace)];
+@@ -757,6 +758,7 @@ Environment:
+                        CurrentAddressSpacePde,
+                        MiMaximumSystemExtraSystemPdes * sizeof(MMPTE));
+     }
++#endif
+ #endif
+ 
+     MiUnmapPageInHyperSpace (CurrentProcess, PointerPte, OldIrql);
+diff --git a/base/ntos/mm/specpool.c b/base/ntos/mm/specpool.c
+index d9d2e1fb0b582a14f93757533b55b6918e85499f..9d3a08f0b769fad28d49885807c1b51371412a55 100644
+--- a/base/ntos/mm/specpool.c
++++ b/base/ntos/mm/specpool.c
+@@ -127,7 +127,7 @@ extern LOGICAL MmPagedPoolMaximumDesired;
+ 
+ extern ULONG MmPteFailures[MaximumPtePoolTypes];
+ 
+-#if defined (_X86_)
++#if defined (_X86_) || defined (_PPC_)
+ extern ULONG MiExtraPtes1;
+ KSPIN_LOCK MiSpecialPoolLock;
+ #endif
+diff --git a/base/ntos/mm/sysptes.c b/base/ntos/mm/sysptes.c
+index 0211c79d3e1e3bbb85a4d6abdfacf511f89ee5af..7306c05be213ecbd98c8c8d436b1ae30688039e7 100644
+--- a/base/ntos/mm/sysptes.c
++++ b/base/ntos/mm/sysptes.c
+@@ -226,7 +226,7 @@ typedef union _PTE_QUEUE_POINTER {
+     LONG64 Data;
+ } PTE_QUEUE_POINTER, *PPTE_QUEUE_POINTER;
+ 
+-#elif defined(_X86_)
++#elif defined(_X86_) || defined(_PPC_)
+ 
+ typedef union _PTE_QUEUE_POINTER {
+     struct {
+@@ -291,7 +291,7 @@ MiReadTbFlushTimeStamp (
+     return (KeReadTbFlushTimeStamp() & (ULONG)0xFFFF);
+ }
+ 
+-#elif defined(_X86_)
++#elif defined(_X86_) || defined(_PPC_)
+ 
+ __inline
+ VOID

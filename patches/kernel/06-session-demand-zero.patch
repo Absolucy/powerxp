@@ -1,0 +1,20 @@
+Use zeroed pages for private demand-zero faults in session images and
+views, including faults without a prototype PTE.
+
+diff --git a/base/ntos/mm/pagfault.c b/base/ntos/mm/pagfault.c
+index 8cdc5fb801115dcc90fcfea9cf4db9b030019909..e832585196e2186a2d164730f5ae59cf79e74e78 100644
+--- a/base/ntos/mm/pagfault.c
++++ b/base/ntos/mm/pagfault.c
+@@ -838,7 +838,11 @@ Environment:
+                 // the system before being used.
+                 //
+ 
+-                if (PrototypePte) {
++                if (PrototypePte ||
++                    ((Process == HYDRA_PROCESS) &&
++                     (MI_IS_SESSION_IMAGE_ADDRESS (VirtualAddress) ||
++                      (((ULONG_PTR)VirtualAddress >= MiSessionViewStart) &&
++                       ((ULONG_PTR)VirtualAddress < MiSessionSpaceWs))))) {
+                     PageFrameIndex = MiRemoveZeroPage (PageColor);
+                 }
+                 else {

@@ -1,0 +1,194 @@
+Restore the ARC system and loader blocks, the PowerPC interrupt levels
+and HAL declarations, and matching KD control types in both header sets.
+
+diff --git a/public/halkit/inc/ntdbg.h b/public/halkit/inc/ntdbg.h
+index 2ca1c69ad4365bb868da54e3ddf8c83118931d9c..4486e45a01a260adf48b94e51bd7848ee3fe8bad 100644
+--- a/public/halkit/inc/ntdbg.h
++++ b/public/halkit/inc/ntdbg.h
+@@ -3800,6 +3800,13 @@ typedef IA64_DBGKD_CONTROL_SET     DBGKD_CONTROL_SET;
+ #elif defined(_AMD64_)
+ typedef AMD64_DBGKD_CONTROL_REPORT DBGKD_CONTROL_REPORT;
+ typedef AMD64_DBGKD_CONTROL_SET    DBGKD_CONTROL_SET;
++#elif defined(_PPC_)
++typedef ALPHA_DBGKD_CONTROL_REPORT DBGKD_CONTROL_REPORT;
++typedef struct _PPC_DBGKD_CONTROL_SET {
++    ULONG Continue;
++    ULONG CurrentSymbolStart;
++    ULONG CurrentSymbolEnd;
++} DBGKD_CONTROL_SET;
+ #endif
+ 
+ 
+diff --git a/public/internal/base/inc/arc.h b/public/internal/base/inc/arc.h
+index be1d5077c52c64a45f273b35554853782ebc5095..73d7c4244fdf11bbed4940c62e3d1c7082aa0834 100644
+--- a/public/internal/base/inc/arc.h
++++ b/public/internal/base/inc/arc.h
+@@ -1403,6 +1403,10 @@ typedef struct _SYSTEM_PARAMETER_BLOCK {
+ 
+ #define SYSTEM_BLOCK ((SYSTEM_PARAMETER_BLOCK *)(KSEG0_BASE | 0x6FE000))
+ 
++#elif defined(_PPC_)
++
++#define SYSTEM_BLOCK ((PSYSTEM_PARAMETER_BLOCK)(KSEG0_BASE | 0x4000))
++
+ #elif defined(_IA64_)
+ 
+ extern SYSTEM_PARAMETER_BLOCK GlobalSystemBlock;
+@@ -1969,6 +1973,45 @@ typedef struct _IA64_LOADER_BLOCK {
+ 
+ } IA64_LOADER_BLOCK, *PIA64_LOADER_BLOCK;
+ 
++typedef struct _PPC_LOADER_BLOCK {
++
++#if defined(_PPC_)
++
++    ULONG InterruptStack;
++    ULONG FirstLevelDcacheSize;
++    ULONG FirstLevelDcacheFillSize;
++    ULONG FirstLevelIcacheSize;
++    ULONG FirstLevelIcacheFillSize;
++    ULONG HashedPageTable;
++    ULONG PanicStack;
++    ULONG PcrPage;
++    ULONG PdrPage;
++    ULONG SecondLevelDcacheSize;
++    ULONG SecondLevelDcacheFillSize;
++    ULONG SecondLevelIcacheSize;
++    ULONG SecondLevelIcacheFillSize;
++    ULONG PcrPage2;
++    UCHAR IcacheMode;
++    UCHAR DcacheMode;
++    USHORT NumberCongruenceClasses;
++    ULONG Kseg0Top;
++    UCHAR MajorVersion;
++    UCHAR MinorVersion;
++    USHORT Reserved;
++    ULONG HashedPageTableSize;
++    PVOID PcrPagesDescriptor;
++    PVOID KernelKseg0PagesDescriptor;
++    ULONG MinimumBlockLength;
++    ULONG MaximumBlockLength;
++
++#else
++
++    ULONG PlaceHolder;
++
++#endif
++
++} PPC_LOADER_BLOCK, *PPPC_LOADER_BLOCK;
++
+ typedef struct _LOADER_PARAMETER_EXTENSION {
+     ULONG   Size; // set to sizeof (struct _LOADER_PARAMETER_EXTENSION)
+     PROFILE_PARAMETER_BLOCK Profile;
+@@ -2042,6 +2085,7 @@ typedef struct _LOADER_PARAMETER_BLOCK {
+         I386_LOADER_BLOCK I386;
+         ALPHA_LOADER_BLOCK Alpha;
+         IA64_LOADER_BLOCK Ia64;
++        PPC_LOADER_BLOCK Ppc;
+     } u;
+ 
+ 
+diff --git a/public/internal/base/inc/ntosp.h b/public/internal/base/inc/ntosp.h
+index 05d52fe9cfeccc9b8363ce5a6bfcdbf3c5c7cc0c..f385ac7a0e51ea1c75e54b445253becf9f4ab5a0 100644
+--- a/public/internal/base/inc/ntosp.h
++++ b/public/internal/base/inc/ntosp.h
+@@ -5727,6 +5727,58 @@ extern NTKERNELAPI ULONG_PTR MmUserProbeAddress;
+ #define VRN_MASK   0xE000000000000000UI64    // Virtual Region Number mask
+ 
+ #endif // defined(_IA64_)
++
++#if defined(_PPC_)
++typedef ULONG PFN_COUNT;
++typedef LONG SPFN_NUMBER, *PSPFN_NUMBER;
++typedef ULONG PFN_NUMBER, *PPFN_NUMBER;
++#define PAGE_SIZE 0x1000
++#define PAGE_SHIFT 12L
++#define ALLOC_PRAGMA 1
++#define ALLOC_DATA_PRAGMA 1
++#define FLUSH_MULTIPLE_MAXIMUM 48
++#if defined(_NTDRIVER_) || defined(_NTDDK_) || defined(_NTIFS_) || defined(_NTHAL_)
++#define NTKERNELAPI DECLSPEC_IMPORT
++#else
++#define NTKERNELAPI
++#endif
++#if !defined(_NTHAL_)
++#define NTHALAPI DECLSPEC_IMPORT
++#else
++#define NTHALAPI
++#endif
++#define PASSIVE_LEVEL 0
++#define LOW_LEVEL 0
++#define APC_LEVEL 1
++#define DISPATCH_LEVEL 2
++#define PROFILE_LEVEL 27
++#define CLOCK1_LEVEL 28
++#define CLOCK2_LEVEL 28
++#define CLOCK_LEVEL 28
++#define IPI_LEVEL 29
++#define POWER_LEVEL 30
++#define HIGH_LEVEL 31
++#define SYNCH_LEVEL (IPI_LEVEL - 1)
++#define MM_HIGHEST_USER_ADDRESS (PVOID)0x7FFEFFFF
++#define MM_USER_PROBE_ADDRESS 0x7FFF0000
++#define MM_LOWEST_USER_ADDRESS (PVOID)0x00010000
++#define MM_SYSTEM_RANGE_START (PVOID)0x80000000
++#define KIPCR 0xffffd000
++#define KIPCR2 0xffffe000
++#define SharedUserData ((KUSER_SHARED_DATA * const)KIPCR2)
++NTHALAPI VOID KeLowerIrql(IN KIRQL NewIrql);
++NTHALAPI VOID KeRaiseIrql(IN KIRQL NewIrql, OUT PKIRQL OldIrql);
++NTKERNELAPI KIRQL KfRaiseIrql(IN KIRQL NewIrql);
++NTKERNELAPI KIRQL KeRaiseIrqlToDpcLevel(VOID);
++NTKERNELAPI KIRQL KeRaiseIrqlToSynchLevel(VOID);
++NTKERNELAPI KIRQL KeGetCurrentIrql(VOID);
++NTKERNELAPI struct _KTHREAD *KeGetCurrentThread(VOID);
++NTKERNELAPI VOID KeFlushIoBuffers(IN PMDL Mdl, IN BOOLEAN ReadOperation, IN BOOLEAN DmaOperation);
++#define ExAcquireSpinLock(Lock, OldIrql) KeAcquireSpinLock((Lock), (OldIrql))
++#define ExReleaseSpinLock(Lock, OldIrql) KeReleaseSpinLock((Lock), (OldIrql))
++#define ExAcquireSpinLockAtDpcLevel(Lock) KeAcquireSpinLockAtDpcLevel(Lock)
++#define ExReleaseSpinLockFromDpcLevel(Lock) KeReleaseSpinLockFromDpcLevel(Lock)
++#endif
+ 
+ //
+ // Define structure of boot driver list.
+@@ -6796,11 +6848,9 @@ KeRaiseIrqlToSynchLevel (
+ 
+ // begin_wdm
+ 
+-#elif defined(_AMD64_)
++#elif defined(_AMD64_) || defined(_PPC_)
+ 
+-//
+-// These function are defined in amd64.h for the AMD64 platform.
+-//
++// Defined in arch header.
+ 
+ #else
+ 
+@@ -7310,7 +7360,7 @@ ExReleaseFastMutexUnsafe (
+     IN PFAST_MUTEX FastMutex
+     );
+ 
+-#if defined(_ALPHA_) || defined(_IA64_) || defined(_AMD64_)
++#if defined(_ALPHA_) || defined(_IA64_) || defined(_AMD64_) || defined(_PPC_)
+ 
+ NTKERNELAPI
+ VOID
+diff --git a/public/internal/sdktools/inc/ntdbg.h b/public/internal/sdktools/inc/ntdbg.h
+index 2ca1c69ad4365bb868da54e3ddf8c83118931d9c..4486e45a01a260adf48b94e51bd7848ee3fe8bad 100644
+--- a/public/internal/sdktools/inc/ntdbg.h
++++ b/public/internal/sdktools/inc/ntdbg.h
+@@ -3800,6 +3800,13 @@ typedef IA64_DBGKD_CONTROL_SET     DBGKD_CONTROL_SET;
+ #elif defined(_AMD64_)
+ typedef AMD64_DBGKD_CONTROL_REPORT DBGKD_CONTROL_REPORT;
+ typedef AMD64_DBGKD_CONTROL_SET    DBGKD_CONTROL_SET;
++#elif defined(_PPC_)
++typedef ALPHA_DBGKD_CONTROL_REPORT DBGKD_CONTROL_REPORT;
++typedef struct _PPC_DBGKD_CONTROL_SET {
++    ULONG Continue;
++    ULONG CurrentSymbolStart;
++    ULONG CurrentSymbolEnd;
++} DBGKD_CONTROL_SET;
+ #endif
+ 
+ 

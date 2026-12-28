@@ -1,0 +1,212 @@
+Use IAR and GPR1 for crash reporting. Set up the PPC debugger data block
+at run time so the 32-bit kernel can populate its 64-bit address fields.
+Keep the PPC context size and page size checks alongside that code.
+
+diff --git a/base/ntos/inc/kd.h b/base/ntos/inc/kd.h
+index 50eecbf1bee1cd58afc6bf851d4bcc67bcf500ec..2699e399cdfb580064081a8cdf7958855b535970 100644
+--- a/base/ntos/inc/kd.h
++++ b/base/ntos/inc/kd.h
+@@ -250,6 +250,8 @@ extern ULONG Kd_WIN2000_Mask;
+ // over the kd protocol.
+ //
+ 
++struct _WMI_BUFFER_HEADER;
++
+ VOID
+ KdReportTraceData(
+     IN struct _WMI_BUFFER_HEADER* Buffer,
+diff --git a/base/ntos/io/iomgr/dumpctl.h b/base/ntos/io/iomgr/dumpctl.h
+index 69f11f652f7779e9d33c391008a139340931c40d..9129493e00ac09a6577f5cd20acfd965f67d0baa 100644
+--- a/base/ntos/io/iomgr/dumpctl.h
++++ b/base/ntos/io/iomgr/dumpctl.h
+@@ -78,6 +78,13 @@ typedef struct _DUMP_CONTROL_BLOCK {
+ #define CURRENT_IMAGE_TYPE()        IMAGE_FILE_MACHINE_IA64
+ #define PaeEnabled() (FALSE)
+ 
++#elif defined(_PPC_)
++
++#define PROGRAM_COUNTER(_context)   ((_context)->Iar)
++#define STACK_POINTER(_context)     ((_context)->Gpr1)
++#define CURRENT_IMAGE_TYPE()        IMAGE_FILE_MACHINE_POWERPC
++#define PaeEnabled() (FALSE)
++
+ #else
+ 
+ #error ("unknown processor type")
+diff --git a/base/ntos/kd64/kddata.c b/base/ntos/kd64/kddata.c
+index d27300cef6808ed3fbea43de9a623ee262c979d7..4d78b2ff92f612375ee7857c7f6bd071ffb46e0a 100644
+--- a/base/ntos/kd64/kddata.c
++++ b/base/ntos/kd64/kddata.c
+@@ -130,6 +130,11 @@ DBGKD_GET_VERSION64 KdVersionBlock = {
+     DBGKD_VERS_FLAG_HSS| DBGKD_VERS_FLAG_PTR64 | DBGKD_VERS_FLAG_DATA,
+     IMAGE_FILE_MACHINE_IA64,
+ 
++#elif defined(_M_PPC)
++
++    DBGKD_VERS_FLAG_DATA,
++    IMAGE_FILE_MACHINE_POWERPC,
++
+ #endif
+ 
+     PACKET_TYPE_MAX,
+@@ -142,6 +147,95 @@ DBGKD_GET_VERSION64 KdVersionBlock = {
+     0
+ };
+ 
++#if defined(_PPC_)
++KDDEBUGGER_DATA64 KdDebuggerDataBlock = {
++    {0},
++    0, 0, 0,
++    (USHORT)FIELD_OFFSET(KTHREAD, CallbackStack),
++    (USHORT)FIELD_OFFSET(KCALLOUT_FRAME, CbStk),
++    0,
++    0,
++};
++
++VOID
++KdpInitializeDebuggerDataBlock(
++    VOID
++    )
++{
++    KdDebuggerDataBlock.BreakpointWithStatus = (ULONG64)(LONG_PTR)RtlpBreakWithStatusInstruction;
++    KdDebuggerDataBlock.KiCallUserMode = (ULONG64)(LONG_PTR)KiCallUserMode;
++    KdDebuggerDataBlock.PsLoadedModuleList = (ULONG64)(LONG_PTR)&PsLoadedModuleList;
++    KdDebuggerDataBlock.PsActiveProcessHead = (ULONG64)(LONG_PTR)&PsActiveProcessHead;
++    KdDebuggerDataBlock.PspCidTable = (ULONG64)(LONG_PTR)&PspCidTable;
++    KdDebuggerDataBlock.ExpSystemResourcesList = (ULONG64)(LONG_PTR)&ExpSystemResourcesList;
++    KdDebuggerDataBlock.ExpPagedPoolDescriptor = (ULONG64)(LONG_PTR)&ExpPagedPoolDescriptor;
++    KdDebuggerDataBlock.ExpNumberOfPagedPools = (ULONG64)(LONG_PTR)&ExpNumberOfPagedPools;
++    KdDebuggerDataBlock.KeTimeIncrement = (ULONG64)(LONG_PTR)&KeTimeIncrement;
++    KdDebuggerDataBlock.KeBugCheckCallbackListHead = (ULONG64)(LONG_PTR)&KeBugCheckCallbackListHead;
++    KdDebuggerDataBlock.KiBugcheckData = (ULONG64)(LONG_PTR)KiBugCheckData;
++    KdDebuggerDataBlock.IopErrorLogListHead = (ULONG64)(LONG_PTR)&IopErrorLogListHead;
++    KdDebuggerDataBlock.ObpRootDirectoryObject = (ULONG64)(LONG_PTR)&ObpRootDirectoryObject;
++    KdDebuggerDataBlock.ObpTypeObjectType = (ULONG64)(LONG_PTR)&ObpTypeObjectType;
++    KdDebuggerDataBlock.MmSystemCacheStart = (ULONG64)(LONG_PTR)&MmSystemCacheStart;
++    KdDebuggerDataBlock.MmSystemCacheEnd = (ULONG64)(LONG_PTR)&MmSystemCacheEnd;
++    KdDebuggerDataBlock.MmSystemCacheWs = (ULONG64)(LONG_PTR)&MmSystemCacheWs;
++    KdDebuggerDataBlock.MmPfnDatabase = (ULONG64)(LONG_PTR)&MmPfnDatabase;
++    KdDebuggerDataBlock.MmSystemPtesStart = (ULONG64)(LONG_PTR)MmSystemPtesStart;
++    KdDebuggerDataBlock.MmSystemPtesEnd = (ULONG64)(LONG_PTR)MmSystemPtesEnd;
++    KdDebuggerDataBlock.MmSubsectionBase = (ULONG64)(LONG_PTR)&MmSubsectionBase;
++    KdDebuggerDataBlock.MmNumberOfPagingFiles = (ULONG64)(LONG_PTR)&MmNumberOfPagingFiles;
++    KdDebuggerDataBlock.MmLowestPhysicalPage = (ULONG64)(LONG_PTR)&MmLowestPhysicalPage;
++    KdDebuggerDataBlock.MmHighestPhysicalPage = (ULONG64)(LONG_PTR)&MmHighestPhysicalPage;
++    KdDebuggerDataBlock.MmNumberOfPhysicalPages = (ULONG64)(LONG_PTR)&MmNumberOfPhysicalPages;
++    KdDebuggerDataBlock.MmMaximumNonPagedPoolInBytes = (ULONG64)(LONG_PTR)&MmMaximumNonPagedPoolInBytes;
++    KdDebuggerDataBlock.MmNonPagedSystemStart = (ULONG64)(LONG_PTR)&MmNonPagedSystemStart;
++    KdDebuggerDataBlock.MmNonPagedPoolStart = (ULONG64)(LONG_PTR)&MmNonPagedPoolStart;
++    KdDebuggerDataBlock.MmNonPagedPoolEnd = (ULONG64)(LONG_PTR)&MmNonPagedPoolEnd;
++    KdDebuggerDataBlock.MmPagedPoolStart = (ULONG64)(LONG_PTR)&MmPagedPoolStart;
++    KdDebuggerDataBlock.MmPagedPoolEnd = (ULONG64)(LONG_PTR)&MmPagedPoolEnd;
++    KdDebuggerDataBlock.MmPagedPoolInformation = (ULONG64)(LONG_PTR)&MmPagedPoolInfo;
++    KdDebuggerDataBlock.MmPageSize = (ULONG64)PAGE_SIZE;
++    KdDebuggerDataBlock.MmSizeOfPagedPoolInBytes = (ULONG64)(LONG_PTR)&MmSizeOfPagedPoolInBytes;
++    KdDebuggerDataBlock.MmTotalCommitLimit = (ULONG64)(LONG_PTR)&MmTotalCommitLimit;
++    KdDebuggerDataBlock.MmTotalCommittedPages = (ULONG64)(LONG_PTR)&MmTotalCommittedPages;
++    KdDebuggerDataBlock.MmSharedCommit = (ULONG64)(LONG_PTR)&MmSharedCommit;
++    KdDebuggerDataBlock.MmDriverCommit = (ULONG64)(LONG_PTR)&MmDriverCommit;
++    KdDebuggerDataBlock.MmProcessCommit = (ULONG64)(LONG_PTR)&MmProcessCommit;
++    KdDebuggerDataBlock.MmPagedPoolCommit = (ULONG64)(LONG_PTR)&MmPagedPoolCommit;
++    KdDebuggerDataBlock.MmZeroedPageListHead = (ULONG64)(LONG_PTR)&MmZeroedPageListHead;
++    KdDebuggerDataBlock.MmFreePageListHead = (ULONG64)(LONG_PTR)&MmFreePageListHead;
++    KdDebuggerDataBlock.MmStandbyPageListHead = (ULONG64)(LONG_PTR)&MmStandbyPageListHead;
++    KdDebuggerDataBlock.MmModifiedPageListHead = (ULONG64)(LONG_PTR)&MmModifiedPageListHead;
++    KdDebuggerDataBlock.MmModifiedNoWritePageListHead = (ULONG64)(LONG_PTR)&MmModifiedNoWritePageListHead;
++    KdDebuggerDataBlock.MmAvailablePages = (ULONG64)(LONG_PTR)&MmAvailablePages;
++    KdDebuggerDataBlock.MmResidentAvailablePages = (ULONG64)(LONG_PTR)&MmResidentAvailablePages;
++    KdDebuggerDataBlock.PoolTrackTable = (ULONG64)(LONG_PTR)&PoolTrackTable;
++    KdDebuggerDataBlock.NonPagedPoolDescriptor = (ULONG64)(LONG_PTR)&NonPagedPoolDescriptor;
++    KdDebuggerDataBlock.MmHighestUserAddress = (ULONG64)(LONG_PTR)&MmHighestUserAddress;
++    KdDebuggerDataBlock.MmSystemRangeStart = (ULONG64)(LONG_PTR)&MmSystemRangeStart;
++    KdDebuggerDataBlock.MmUserProbeAddress = (ULONG64)(LONG_PTR)&MmUserProbeAddress;
++    KdDebuggerDataBlock.KdPrintCircularBuffer = (ULONG64)(LONG_PTR)KdPrintCircularBuffer;
++    KdDebuggerDataBlock.KdPrintCircularBufferEnd = (ULONG64)(LONG_PTR)(KdPrintCircularBuffer + sizeof(KdPrintCircularBuffer));
++    KdDebuggerDataBlock.KdPrintWritePointer = (ULONG64)(LONG_PTR)&KdPrintWritePointer;
++    KdDebuggerDataBlock.KdPrintRolloverCount = (ULONG64)(LONG_PTR)&KdPrintRolloverCount;
++    KdDebuggerDataBlock.MmLoadedUserImageList = (ULONG64)(LONG_PTR)&MmLoadedUserImageList;
++    KdDebuggerDataBlock.NtBuildLab = (ULONG64)(LONG_PTR)NtBuildLab;
++    KdDebuggerDataBlock.KiProcessorBlock = (ULONG64)(LONG_PTR)KiProcessorBlock;
++    KdDebuggerDataBlock.MmUnloadedDrivers = (ULONG64)(LONG_PTR)&MmUnloadedDrivers;
++    KdDebuggerDataBlock.MmLastUnloadedDriver = (ULONG64)(LONG_PTR)&MmLastUnloadedDriver;
++    KdDebuggerDataBlock.MmTriageActionTaken = (ULONG64)(LONG_PTR)&MmTriageActionTaken;
++    KdDebuggerDataBlock.MmSpecialPoolTag = (ULONG64)(LONG_PTR)&MmSpecialPoolTag;
++    KdDebuggerDataBlock.KernelVerifier = (ULONG64)(LONG_PTR)&KernelVerifier;
++    KdDebuggerDataBlock.MmVerifierData = (ULONG64)(LONG_PTR)&MmVerifierData;
++    KdDebuggerDataBlock.MmAllocatedNonPagedPool = (ULONG64)(LONG_PTR)&MmAllocatedNonPagedPool;
++    KdDebuggerDataBlock.MmPeakCommitment = (ULONG64)(LONG_PTR)&MmPeakCommitment;
++    KdDebuggerDataBlock.MmTotalCommitLimitMaximum = (ULONG64)(LONG_PTR)&MmTotalCommitLimitMaximum;
++    KdDebuggerDataBlock.CmNtCSDVersion = (ULONG64)(LONG_PTR)&CmNtCSDVersion;
++    KdDebuggerDataBlock.MmPhysicalMemoryBlock = (ULONG64)(LONG_PTR)&MmPhysicalMemoryBlock;
++    KdDebuggerDataBlock.MmSessionBase = (ULONG64)(LONG_PTR)&MmSessionBase;
++    KdDebuggerDataBlock.MmSessionSize = (ULONG64)(LONG_PTR)&MmSessionSize;
++}
++#else
+ KDDEBUGGER_DATA64 KdDebuggerDataBlock = {
+     {0},                                    //  DBGKD_DEBUG_DATA_HEADER Header;
+     (ULONG64)0,
+@@ -279,6 +373,7 @@ KDDEBUGGER_DATA64 KdDebuggerDataBlock = {
+     0,
+ #endif
+ };
++#endif
+ 
+ //
+ // Initialize the component name debug print filter table.
+@@ -444,6 +539,11 @@ C_ASSERT(IA64_PAGE_SHIFT             == PAGE_SHIFT);
+ C_ASSERT(IA64_MM_PTE_TRANSITION_MASK == MM_PTE_TRANSITION_MASK);
+ C_ASSERT(IA64_MM_PTE_PROTOTYPE_MASK  == MM_PTE_PROTOTYPE_MASK);
+ 
++#elif defined(_PPC_)
++
++C_ASSERT(PAGE_SIZE == 0x1000);
++C_ASSERT(sizeof(CONTEXT) == 464);
++
+ #else
+ 
+ #error "no target architecture"
+diff --git a/base/ntos/kd64/kdinit.c b/base/ntos/kd64/kdinit.c
+index 8e3490a24dd9fb136d81d4cca9cf8af83b24b422..fd8d4d0ae50270b4fea565a45329a97b88f06568 100644
+--- a/base/ntos/kd64/kdinit.c
++++ b/base/ntos/kd64/kdinit.c
+@@ -128,6 +128,12 @@ Return Value:
+ 
+         if (!KdpDebuggerDataListHead.Flink)
+         {
++#if defined(_PPC_)
++            {
++                extern VOID KdpInitializeDebuggerDataBlock(VOID);
++                KdpInitializeDebuggerDataBlock();
++            }
++#endif
+             InitializeListHead(&KdpDebuggerDataListHead);
+ 
+             KdRegisterDebuggerDataBlock(KDBG_TAG,
+diff --git a/base/ntos/kd64/kdp.h b/base/ntos/kd64/kdp.h
+index 10b1c87e7d63843bb86a4c2ca17f7352697c5dc0..26c9536630a8bf88a130460dd74f92a845d5891e 100644
+--- a/base/ntos/kd64/kdp.h
++++ b/base/ntos/kd64/kdp.h
+@@ -82,6 +82,8 @@ KdpGetCurrentThread();
+ #define KDP_BREAKPOINT_VALUE KBPT_FUNC
+ 
+ 
++#elif defined(_PPC_)
++#include "ppc/kdpcpu.h"
+ #elif defined(_IA64_)
+ 
+ // IA64 instruction is in a 128-bit bundle. Each bundle consists of 3 instruction slots.
+diff --git a/base/ntos/ke/bugcheck.c b/base/ntos/ke/bugcheck.c
+index 4cea782f67896d5f6288065386ace66bacb80425..b9174642eb4a5deb0f624266908e4ffed5f1857c 100644
+--- a/base/ntos/ke/bugcheck.c
++++ b/base/ntos/ke/bugcheck.c
+@@ -54,6 +54,10 @@ extern PVOID MmPteCodeEnd;
+ 
+ #define PROGRAM_COUNTER(_trapframe) ((_trapframe)->StIIP)
+ 
++#elif defined(_PPC_)
++
++#define PROGRAM_COUNTER(_trapframe) ((_trapframe)->Iar)
++
+ #else
+ 
+ #error "no target architecture"

@@ -1,0 +1,190 @@
+Clang rejects assignment to a cast expression and taking its address.
+Apply conversions to values or pointers while keeping the underlying
+storage addressable.
+
+diff --git a/base/ntos/cache/prefboot.c b/base/ntos/cache/prefboot.c
+index 772fee94afb4e2462dd710e04aba52661ed52b17..c8ea7ee5f639ae8d622a8a57b5a575feffb9f5f8 100644
+--- a/base/ntos/cache/prefboot.c
++++ b/base/ntos/cache/prefboot.c
+@@ -148,7 +148,7 @@ Environment:
+         // If CcPfBootPhase is still OriginalPhase, set it to Phase.
+         //
+ 
+-        NewPhase = InterlockedCompareExchange(&(LONG)CcPfBootPhase, Phase, OriginalPhase);
++        NewPhase = InterlockedCompareExchange((LONG volatile *)&CcPfBootPhase, Phase, OriginalPhase);
+ 
+         if (NewPhase == OriginalPhase) {
+ 
+diff --git a/base/ntos/config/cmtree.c b/base/ntos/config/cmtree.c
+index edb54afd83879ec4194b5edb5d438175e0018e01..a90b290336635fdb74f569f50ea63fc8f8d8e453 100644
+--- a/base/ntos/config/cmtree.c
++++ b/base/ntos/config/cmtree.c
+@@ -191,7 +191,7 @@ Return Value:
+         *ValueCached = TRUE;
+         if (CMP_IS_CELL_CACHED(CachedList[Index])) {
+             pchild = CMP_GET_CACHED_KEYVALUE(CachedList[Index]);
+-            *ContainingList = &((PCM_CACHED_VALUE) CachedList[Index]);
++            *ContainingList = (PCM_CACHED_VALUE *)&CachedList[Index];
+         } else {
+             pchild = (PCM_KEY_VALUE) HvGetCell(Hive, List->u.KeyList[Index]);
+             if( pchild == NULL ) {
+@@ -236,7 +236,7 @@ Return Value:
+                 // Trying to catch the BAD guy who writes over our pool.
+                 CmpMakeSpecialPoolReadOnly(CachedValue);
+ 
+-                *ContainingList = &((PCM_CACHED_VALUE) CachedList[Index]);
++                *ContainingList = (PCM_CACHED_VALUE *)&CachedList[Index];
+                 //
+                 // Now we have the stuff cached, use the cache data.
+                 //
+diff --git a/base/ntos/config/cmvalue.c b/base/ntos/config/cmvalue.c
+index b936a0e857d28b0b94ddb57078795fb1ef19fef6..bc399a18d3369a2eda164c468b62c4f118b85fe9 100644
+--- a/base/ntos/config/cmvalue.c
++++ b/base/ntos/config/cmvalue.c
+@@ -1201,7 +1201,7 @@ Notes:
+             //
+             // update the data pointer and the remaining size
+             //
+-            ((PUCHAR)Data) += CM_KEY_VALUE_BIG;
++            Data = (PUCHAR)Data + CM_KEY_VALUE_BIG;
+             DataSize -= CM_KEY_VALUE_BIG;
+ 
+         }
+diff --git a/base/ntos/config/cmwrapr.c b/base/ntos/config/cmwrapr.c
+index 566d87a75fd087e3a32c04cd37959e572019b8ad..ab873a86cdad649828b1daea576efb11f9242bbd 100644
+--- a/base/ntos/config/cmwrapr.c
++++ b/base/ntos/config/cmwrapr.c
+@@ -537,7 +537,7 @@ Return Value:
+         //
+         *FileOffset = Offset.LowPart + LengthToRead;
+         DataLength -= LengthToRead;
+-        (PUCHAR)DataBuffer += LengthToRead;
++        DataBuffer = (PUCHAR)DataBuffer + LengthToRead;
+ 
+         if (NT_SUCCESS(status)) {
+             ASSERT(IoStatus.Status == status);
+@@ -888,7 +888,7 @@ Return Value:
+                 //
+                 *FileOffset = Offset.LowPart + LengthToWrite;
+                 DataLength -= LengthToWrite;
+-                (PUCHAR)DataBuffer += LengthToWrite;
++                DataBuffer = (PUCHAR)DataBuffer + LengthToWrite;
+             } // while (DataLength > 0 && WaitBufferCount < MAXIMUM_WAIT_OBJECTS)
+             
+             arrayCount++;
+diff --git a/base/ntos/fsrtl/filelock.c b/base/ntos/fsrtl/filelock.c
+index e1dd08dfb4401a6c4ee3afbf5cd191167c815880..a2b4cbbcb028fbd1efe20e73504968ae032bf72a 100644
+--- a/base/ntos/fsrtl/filelock.c
++++ b/base/ntos/fsrtl/filelock.c
+@@ -1386,9 +1386,9 @@ Return Value:
+     IrpSp = IoGetCurrentIrpStackLocation( Irp );
+ 
+     StartingByte  = IrpSp->Parameters.Read.ByteOffset;
+-    (ULONGLONG)Length.QuadPart = (ULONGLONG)IrpSp->Parameters.Read.Length;
++    Length.QuadPart = (LONGLONG) (ULONGLONG)IrpSp->Parameters.Read.Length;
+ 
+-    (ULONGLONG)BeyondLastByte.QuadPart = (ULONGLONG)StartingByte.QuadPart + Length.LowPart;
++    BeyondLastByte.QuadPart = (LONGLONG) (ULONGLONG)StartingByte.QuadPart + Length.LowPart;
+     if ( (ULONGLONG)BeyondLastByte.QuadPart <= (ULONGLONG)LockInfo->LowestLockOffset ) {
+         DebugTrace(-1, Dbg, "FsRtlCheckLockForReadAccess (Below lowest lock) -> TRUE\n", 0);
+         return TRUE;
+@@ -1487,9 +1487,9 @@ Return Value:
+     IrpSp = IoGetCurrentIrpStackLocation( Irp );
+ 
+     StartingByte  = IrpSp->Parameters.Write.ByteOffset;
+-    (ULONGLONG)Length.QuadPart = (ULONGLONG)IrpSp->Parameters.Write.Length;
++    Length.QuadPart = (LONGLONG) (ULONGLONG)IrpSp->Parameters.Write.Length;
+ 
+-    (ULONGLONG)BeyondLastByte.QuadPart = (ULONGLONG)StartingByte.QuadPart + Length.LowPart;
++    BeyondLastByte.QuadPart = (LONGLONG) (ULONGLONG)StartingByte.QuadPart + Length.LowPart;
+     if ( (ULONGLONG)BeyondLastByte.QuadPart <= (ULONGLONG)LockInfo->LowestLockOffset ) {
+         DebugTrace(-1, Dbg, "FsRtlCheckLockForWriteAccess (Below lowest lock) -> TRUE\n", 0);
+         return TRUE;
+@@ -2671,7 +2671,7 @@ Return Value:
+     //
+ 
+     Starting = *StartingByte;
+-    (ULONGLONG)Ending.QuadPart = (ULONGLONG)Starting.QuadPart + (ULONGLONG)Length->QuadPart - 1;
++    Ending.QuadPart = (LONGLONG) (ULONGLONG)Starting.QuadPart + (ULONGLONG)Length->QuadPart - 1;
+ 
+     //
+     // Now check lock queue
+@@ -2808,7 +2808,7 @@ Return Value:
+     //
+ 
+     Starting = *StartingByte;
+-    (ULONGLONG)Ending.QuadPart = (ULONGLONG)Starting.QuadPart + (ULONGLONG)Length->QuadPart - 1;
++    Ending.QuadPart = (LONGLONG) (ULONGLONG)Starting.QuadPart + (ULONGLONG)Length->QuadPart - 1;
+ 
+     //
+     //  Now check lock queue
+@@ -3988,7 +3988,7 @@ Return Value:
+ 
+     FileLockInfo.StartingByte = *FileOffset;
+     FileLockInfo.Length = *Length;
+-    (ULONGLONG)FileLockInfo.EndingByte.QuadPart =
++    FileLockInfo.EndingByte.QuadPart = (LONGLONG)
+             (ULONGLONG)FileLockInfo.StartingByte.QuadPart + (ULONGLONG)FileLockInfo.Length.QuadPart - 1;
+ 
+     FileLockInfo.Key = Key;
+@@ -4794,7 +4794,7 @@ Return Value:
+ 
+         FileLockInfo.StartingByte  = IrpSp->Parameters.LockControl.ByteOffset;
+         FileLockInfo.Length        = *IrpSp->Parameters.LockControl.Length;
+-        (ULONGLONG)FileLockInfo.EndingByte.QuadPart =
++        FileLockInfo.EndingByte.QuadPart = (LONGLONG)
+             (ULONGLONG)FileLockInfo.StartingByte.QuadPart + (ULONGLONG)FileLockInfo.Length.QuadPart - 1;
+ 
+         FileLockInfo.FileObject    = IrpSp->FileObject;
+diff --git a/base/ntos/io/iomgr/iosubs.c b/base/ntos/io/iomgr/iosubs.c
+index 9b18513e9cf3940e1412d8177abd670499f30430..68a306345206622680e0b9d5acf85497d45fed87 100644
+--- a/base/ntos/io/iomgr/iosubs.c
++++ b/base/ntos/io/iomgr/iosubs.c
+@@ -10890,7 +10890,7 @@ Note:
+     // object.
+     //
+ 
+-    (PIRP) (PsGetCurrentThread())->TopLevelIrp = Irp;
++    (PsGetCurrentThread())->TopLevelIrp = (ULONG_PTR)Irp;
+     return;
+ }
+ 
+diff --git a/base/ntos/io/pnpmgr/dockhwp.c b/base/ntos/io/pnpmgr/dockhwp.c
+index cc0315a2cb918e9b0bfc649618b79a47e2c73d7c..4e7945a54cb5cd81b467c89201ae8530e8c74a30 100644
+--- a/base/ntos/io/pnpmgr/dockhwp.c
++++ b/base/ntos/io/pnpmgr/dockhwp.c
+@@ -184,7 +184,7 @@ Arguments:
+         ASSERT(tmplen <= len - ((PCHAR)tmpStr - (PCHAR)dockState->SerialNumber));
+ 
+         RtlCopyMemory(tmpStr, sortedSerials[i].Buffer, tmplen);
+-        (PCHAR) tmpStr += tmplen;
++        tmpStr = (PWSTR)((PCHAR)tmpStr + tmplen);
+     }
+ 
+     *(tmpStr++) = L'\0';
+diff --git a/base/ntos/mm/deleteva.c b/base/ntos/mm/deleteva.c
+index 584857cc509025f66e2fe76a58cc51798b63c28e..4f26cc0c6d1cf3b4453ca40f433f9f7996827bf5 100644
+--- a/base/ntos/mm/deleteva.c
++++ b/base/ntos/mm/deleteva.c
+@@ -1636,7 +1636,7 @@ Environment:
+                                    &PteFlushList->FlushVa[0],
+                                    TRUE,
+                                    (BOOLEAN)AllProcessors,
+-                                   &((PHARDWARE_PTE)PteFlushList->FlushPte[0]),
++                                   (PHARDWARE_PTE *)&PteFlushList->FlushPte[0],
+                                    FillPte.u.Flush);
+             }
+             else {
+diff --git a/base/ntos/rtl/regutil.c b/base/ntos/rtl/regutil.c
+index 8a5e1a05e66f7af16d488c8e3c77b3a20e978619..484375e1f49fbf7a331ddcd7f342f0859df6bc4c 100644
+--- a/base/ntos/rtl/regutil.c
++++ b/base/ntos/rtl/regutil.c
+@@ -512,7 +512,7 @@ Return Value:
+                                                       ValueLength,
+                                                       QueryTable->EntryContext
+                                                     );
+-                    (PUNICODE_STRING)(QueryTable->EntryContext) += 1;
++                    QueryTable->EntryContext = ((PUNICODE_STRING)QueryTable->EntryContext) + 1;
+ 
+                 } else {
+                     Status = (QueryTable->QueryRoutine)( ValueName,
