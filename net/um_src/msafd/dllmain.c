@@ -539,19 +539,39 @@ TranslateNtStatusError(NTSTATUS Status)
     switch (Status)
     {
        case STATUS_CANT_WAIT:
+       case STATUS_DEVICE_NOT_READY:
+       case STATUS_REQUEST_NOT_ACCEPTED:
           return WSAEWOULDBLOCK;
 
        case STATUS_TIMEOUT:
+       case STATUS_IO_TIMEOUT:
+       case STATUS_LINK_TIMEOUT:
           return WSAETIMEDOUT;
 
        case STATUS_SUCCESS:
           return NO_ERROR;
 
        case STATUS_FILE_CLOSED:
-         return WSAECONNRESET;
+       case STATUS_REMOTE_DISCONNECT:
+       case STATUS_CONNECTION_RESET:
+       case STATUS_LINK_FAILED:
+       case STATUS_CONNECTION_DISCONNECTED:
+       case STATUS_PORT_UNREACHABLE:
+          return WSAECONNRESET;
+
+       case STATUS_GRACEFUL_DISCONNECT:
+          return WSAEDISCON;
 
        case STATUS_END_OF_FILE:
+       case STATUS_PIPE_DISCONNECTED:
           return WSAESHUTDOWN;
+
+       case STATUS_INVALID_HANDLE:
+       case STATUS_OBJECT_TYPE_MISMATCH:
+          return WSAENOTSOCK;
+
+       case STATUS_CONNECTION_ACTIVE:
+          return WSAEISCONN;
 
        case STATUS_PENDING:
           return WSA_IO_PENDING;
@@ -574,25 +594,36 @@ TranslateNtStatusError(NTSTATUS Status)
           return WSAEADDRNOTAVAIL;
 
        case STATUS_REMOTE_NOT_LISTENING:
-       case STATUS_REMOTE_DISCONNECT:
           return WSAECONNREFUSED;
 
        case STATUS_NETWORK_UNREACHABLE:
+       case STATUS_BAD_NETWORK_PATH:
+       case STATUS_PROTOCOL_UNREACHABLE:
           return WSAENETUNREACH;
 
        case STATUS_HOST_UNREACHABLE:
           return WSAEHOSTUNREACH;
 
+       case STATUS_HOST_DOWN:
+          return WSAEHOSTDOWN;
+
        case STATUS_INVALID_PARAMETER:
+       case STATUS_INVALID_DEVICE_STATE:
+       case STATUS_INVALID_DEVICE_REQUEST:
+       case STATUS_ADDRESS_CLOSED:
+       case STATUS_CONNECTION_INVALID:
           return WSAEINVAL;
 
        case STATUS_CANCELLED:
           return WSA_OPERATION_ABORTED;
 
        case STATUS_ADDRESS_ALREADY_EXISTS:
+       case STATUS_SHARING_VIOLATION:
           return WSAEADDRINUSE;
 
        case STATUS_LOCAL_DISCONNECT:
+       case STATUS_CONNECTION_ABORTED:
+       case STATUS_TRANSACTION_ABORTED:
           return WSAECONNABORTED;
 
        case STATUS_ACCESS_VIOLATION:
@@ -602,6 +633,7 @@ TranslateNtStatusError(NTSTATUS Status)
           return WSAEACCES;
 
        case STATUS_NOT_IMPLEMENTED:
+       case STATUS_NOT_SUPPORTED:
           return WSAEOPNOTSUPP;
 
        default:
@@ -1384,6 +1416,8 @@ WSPSelect(IN int nfds,
                     TRACE("Event %x on handle %x\n",
                         Events,
                         Handle);
+                    if (Socket->SharedData->State != SocketConnected)
+                        Socket->SharedData->State = SocketConnected;
                     if( writefds && Socket->SharedData->NonBlocking != 0 )
                         FD_SET(Handle, writefds);
                     break;

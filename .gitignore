@@ -184,3 +184,7 @@
 /sxs/patched/xmlparser/*
 !/sxs/patched/xmlparser/charencoder.hxx
 !/sxs/patched/xmlparser/xmlhelper.cxx
+
+/ie/tls/obj/
+/ie/tls/build.ninja
+/ie/tls/third_party/

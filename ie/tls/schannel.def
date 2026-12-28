@@ -1,0 +1,9 @@
+LIBRARY SCHANNEL
+EXPORTS
+	InitSecurityInterfaceA
+	InitSecurityInterfaceW
+	SslCrackCertificate
+	SslFreeCertificate
+	SchannelCertDuplicate
+	SchannelCertFree
+	SchannelCertNameToStrA

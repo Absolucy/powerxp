@@ -182,6 +182,8 @@ PlayStartupSound(
 	}
 }
 
+typedef DWORD (WINAPI *PFN_W32TIMESYNCNOW)(LPCWSTR, ULONG, ULONG);
+
 static DWORD WINAPI
 DhcpWatcherThread(
 	LPVOID Param
@@ -194,6 +196,21 @@ DhcpWatcherThread(
 	GetExitCodeProcess(hProc, &exitCode);
 	WlLog("[winlogon] dhcpc exited code=0x%08lx\n", exitCode);
 	CloseHandle(hProc);
+
+	if (exitCode == 0) {
+		HMODULE hW32Time = LoadLibraryW(L"w32time.dll");
+		if (hW32Time != NULL) {
+			PFN_W32TIMESYNCNOW pSync = (PFN_W32TIMESYNCNOW)GetProcAddress(hW32Time, "W32TimeSyncNow");
+			if (pSync != NULL) {
+				DWORD rc = pSync(NULL, TRUE, 0);
+				SYSTEMTIME st;
+				GetSystemTime(&st);
+				WlLog("[winlogon] w32time sync rc=%lu utc=%04u-%02u-%02u %02u:%02u:%02u\n",
+					rc, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+			}
+			FreeLibrary(hW32Time);
+		}
+	}
 	return 0;
 }
 

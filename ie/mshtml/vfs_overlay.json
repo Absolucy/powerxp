@@ -1,0 +1,129 @@
+{
+  "version": 0,
+  "case-sensitive": false,
+  "roots": [
+    {
+      "name": "/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT/inetcore/mshtml/src/core/include",
+      "type": "directory",
+      "contents": [
+        {
+          "name": "tearoff.hxx",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/tearoff.hxx"
+        },
+        {
+          "name": "wintoff.hxx",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/wintoff.hxx"
+        },
+        {
+          "name": "buffer.hxx",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/buffer.hxx"
+        },
+        {
+          "name": "assoc.hxx",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/assoc.hxx"
+        }
+      ]
+    },
+    {
+      "name": "/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT/inetcore/mshtml/src/other/include",
+      "type": "directory",
+      "contents": [
+        {
+          "name": "frameweboc.hxx",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/frameweboc.hxx"
+        }
+      ]
+    },
+    {
+      "name": "/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT/inetcore/mshtml/src/site/base",
+      "type": "directory",
+      "contents": [
+        {
+          "name": "element.hxx",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/element.hxx"
+        },
+        {
+          "name": "markup.hxx",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/markup.hxx"
+        },
+        {
+          "name": "formkrnl.hxx",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/formkrnl.hxx"
+        },
+        {
+          "name": "rootelem.hxx",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/rootelem.hxx"
+        }
+      ]
+    },
+    {
+      "name": "/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT/inetcore/mshtml/src/site/download/jpglib6a",
+      "type": "directory",
+      "contents": [
+        {
+          "name": "jmorecfg.h",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/jmorecfg.h"
+        }
+      ]
+    },
+    {
+      "name": "/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT/inetcore/mshtml/src/site/include",
+      "type": "directory",
+      "contents": [
+        {
+          "name": "cfpf.hxx",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/cfpf.hxx"
+        }
+      ]
+    },
+    {
+      "name": "/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT/inetcore/mshtml/src/site/ole",
+      "type": "directory",
+      "contents": [
+        {
+          "name": "olesite.hxx",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/olesite.hxx"
+        }
+      ]
+    },
+    {
+      "name": "/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT/inetcore/mshtml/src/site/text",
+      "type": "directory",
+      "contents": [
+        {
+          "name": "_font.h",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/_font.h"
+        },
+        {
+          "name": "lsrender.hxx",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/lsrender.hxx"
+        }
+      ]
+    },
+    {
+      "name": "/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT/inetcore/mshtml/src/site/view",
+      "type": "directory",
+      "contents": [
+        {
+          "name": "view.hxx",
+          "type": "file",
+          "external-contents": "/home/lucy/Code/compiler-stuff/nt5-kernel-build/ie/mshtml/inc/view.hxx"
+        }
+      ]
+    }
+  ]
+}

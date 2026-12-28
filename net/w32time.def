@@ -1,0 +1,7 @@
+LIBRARY W32TIME
+EXPORTS
+	W32TimeSyncNow
+	W32TimeQueryNTPProviderStatus
+	W32TimeBufferFree
+	W32TimeQueryConfig
+	W32TimeSetConfig

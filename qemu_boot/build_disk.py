@@ -21,9 +21,9 @@ from mk_system_hive import make_xp_empty_hive, make_xp_software_hive, make_xp_sy
 
 SECTOR = 512
 P1_LBA, P1_CNT = 64, 1984          # 992 KiB PReP (NVRAM at sector 1345)
-P2_LBA, P2_CNT = 2048, 126976      # 62 MiB FAT16 (OS partition)
-P3_LBA, P3_CNT = 129024, 65536     # 32 MiB FAT16 (ARC system partition)
-TOTAL_SECTORS = P3_LBA + P3_CNT    # 194,560 sectors = 95 MiB
+P2_LBA, P2_CNT = 2048, 188416      # 92 MiB FAT16 (OS partition)
+P3_LBA, P3_CNT = 190464, 65536     # 32 MiB FAT16 (ARC system partition)
+TOTAL_SECTORS = P3_LBA + P3_CNT    # 256,000 sectors = 125 MiB
 NVRAM_SECTOR = 1345
 
 
@@ -229,6 +229,9 @@ def populate_windows_tree(
 				"ws2help.dll", "ws2_32.dll", "wshtcpip.dll", "dnsapi.dll",
 				"msafd.dll", "mswsock.dll", "wsock32.dll", "iphlpapi.dll", "icmp.dll",
 				"dhcpc.exe", "ipconfig.exe", "ping.exe", "tracert.exe", "netstat.exe", "nettest.exe",
+				"version.dll", "msls31.dll", "mlang.dll", "wininet.dll", "urlmon.dll",
+				"schannel.dll", "wintrust.dll", "w32time.dll",
+				"imgutil.dll", "pngfilt.dll", "mshtml.dll",
 				"browseui.dll", "browselc.dll", "shdocvw.dll", "shdoclc.dll", "shell32.dll",
 				"cards.dll", "getuname.dll", "themeui.dll", "powrprof.dll", "batmeter.dll",
 				"timedate.cpl", "main.cpl", "access.cpl", "intl.cpl",
@@ -244,6 +247,24 @@ def populate_windows_tree(
 			exp = OUT_DIR / "explorer.exe"
 			if exp.exists():
 				mcopy(part_img, exp, "::/WINDOWS/explorer.exe")
+
+			# Internet Explorer 6 binaries and data files
+			mlang_dat = XP_ROOT / "shell/ext/mlang/mlang.dat"
+			if mlang_dat.exists():
+				mcopy(part_img, mlang_dat, "::/WINDOWS/system32/mlang.dat")
+			mshtml_tlb = HARNESS_DIR / "ie/mshtml/gen/mshtml.tlb"
+			if mshtml_tlb.exists():
+				mcopy(part_img, mshtml_tlb, "::/WINDOWS/system32/mshtml.tlb")
+			ca_bundle = HARNESS_DIR / "ie/tls/ca-bundle.pem"
+			if not ca_bundle.exists():
+				ca_bundle = Path("/etc/ssl/certs/ca-certificates.crt")
+			if ca_bundle.exists():
+				mcopy(part_img, ca_bundle, "::/WINDOWS/system32/ca-bundle.pem")
+			iexp = OUT_DIR / "iexplore.exe"
+			if iexp.exists():
+				mmd(part_img, "::/Program Files")
+				mmd(part_img, "::/Program Files/Internet Explorer")
+				mcopy(part_img, iexp, "::/Program Files/Internet Explorer/iexplore.exe")
 
 			# Standard TCP/IP database files (hosts, services, protocol, networks)
 			inetdb_dir = XP_ROOT / "net/sockets/inetdb"
@@ -456,8 +477,11 @@ def populate_windows_tree(
 				"::/Documents and Settings/Default User/Recent",
 				"::/Documents and Settings/Default User/SendTo",
 				"::/Documents and Settings/Default User/Application Data",
+				"::/Documents and Settings/Default User/Cookies",
 				"::/Documents and Settings/Default User/Local Settings",
 				"::/Documents and Settings/Default User/Local Settings/Application Data",
+				"::/Documents and Settings/Default User/Local Settings/Temporary Internet Files",
+				"::/Documents and Settings/Default User/Local Settings/History",
 			):
 				mmd(part_img, d)
 
@@ -503,6 +527,41 @@ def populate_windows_tree(
 				tmp_lnk.write_bytes(make_lnk_bytes(pb_target, working_dir=pb_dir, icon_path=pb_target, description="3D Pinball - Space Cadet"))
 				mcopy(part_img, tmp_lnk, "::/Documents and Settings/All Users/Start Menu/Programs/Games/Pinball.lnk")
 				mcopy(part_img, tmp_lnk, "::/Documents and Settings/All Users/Desktop/3D Pinball.lnk")
+			if (OUT_DIR / "iexplore.exe").exists():
+				ie_target = "C:\\Program Files\\Internet Explorer\\iexplore.exe"
+				ie_dir = "C:\\Program Files\\Internet Explorer"
+				tmp_lnk.write_bytes(make_lnk_bytes(ie_target, working_dir=ie_dir, icon_path=ie_target, description="Internet Explorer"))
+				mcopy(part_img, tmp_lnk, "::/Documents and Settings/All Users/Start Menu/Programs/Internet Explorer.lnk")
+				mmd(part_img, "::/WINDOWS/Web")
+				ie_welcome = hive_dir / "_welcome.htm"
+				ie_welcome.write_text(
+					'<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">\r\n'
+					'<html><head><title>Windows XP PowerPC - Internet Explorer 6</title>\r\n'
+					'<style type="text/css">\r\n'
+					'body { font-family: Tahoma, sans-serif; background: #ECE9D8; color: #111; margin: 24px; }\r\n'
+					'.card { background: #FFF; border: 2px solid #0054E3; padding: 18px 22px; max-width: 620px; }\r\n'
+					'h1 { color: #0054E3; font-size: 20px; margin: 0 0 8px 0; }\r\n'
+					'p { font-size: 13px; line-height: 1.5; }\r\n'
+					'table { border-collapse: collapse; margin-top: 12px; width: 100%; font-size: 12px; }\r\n'
+					'th, td { border: 1px solid #ACA899; padding: 6px 8px; text-align: left; }\r\n'
+					'th { background: #D6DFF7; color: #003399; }\r\n'
+					'</style></head><body><div class="card">\r\n'
+					'<h1>Internet Explorer 6 on Windows XP PowerPC</h1>\r\n'
+					'<p>Running native 32-bit little-endian PowerPC Trident (<code>mshtml.dll</code>), '
+					'<code>urlmon.dll</code>, and <code>wininet.dll</code> on Windows XP SP1 Build 2600.1106.</p>\r\n'
+					'<table><tr><th>Component</th><th>Status</th></tr>\r\n'
+					'<tr><td>HTML / CSS Layout</td><td>mshtml.dll + msls31.dll + mlang.dll</td></tr>\r\n'
+					'<tr><td>Networking</td><td>wininet.dll + urlmon.dll over native tcpip.sys</td></tr>\r\n'
+					'<tr><td>TLS / HTTPS</td><td>TLS 1.2 / 1.3 (ChaCha20-Poly1305 + X25519) via schannel.dll</td></tr>\r\n'
+					'<tr><td>Images</td><td>BMP, GIF, JPEG, ICO + pngfilt.dll / imgutil.dll</td></tr>\r\n'
+					'</table>\r\n'
+					'<p>Quick HTTPS test: <a href="https://example.com/">https://example.com/</a> | '
+					'<a href="http://frogfind.com/">http://frogfind.com/</a></p>'
+					'</div></body></html>\r\n',
+					encoding="utf-8",
+				)
+				mcopy(part_img, ie_welcome, "::/WINDOWS/Web/welcome.htm")
+				ie_welcome.unlink(missing_ok=True)
 			tmp_lnk.unlink(missing_ok=True)
 
 			welcome_tmp = hive_dir / "_welcome.txt"

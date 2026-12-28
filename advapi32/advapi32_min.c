@@ -273,6 +273,68 @@ RegCreateKeyExW(
 		dwOptions,
 		&disp
 	);
+	if (st == STATUS_OBJECT_NAME_NOT_FOUND && lpSubKey != NULL && lpSubKey[0] != L'\0') {
+		/* Create missing intermediate subkeys component by component. */
+		HANDLE cur = root;
+		BOOLEAN closeCur = FALSE;
+		LPCWSTR p = lpSubKey;
+
+		while (*p == L'\\') {
+			p++;
+		}
+		while (*p != L'\0') {
+			LPCWSTR sep = p;
+			LPCWSTR next;
+			UNICODE_STRING seg;
+			HANDLE nxt = NULL;
+			BOOLEAN isLeaf;
+
+			while (*sep != L'\0' && *sep != L'\\') {
+				sep++;
+			}
+			next = sep;
+			while (*next == L'\\') {
+				next++;
+			}
+			isLeaf = (*next == L'\0');
+			seg.Buffer = (PWSTR)p;
+			seg.Length = (USHORT)((sep - p) * sizeof(WCHAR));
+			seg.MaximumLength = seg.Length;
+			InitializeObjectAttributes(
+				&oa,
+				&seg,
+				OBJ_CASE_INSENSITIVE,
+				cur,
+				(isLeaf && lpSecurityAttributes) ? lpSecurityAttributes->lpSecurityDescriptor : NULL
+			);
+			st = NtCreateKey(
+				&nxt,
+				isLeaf ? (samDesired ? samDesired : MAXIMUM_ALLOWED) : (KEY_CREATE_SUB_KEY | KEY_READ),
+				&oa,
+				0,
+				(isLeaf && lpClass) ? &cls : NULL,
+				dwOptions,
+				&disp
+			);
+			if (closeCur) {
+				NtClose(cur);
+				closeCur = FALSE;
+			}
+			if (!NT_SUCCESS(st)) {
+				break;
+			}
+			if (isLeaf) {
+				out = nxt;
+				break;
+			}
+			cur = nxt;
+			closeCur = TRUE;
+			p = next;
+		}
+		if (closeCur) {
+			NtClose(cur);
+		}
+	}
 	if (closeRoot) {
 		NtClose(root);
 	}
@@ -2361,6 +2423,30 @@ DuplicateToken(
 	return AdvSetLastErrorFromStatus(st);
 }
 
+static ULONG g_AdvRandState = 0x5A17C3E9UL;
+
+BOOL
+WINAPI
+CryptAcquireContextA(
+	HCRYPTPROV *phProv,
+	LPCSTR pszContainer,
+	LPCSTR pszProvider,
+	DWORD dwProvType,
+	DWORD dwFlags
+	)
+{
+	(void)pszContainer;
+	(void)pszProvider;
+	(void)dwProvType;
+	if ((dwFlags & CRYPT_VERIFYCONTEXT) && phProv) {
+		*phProv = (HCRYPTPROV)0x1001;
+		return TRUE;
+	}
+	if (phProv) *phProv = 0;
+	SetLastError(NTE_PROVIDER_DLL_FAIL);
+	return FALSE;
+}
+
 BOOL
 WINAPI
 CryptAcquireContextW(
@@ -2374,10 +2460,40 @@ CryptAcquireContextW(
 	(void)pszContainer;
 	(void)pszProvider;
 	(void)dwProvType;
-	(void)dwFlags;
+	if ((dwFlags & CRYPT_VERIFYCONTEXT) && phProv) {
+		*phProv = (HCRYPTPROV)0x1001;
+		return TRUE;
+	}
 	if (phProv) *phProv = 0;
 	SetLastError(NTE_PROVIDER_DLL_FAIL);
 	return FALSE;
+}
+
+BOOL
+WINAPI
+CryptGenRandom(
+	HCRYPTPROV hProv,
+	DWORD dwLen,
+	BYTE *pbBuffer
+	)
+{
+	DWORD i;
+	ULONG s;
+	(void)hProv;
+	if (!pbBuffer && dwLen) {
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return FALSE;
+	}
+	s = g_AdvRandState ^ GetTickCount() ^ (GetCurrentThreadId() * 0x9E3779B9UL);
+	if (!s) s = 0x12345678UL;
+	for (i = 0; i < dwLen; i++) {
+		s ^= s << 13;
+		s ^= s >> 17;
+		s ^= s << 5;
+		pbBuffer[i] = (BYTE)(s & 0xFF);
+	}
+	g_AdvRandState = s;
+	return TRUE;
 }
 
 BOOL
@@ -2944,4 +3060,102 @@ SaferiIsExecutableFileType(
 {
 	(void)szFullPathname; (void)bFromShellExecute;
 	return FALSE;
+}
+
+BOOL
+WINAPI
+GetAclInformation(
+	PACL pAcl,
+	LPVOID pAclInformation,
+	DWORD nAclInformationLength,
+	ACL_INFORMATION_CLASS dwAclInformationClass
+	)
+{
+	return AdvSetLastErrorFromStatus(
+		RtlQueryInformationAcl(pAcl, pAclInformation, nAclInformationLength, dwAclInformationClass));
+}
+
+BOOL
+WINAPI
+DeleteAce(
+	PACL pAcl,
+	DWORD dwAceIndex
+	)
+{
+	return AdvSetLastErrorFromStatus(RtlDeleteAce(pAcl, dwAceIndex));
+}
+
+BOOL
+WINAPI
+AddAce(
+	PACL pAcl,
+	DWORD dwAceRevision,
+	DWORD dwStartingAceIndex,
+	LPVOID pAceList,
+	DWORD nAceListLength
+	)
+{
+	return AdvSetLastErrorFromStatus(
+		RtlAddAce(pAcl, dwAceRevision, dwStartingAceIndex, pAceList, nAceListLength));
+}
+
+BOOL
+WINAPI
+IsValidAcl(
+	PACL pAcl
+	)
+{
+	return RtlValidAcl(pAcl) ? TRUE : FALSE;
+}
+
+BOOL
+WINAPI
+GetKernelObjectSecurity(
+	HANDLE Handle,
+	SECURITY_INFORMATION RequestedInformation,
+	PSECURITY_DESCRIPTOR pSecurityDescriptor,
+	DWORD nLength,
+	LPDWORD lpnLengthNeeded
+	)
+{
+	return AdvSetLastErrorFromStatus(
+		NtQuerySecurityObject(Handle, RequestedInformation, pSecurityDescriptor, nLength, lpnLengthNeeded));
+}
+
+BOOL
+WINAPI
+LookupAccountNameA(
+	LPCSTR lpSystemName,
+	LPCSTR lpAccountName,
+	PSID Sid,
+	LPDWORD cbSid,
+	LPSTR ReferencedDomainName,
+	LPDWORD cchReferencedDomainName,
+	PSID_NAME_USE peUse
+	)
+{
+	(void)lpSystemName; (void)lpAccountName; (void)Sid; (void)cbSid;
+	(void)ReferencedDomainName; (void)cchReferencedDomainName; (void)peUse;
+	SetLastError(ERROR_NONE_MAPPED);
+	return FALSE;
+}
+
+BOOL
+WINAPI
+LookupPrivilegeValueA(
+	LPCSTR lpSystemName,
+	LPCSTR lpName,
+	PLUID lpLuid
+	)
+{
+	WCHAR wSys[128], wName[128];
+	LPCWSTR pSys = NULL;
+	if (lpSystemName) {
+		if (!MultiByteToWideChar(CP_ACP, 0, lpSystemName, -1, wSys, 128))
+			return FALSE;
+		pSys = wSys;
+	}
+	if (!lpName || !MultiByteToWideChar(CP_ACP, 0, lpName, -1, wName, 128))
+		return FALSE;
+	return LookupPrivilegeValueW(pSys, wName, lpLuid);
 }

@@ -649,6 +649,9 @@ static VOID MacIdeProcessIrp(PIRP Irp) {
 static VOID MacIdeWorkerThread(PVOID Context) {
 	(VOID)Context;
 
+	// Prevent 100% CPU foreground apps from starving IDE disk I/O.
+	KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
+
 	while (!s_StopWorker) {
 		KeWaitForSingleObject(&s_QueueEvent, Executive, KernelMode, FALSE, NULL);
 		if (s_StopWorker) {

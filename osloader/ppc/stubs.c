@@ -503,3 +503,106 @@ BlGetKey(
 	}
 	return (ULONG)Ch;
 }
+
+BOOLEAN
+BlPpcChooseBootMode(
+	IN CONST CHAR *PartPath
+	)
+{
+	ULONG DevId = 0;
+	FILE_INFORMATION Info;
+	ULONGLONG PartBytes = 0;
+	ULONG PartPages;
+	ULONG HeadroomPages = (32 * 1024 * 1024) >> PAGE_SHIFT;
+	ULONG MaxFreePages = 0;
+	PMEMORY_DESCRIPTOR Desc = NULL;
+	BOOLEAN UseRamdisk = TRUE;
+	BOOLEAN Timed = TRUE;
+	ULONG Countdown = 5;
+	ULONG PrevTime;
+
+	if (ArcOpen((CHAR *)PartPath, ArcOpenReadOnly, &DevId) != ESUCCESS) {
+		return FALSE;
+	}
+	RtlZeroMemory(&Info, sizeof(Info));
+	if (ArcGetFileInformation(DevId, &Info) == ESUCCESS) {
+		PartBytes = (ULONGLONG)Info.EndingAddress.QuadPart;
+	}
+	ArcClose(DevId);
+
+	PartPages = (ULONG)((PartBytes + PAGE_SIZE - 1) >> PAGE_SHIFT);
+	while ((Desc = ArcGetMemoryDescriptor(Desc)) != NULL) {
+		ULONG Start;
+		ULONG End;
+		if (Desc->MemoryType != MemoryFree) {
+			continue;
+		}
+		Start = Desc->BasePage;
+		if (Start >= BL_PPC_MAX_KSEG0_PAGES) {
+			continue;
+		}
+		End = Start + Desc->PageCount;
+		if (End > BL_PPC_MAX_KSEG0_PAGES) {
+			End = BL_PPC_MAX_KSEG0_PAGES;
+		}
+		if (End > Start && (End - Start) > MaxFreePages) {
+			MaxFreePages = End - Start;
+		}
+	}
+
+	if (PartBytes == 0 || PartPages + HeadroomPages > MaxFreePages) {
+		BlPpcTrace(
+			"[osloader] RAM disk skipped (%lu MB volume, %lu MB contiguous <256MB); booting direct\r\n",
+			(ULONG)(PartBytes >> 20),
+			MaxFreePages >> (20 - PAGE_SHIFT));
+		return FALSE;
+	}
+
+	// Drain any key still sitting in the ARC input buffer from the menu.
+	while (BlGetKey() != 0) {
+	}
+
+	BlPpcTrace("\r\nWindows XP PowerPC Boot Mode (%lu MB volume):\r\n", (ULONG)(PartBytes >> 20));
+	BlPpcTrace("  [1] RAM disk (fast, changes reset on reboot)\r\n");
+	BlPpcTrace("  [2] Direct USB / Disk (slower on USB 1.1, persistent)\r\n");
+	BlPpcTrace("\r> [1] RAM disk - booting in %lus (press 1, 2, Up/Down, or Enter)   ", Countdown);
+
+	PrevTime = ArcGetRelativeTime();
+	for (;;) {
+		ULONG Key = BlGetKey();
+		if (Key == '1') {
+			UseRamdisk = TRUE;
+			break;
+		}
+		if (Key == '2') {
+			UseRamdisk = FALSE;
+			break;
+		}
+		if (Key == ENTER_KEY) {
+			break;
+		}
+		if (Key == UP_ARROW || Key == DOWN_ARROW) {
+			UseRamdisk = !UseRamdisk;
+			Timed = FALSE;
+			BlPpcTrace(
+				"\r> %s - press Enter to boot (or 1 / 2)                      ",
+				UseRamdisk ? "[1] RAM disk" : "[2] Direct USB / Disk");
+		}
+		if (Timed) {
+			ULONG Now = ArcGetRelativeTime();
+			if (Now != PrevTime) {
+				PrevTime = Now;
+				if (Countdown <= 1) {
+					break;
+				}
+				Countdown--;
+				BlPpcTrace(
+					"\r> [1] RAM disk - booting in %lus (press 1, 2, Up/Down, or Enter)   ",
+					Countdown);
+			}
+		}
+	}
+
+	BlPpcTrace("\r\n");
+	return UseRamdisk;
+}

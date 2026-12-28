@@ -97,7 +97,9 @@ EXPORTS
     LookupAccountNameW
     AccessCheck
     AllocateLocallyUniqueId
+    CryptAcquireContextA
     CryptAcquireContextW
+    CryptGenRandom
     CryptReleaseContext
     DuplicateEncryptionInfoFile
     DuplicateToken
@@ -128,3 +130,10 @@ EXPORTS
     SaferGetLevelInformation
     SaferGetPolicyInformation
     SaferiIsExecutableFileType
+    GetAclInformation
+    DeleteAce
+    AddAce
+    IsValidAcl
+    GetKernelObjectSecurity
+    LookupAccountNameA
+    LookupPrivilegeValueA

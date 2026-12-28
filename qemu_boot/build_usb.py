@@ -219,7 +219,7 @@ def build_usb_image(output: Path, fat_mb: int, use_ramdisk: bool = False) -> Non
 def main() -> int:
 	ap = argparse.ArgumentParser(description="Build bootable Mac99 XP SP1 PowerPC hybrid USB image")
 	ap.add_argument("output", nargs="?", type=Path, default=OUT_DIR / "xp_usb.img")
-	ap.add_argument("--fat-mb", type=int, default=60, help="FAT16 partition size in MiB (default 60 -> 64 MiB total)")
+	ap.add_argument("--fat-mb", type=int, default=92, help="FAT16 partition size in MiB (default 92 -> 96 MiB total)")
 	ap.add_argument("--ramdisk", action="store_true", help="Pack xp.img RAM disk instead of direct \\WINDOWS layout")
 	args = ap.parse_args()
 	build_usb_image(args.output, args.fat_mb, use_ramdisk=args.ramdisk)

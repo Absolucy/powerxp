@@ -654,6 +654,118 @@ def main() -> int:
 				"        *(ULONG *)(BindData->Address.Address[0].Address + 6) = 0x12345678u;",
 				"msafd dllmain restore dhcp magic",
 			)
+			dm = replace_once(
+				dm,
+				"       case STATUS_CANT_WAIT:\n          return WSAEWOULDBLOCK;\n\n"
+				"       case STATUS_TIMEOUT:\n          return WSAETIMEDOUT;\n\n"
+				"       case STATUS_SUCCESS:\n          return NO_ERROR;\n\n"
+				"       case STATUS_FILE_CLOSED:\n         return WSAECONNRESET;\n\n"
+				"       case STATUS_END_OF_FILE:\n          return WSAESHUTDOWN;",
+				"       case STATUS_CANT_WAIT:\n"
+				"       case STATUS_DEVICE_NOT_READY:\n"
+				"       case STATUS_REQUEST_NOT_ACCEPTED:\n"
+				"          return WSAEWOULDBLOCK;\n\n"
+				"       case STATUS_TIMEOUT:\n"
+				"       case STATUS_IO_TIMEOUT:\n"
+				"       case STATUS_LINK_TIMEOUT:\n"
+				"          return WSAETIMEDOUT;\n\n"
+				"       case STATUS_SUCCESS:\n          return NO_ERROR;\n\n"
+				"       case STATUS_FILE_CLOSED:\n"
+				"       case STATUS_REMOTE_DISCONNECT:\n"
+				"       case STATUS_CONNECTION_RESET:\n"
+				"       case STATUS_LINK_FAILED:\n"
+				"       case STATUS_CONNECTION_DISCONNECTED:\n"
+				"       case STATUS_PORT_UNREACHABLE:\n"
+				"          return WSAECONNRESET;\n\n"
+				"       case STATUS_GRACEFUL_DISCONNECT:\n"
+				"          return WSAEDISCON;\n\n"
+				"       case STATUS_END_OF_FILE:\n"
+				"       case STATUS_PIPE_DISCONNECTED:\n"
+				"          return WSAESHUTDOWN;\n\n"
+				"       case STATUS_INVALID_HANDLE:\n"
+				"       case STATUS_OBJECT_TYPE_MISMATCH:\n"
+				"          return WSAENOTSOCK;\n\n"
+				"       case STATUS_CONNECTION_ACTIVE:\n"
+				"          return WSAEISCONN;",
+				"msafd dllmain xp afd status map part1",
+			)
+			dm = replace_once(
+				dm,
+				"       case STATUS_REMOTE_NOT_LISTENING:\n"
+				"       case STATUS_REMOTE_DISCONNECT:\n"
+				"          return WSAECONNREFUSED;\n\n"
+				"       case STATUS_NETWORK_UNREACHABLE:\n"
+				"          return WSAENETUNREACH;\n\n"
+				"       case STATUS_HOST_UNREACHABLE:\n"
+				"          return WSAEHOSTUNREACH;\n\n"
+				"       case STATUS_INVALID_PARAMETER:\n"
+				"          return WSAEINVAL;\n\n"
+				"       case STATUS_CANCELLED:\n"
+				"          return WSA_OPERATION_ABORTED;\n\n"
+				"       case STATUS_ADDRESS_ALREADY_EXISTS:\n"
+				"          return WSAEADDRINUSE;\n\n"
+				"       case STATUS_LOCAL_DISCONNECT:\n"
+				"          return WSAECONNABORTED;\n\n"
+				"       case STATUS_ACCESS_VIOLATION:\n"
+				"          return WSAEFAULT;\n\n"
+				"       case STATUS_ACCESS_DENIED:\n"
+				"          return WSAEACCES;\n\n"
+				"       case STATUS_NOT_IMPLEMENTED:\n"
+				"          return WSAEOPNOTSUPP;",
+				"       case STATUS_REMOTE_NOT_LISTENING:\n"
+				"          return WSAECONNREFUSED;\n\n"
+				"       case STATUS_NETWORK_UNREACHABLE:\n"
+				"       case STATUS_BAD_NETWORK_PATH:\n"
+				"       case STATUS_PROTOCOL_UNREACHABLE:\n"
+				"          return WSAENETUNREACH;\n\n"
+				"       case STATUS_HOST_UNREACHABLE:\n"
+				"          return WSAEHOSTUNREACH;\n\n"
+				"       case STATUS_HOST_DOWN:\n"
+				"          return WSAEHOSTDOWN;\n\n"
+				"       case STATUS_INVALID_PARAMETER:\n"
+				"       case STATUS_INVALID_DEVICE_STATE:\n"
+				"       case STATUS_INVALID_DEVICE_REQUEST:\n"
+				"       case STATUS_ADDRESS_CLOSED:\n"
+				"       case STATUS_CONNECTION_INVALID:\n"
+				"          return WSAEINVAL;\n\n"
+				"       case STATUS_CANCELLED:\n"
+				"          return WSA_OPERATION_ABORTED;\n\n"
+				"       case STATUS_ADDRESS_ALREADY_EXISTS:\n"
+				"       case STATUS_SHARING_VIOLATION:\n"
+				"          return WSAEADDRINUSE;\n\n"
+				"       case STATUS_LOCAL_DISCONNECT:\n"
+				"       case STATUS_CONNECTION_ABORTED:\n"
+				"       case STATUS_TRANSACTION_ABORTED:\n"
+				"          return WSAECONNABORTED;\n\n"
+				"       case STATUS_ACCESS_VIOLATION:\n"
+				"          return WSAEFAULT;\n\n"
+				"       case STATUS_ACCESS_DENIED:\n"
+				"          return WSAEACCES;\n\n"
+				"       case STATUS_NOT_IMPLEMENTED:\n"
+				"       case STATUS_NOT_SUPPORTED:\n"
+				"          return WSAEOPNOTSUPP;",
+				"msafd dllmain xp afd status map part2",
+			)
+			dm = replace_once(
+				dm,
+				"                case AFD_EVENT_CONNECT:\n"
+				"                    TRACE(\"Event %x on handle %x\\n\",\n"
+				"                        Events,\n"
+				"                        Handle);\n"
+				"                    if( writefds && Socket->SharedData->NonBlocking != 0 )\n"
+				"                        FD_SET(Handle, writefds);\n"
+				"                    break;",
+				"                case AFD_EVENT_CONNECT:\n"
+				"                    TRACE(\"Event %x on handle %x\\n\",\n"
+				"                        Events,\n"
+				"                        Handle);\n"
+				"                    if (Socket->SharedData->State != SocketConnected)\n"
+				"                        Socket->SharedData->State = SocketConnected;\n"
+				"                    if( writefds && Socket->SharedData->NonBlocking != 0 )\n"
+				"                        FD_SET(Handle, writefds);\n"
+				"                    break;",
+				"msafd dllmain select connect state",
+			)
 			msafd_dllmain_ov.write_text(dm)
 		flags = ["-DUNICODE", "-D_UNICODE", "-include", str(UM_INC / "ros_nt_pre.h")] + um_include_flags([m_dir, m_dir / "include"])
 		tasks = [

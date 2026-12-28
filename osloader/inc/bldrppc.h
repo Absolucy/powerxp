@@ -150,6 +150,11 @@ BlPpcTrace (
 	...
 	);
 
+BOOLEAN
+BlPpcChooseBootMode (
+	IN CONST CHAR *PartPath
+	);
+
 // Forward declarations for VGA/logo/console helpers referenced by osloader.c / regboot.c / advboot.c.
 VOID
 TextClearDisplay (

@@ -117,6 +117,8 @@ Downlevel_DelayLoadFailureHook(
 static HMODULE s_hOle32 = NULL;
 static HMODULE s_hOleAut32 = NULL;
 static HMODULE s_hShell32 = NULL;
+static HMODULE s_hVersion = NULL;
+static HMODULE s_hMlang = NULL;
 
 static HMODULE _LoadDelayMod(HMODULE *phMod, LPCWSTR pszDll)
 {
@@ -725,42 +727,62 @@ DWORD WINAPI WNetGetResourceInformationW(LPNETRESOURCEW lpNetResource, LPVOID lp
 	return ERROR_NO_NETWORK;
 }
 
+static FARPROC _GetVersionProc(LPCSTR pszName)
+{
+	HMODULE h = _LoadDelayMod(&s_hVersion, L"version.dll");
+	return h ? GetProcAddress(h, pszName) : NULL;
+}
+
+static FARPROC _GetMlangProc(LPCSTR pszName)
+{
+	HMODULE h = _LoadDelayMod(&s_hMlang, L"mlang.dll");
+	return h ? GetProcAddress(h, pszName) : NULL;
+}
+
 DWORD WINAPI GetFileVersionInfoSizeA(LPSTR lptstrFilename, LPDWORD lpdwHandle)
 {
-	UNREFERENCED_PARAMETER(lptstrFilename);
+	typedef DWORD (WINAPI *PFN)(LPSTR, LPDWORD);
+	static PFN s_pfn = NULL;
+	if (!s_pfn) s_pfn = (PFN)_GetVersionProc("GetFileVersionInfoSizeA");
+	if (s_pfn) return s_pfn(lptstrFilename, lpdwHandle);
 	if (lpdwHandle != NULL) *lpdwHandle = 0;
 	return 0;
 }
 
 DWORD WINAPI GetFileVersionInfoSizeW(LPWSTR lptstrFilename, LPDWORD lpdwHandle)
 {
-	UNREFERENCED_PARAMETER(lptstrFilename);
+	typedef DWORD (WINAPI *PFN)(LPWSTR, LPDWORD);
+	static PFN s_pfn = NULL;
+	if (!s_pfn) s_pfn = (PFN)_GetVersionProc("GetFileVersionInfoSizeW");
+	if (s_pfn) return s_pfn(lptstrFilename, lpdwHandle);
 	if (lpdwHandle != NULL) *lpdwHandle = 0;
 	return 0;
 }
 
 BOOL WINAPI GetFileVersionInfoA(LPSTR lptstrFilename, DWORD dwHandle, DWORD dwLen, LPVOID lpData)
 {
-	UNREFERENCED_PARAMETER(lptstrFilename);
-	UNREFERENCED_PARAMETER(dwHandle);
-	UNREFERENCED_PARAMETER(dwLen);
-	UNREFERENCED_PARAMETER(lpData);
+	typedef BOOL (WINAPI *PFN)(LPSTR, DWORD, DWORD, LPVOID);
+	static PFN s_pfn = NULL;
+	if (!s_pfn) s_pfn = (PFN)_GetVersionProc("GetFileVersionInfoA");
+	if (s_pfn) return s_pfn(lptstrFilename, dwHandle, dwLen, lpData);
 	return FALSE;
 }
 
 BOOL WINAPI GetFileVersionInfoW(LPWSTR lptstrFilename, DWORD dwHandle, DWORD dwLen, LPVOID lpData)
 {
-	UNREFERENCED_PARAMETER(lptstrFilename);
-	UNREFERENCED_PARAMETER(dwHandle);
-	UNREFERENCED_PARAMETER(dwLen);
-	UNREFERENCED_PARAMETER(lpData);
+	typedef BOOL (WINAPI *PFN)(LPWSTR, DWORD, DWORD, LPVOID);
+	static PFN s_pfn = NULL;
+	if (!s_pfn) s_pfn = (PFN)_GetVersionProc("GetFileVersionInfoW");
+	if (s_pfn) return s_pfn(lptstrFilename, dwHandle, dwLen, lpData);
 	return FALSE;
 }
 
 BOOL WINAPI VerQueryValueA(const LPVOID pBlock, LPSTR lpSubBlock, LPVOID *lplpBuffer, PUINT puLen)
 {
-	UNREFERENCED_PARAMETER(pBlock);
-	UNREFERENCED_PARAMETER(lpSubBlock);
+	typedef BOOL (WINAPI *PFN)(const LPVOID, LPSTR, LPVOID *, PUINT);
+	static PFN s_pfn = NULL;
+	if (!s_pfn) s_pfn = (PFN)_GetVersionProc("VerQueryValueA");
+	if (s_pfn) return s_pfn(pBlock, lpSubBlock, lplpBuffer, puLen);
 	if (lplpBuffer != NULL) *lplpBuffer = NULL;
 	if (puLen != NULL) *puLen = 0;
 	return FALSE;
@@ -768,8 +790,10 @@ BOOL WINAPI VerQueryValueA(const LPVOID pBlock, LPSTR lpSubBlock, LPVOID *lplpBu
 
 BOOL WINAPI VerQueryValueW(const LPVOID pBlock, LPWSTR lpSubBlock, LPVOID *lplpBuffer, PUINT puLen)
 {
-	UNREFERENCED_PARAMETER(pBlock);
-	UNREFERENCED_PARAMETER(lpSubBlock);
+	typedef BOOL (WINAPI *PFN)(const LPVOID, LPWSTR, LPVOID *, PUINT);
+	static PFN s_pfn = NULL;
+	if (!s_pfn) s_pfn = (PFN)_GetVersionProc("VerQueryValueW");
+	if (s_pfn) return s_pfn(pBlock, lpSubBlock, lplpBuffer, puLen);
 	if (lplpBuffer != NULL) *lplpBuffer = NULL;
 	if (puLen != NULL) *puLen = 0;
 	return FALSE;
@@ -777,29 +801,28 @@ BOOL WINAPI VerQueryValueW(const LPVOID pBlock, LPWSTR lpSubBlock, LPVOID *lplpB
 
 HRESULT STDAPICALLTYPE ConvertINetMultiByteToUnicode(LPDWORD lpdwMode, DWORD dwEncoding, LPCSTR lpSrcStr, LPINT lpnMultiCharCount, LPWSTR lpDstStr, LPINT lpnWideCharCount)
 {
-	UNREFERENCED_PARAMETER(lpdwMode);
-	UNREFERENCED_PARAMETER(dwEncoding);
-	UNREFERENCED_PARAMETER(lpSrcStr);
-	UNREFERENCED_PARAMETER(lpnMultiCharCount);
-	UNREFERENCED_PARAMETER(lpDstStr);
-	UNREFERENCED_PARAMETER(lpnWideCharCount);
+	typedef HRESULT (STDAPICALLTYPE *PFN)(LPDWORD, DWORD, LPCSTR, LPINT, LPWSTR, LPINT);
+	static PFN s_pfn = NULL;
+	if (!s_pfn) s_pfn = (PFN)_GetMlangProc("ConvertINetMultiByteToUnicode");
+	if (s_pfn) return s_pfn(lpdwMode, dwEncoding, lpSrcStr, lpnMultiCharCount, lpDstStr, lpnWideCharCount);
 	return E_NOTIMPL;
 }
 
 HRESULT STDAPICALLTYPE ConvertINetUnicodeToMultiByte(LPDWORD lpdwMode, DWORD dwEncoding, LPCWSTR lpSrcStr, LPINT lpnWideCharCount, LPSTR lpDstStr, LPINT lpnMultiCharCount)
 {
-	UNREFERENCED_PARAMETER(lpdwMode);
-	UNREFERENCED_PARAMETER(dwEncoding);
-	UNREFERENCED_PARAMETER(lpSrcStr);
-	UNREFERENCED_PARAMETER(lpnWideCharCount);
-	UNREFERENCED_PARAMETER(lpDstStr);
-	UNREFERENCED_PARAMETER(lpnMultiCharCount);
+	typedef HRESULT (STDAPICALLTYPE *PFN)(LPDWORD, DWORD, LPCWSTR, LPINT, LPSTR, LPINT);
+	static PFN s_pfn = NULL;
+	if (!s_pfn) s_pfn = (PFN)_GetMlangProc("ConvertINetUnicodeToMultiByte");
+	if (s_pfn) return s_pfn(lpdwMode, dwEncoding, lpSrcStr, lpnWideCharCount, lpDstStr, lpnMultiCharCount);
 	return E_NOTIMPL;
 }
 
 HRESULT STDAPICALLTYPE LcidToRfc1766A(LCID Locale, LPSTR pszRfc1766, int iMaxLength)
 {
-	UNREFERENCED_PARAMETER(Locale);
+	typedef HRESULT (STDAPICALLTYPE *PFN)(LCID, LPSTR, int);
+	static PFN s_pfn = NULL;
+	if (!s_pfn) s_pfn = (PFN)_GetMlangProc("LcidToRfc1766A");
+	if (s_pfn) return s_pfn(Locale, pszRfc1766, iMaxLength);
 	if (pszRfc1766 != NULL && iMaxLength > 0) {
 		lstrcpynA(pszRfc1766, "en-us", iMaxLength);
 		return S_OK;

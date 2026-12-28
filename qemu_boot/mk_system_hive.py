@@ -537,7 +537,7 @@ def _apply_setup_inx(
 			v = v[1:-1].replace('""', '"')
 		strings[k] = v
 
-	tok_re = re.compile(r"%([^%]+)%")
+	tok_re = re.compile(r"%%|%([^%]+)%")
 	known_env = {
 		"systemroot", "windir", "allusersprofile", "userprofile", "programfiles",
 		"commonprogramfiles", "temp", "tmp", "homedrive", "homepath", "comspec",
@@ -550,6 +550,8 @@ def _apply_setup_inx(
 		for _ in range(4):
 			def repl(m: re.Match[str]) -> str:
 				raw_k = m.group(1)
+				if raw_k is None:
+					return "\x01"
 				key = raw_k.lower()
 				if key in strings:
 					return strings[key]
@@ -558,7 +560,8 @@ def _apply_setup_inx(
 			if ns == s:
 				break
 			s = ns
-		for m in tok_re.finditer(s):
+		s = s.replace("\x01", "%")
+		for m in re.finditer(r"%([^%]+)%", s):
 			kl = m.group(1).lower()
 			if kl not in known_env and not kl.startswith("0"):
 				unresolved.add(m.group(1))
@@ -596,6 +599,20 @@ def _apply_setup_inx(
 					base_key = root
 				else:
 					continue
+			else:
+				continue
+		elif target_hive == "SYSTEM":
+			if hive_tag != "HKLM":
+				continue
+			su = subkey.upper()
+			if su.startswith("SYSTEM\\CURRENTCONTROLSET\\"):
+				base_key = _ensure_key(root, "ControlSet001\\" + subkey[25:])
+			elif su == "SYSTEM\\CURRENTCONTROLSET":
+				base_key = _ensure_key(root, "ControlSet001")
+			elif su.startswith("SYSTEM\\"):
+				base_key = _ensure_key(root, subkey[7:])
+			elif su == "SYSTEM":
+				base_key = root
 			else:
 				continue
 		else:
@@ -676,8 +693,9 @@ def _apply_selfreg_inx(
 	inx_path: Path,
 	mod_path: str,
 	add_sections: list[str],
+	target_hive: str = "SOFTWARE",
 ) -> int:
-	"""Parse an XP selfreg.inx and merge its HKCR/HKLM AddReg entries into SOFTWARE."""
+	"""Parse an XP selfreg.inx and merge its AddReg entries into SOFTWARE or DEFAULT (HKCU)."""
 	if not inx_path.exists():
 		return 0
 	raw_lines = inx_path.read_text(encoding="latin1", errors="replace").splitlines()
@@ -700,7 +718,10 @@ def _apply_selfreg_inx(
 		"_mod_path": mod_path,
 		"sys_mod_path": mod_path,
 		"systemroot": "%SystemRoot%",
+		"resourcedir": "%SystemRoot%\\Resources",
 		"programfiles": "C:\\Program Files",
+		"iexplore": "C:\\Program Files\\Internet Explorer\\iexplore.exe",
+		"msiexplore": "C:\\Program Files\\Internet Explorer\\iexplore.exe",
 	}
 	for sline in sections.get("strings", []):
 		if "=" not in sline:
@@ -712,12 +733,15 @@ def _apply_selfreg_inx(
 			v = v[1:-1].replace('""', '"')
 		strings[k] = v
 
-	tok_re = re.compile(r"%([^%]+)%")
+	tok_re = re.compile(r"%%|%([^%]+)%")
 
 	def expand(s: str) -> str:
 		for _ in range(4):
 			def repl(m: re.Match[str]) -> str:
-				key = m.group(1).lower()
+				raw_k = m.group(1)
+				if raw_k is None:
+					return "\x01"
+				key = raw_k.lower()
 				if key in strings:
 					return strings[key]
 				return m.group(0)
@@ -725,7 +749,7 @@ def _apply_selfreg_inx(
 			if ns == s:
 				break
 			s = ns
-		return s
+		return s.replace("\x01", "%")
 
 	applied = 0
 	for sec_name in add_sections:
@@ -738,7 +762,12 @@ def _apply_selfreg_inx(
 				continue
 			hive_tag = fields[0].strip().upper()
 			subkey = expand(fields[1].strip())
-			if hive_tag == "HKCR":
+			if target_hive == "DEFAULT":
+				if hive_tag == "HKCU":
+					base_key = _ensure_key(software_root, subkey)
+				else:
+					continue
+			elif hive_tag == "HKCR":
 				base_key = _ensure_key(software_root, "Classes\\" + subkey)
 			elif hive_tag == "HKLM":
 				# Only SOFTWARE\... lives in the SOFTWARE hive
@@ -845,6 +874,47 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 		"%SystemRoot%\\system32\\themeui.dll",
 		["AddRegSection"],
 	)
+	# Internet Explorer 6 COM, protocol, MIME, image filter, charset, and zone registrations
+	_apply_selfreg_inx(
+		root,
+		XP_ROOT / "shell/ext/mlang/selfreg.inx",
+		"%SystemRoot%\\system32\\mlang.dll",
+		["MLang.Reg", "MIME.Database.Codepage", "MIME.Database.Charset", "Rfc1766.Reg"],
+	)
+	_apply_selfreg_inx(
+		root,
+		XP_ROOT / "inetcore/wininet/dll/selfreg.inx",
+		"%SystemRoot%\\system32\\wininet.dll",
+		["SSO.Reg"],
+	)
+	_apply_selfreg_inx(
+		root,
+		XP_ROOT / "inetcore/urlmon/dll/selfreg.inx",
+		"%SystemRoot%\\system32\\urlmon.dll",
+		["Zones.RegLM", "TemplatePolicies.RegLM", "ZoneMap.RegLM", "UATokens.RegLM"],
+	)
+	_apply_selfreg_inx(
+		root,
+		XP_ROOT / "inetcore/mshtml/imgfilt/imgutil/selfreg.inf",
+		"%SystemRoot%\\system32\\imgutil.dll",
+		["ImgUtil.Reg"],
+	)
+	_apply_selfreg_inx(
+		root,
+		XP_ROOT / "inetcore/mshtml/imgfilt/pngfilt/selfreg.inf",
+		"%SystemRoot%\\system32\\pngfilt.dll",
+		["PNGFilt.Reg"],
+	)
+	_apply_selfreg_inx(
+		root,
+		XP_ROOT / "inetcore/mshtml/src/f3/rsrc/selfreg.inx",
+		"%SystemRoot%\\system32\\mshtml.dll",
+		[
+			"Classes.Reg", "Protocols.Reg", "InetPrint.Reg", "Misc.Reg",
+			"FileAssoc.Inst", "MIME.Inst", "Misc.Inst",
+			"JPEG.Inst", "JPG.Inst", "JPE.Inst", "PNG.Inst", "PJPG.Inst", "XBM.Inst", "GIF.Inst",
+		],
+	)
 	# themeui is already registered in SOFTWARE above and regsvr32.exe is not staged.
 	_del_key(root, "Microsoft\\Active Setup\\Installed Components\\{2C7339CF-2B09-4501-B3F3-F3508C9228ED}")
 
@@ -856,7 +926,16 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 	_del_key(root, "Microsoft\\Windows\\CurrentVersion\\Explorer\\ControlPanel\\NameSpace\\{7007ACC7-3202-11D1-AAD2-00805FC1270E}")
 	_del_key(root, "Microsoft\\Windows\\CurrentVersion\\Explorer\\ControlPanel\\NameSpace\\{D6277990-4C6A-11CF-8D87-00AA0060F5BF}")
 
-	# 4. Mac99 PowerPC override layer
+	# 4. Mac99 PowerPC override layer (including urlmon.dll C++ self-reg CLSIDs/protocols)
+	def _urlmon_clsid(desc: str, threading: str = "Apartment") -> dict:
+		return {
+			"": (REG_SZ, utf16le_z(desc)),
+			"InprocServer32": {
+				"": (REG_SZ, utf16le_z("urlmon.dll")),
+				"ThreadingModel": (REG_SZ, utf16le_z(threading)),
+			},
+		}
+
 	_merge_tree(root, {
 		"Classes": {
 			".wav": {"": (REG_SZ, utf16le_z("soundrec"))},
@@ -864,14 +943,157 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 				"": (REG_SZ, utf16le_z("Wave Sound")),
 				"shell": {"open": {"command": {"": (REG_EXPAND_SZ, utf16le_z('%SystemRoot%\\system32\\mplay32.exe "%1"'))}}},
 			},
+			"CLSID": {
+				"{B15B8DC0-C7E1-11d0-8680-00AA00BDCB71}": _urlmon_clsid("SoftDist"),
+				"{79eac9e0-baf9-11ce-8c82-00aa004ba90b}": _urlmon_clsid("URL Moniker"),
+				"{79eac9f1-baf9-11ce-8c82-00aa004ba90b}": _urlmon_clsid("URLMoniker ProxyStub Factory"),
+				"{79eac9f2-baf9-11ce-8c82-00aa004ba90b}": _urlmon_clsid("Async BindCtx"),
+				"{79eac9e2-baf9-11ce-8c82-00aa004ba90b}": _urlmon_clsid("http: Asynchronous Pluggable Protocol Handler"),
+				"{79eac9e3-baf9-11ce-8c82-00aa004ba90b}": _urlmon_clsid("ftp: Asynchronous Pluggable Protocol Handler"),
+				"{79eac9e4-baf9-11ce-8c82-00aa004ba90b}": _urlmon_clsid("gopher: Asynchronous Pluggable Protocol Handler"),
+				"{79eac9e5-baf9-11ce-8c82-00aa004ba90b}": _urlmon_clsid("https: Asynchronous Pluggable Protocol Handler"),
+				"{79eac9e6-baf9-11ce-8c82-00aa004ba90b}": _urlmon_clsid("mk: Asynchronous Pluggable Protocol Handler"),
+				"{79eac9e7-baf9-11ce-8c82-00aa004ba90b}": _urlmon_clsid("file:, local: Asynchronous Pluggable Protocol Handler"),
+				"{3dd53d40-7b8b-11D0-b013-00aa0059ce02}": _urlmon_clsid("CDL: Asynchronous Pluggable Protocol Handler"),
+				"{7b8a2d94-0ac9-11d1-896c-00c04Fb6bfc4}": _urlmon_clsid("Security Manager", "Both"),
+				"{7b8a2d95-0ac9-11d1-896c-00c04Fb6bfc4}": _urlmon_clsid("URL Zone Manager", "Both"),
+				"{32B533BB-EDAE-11d0-BD5A-00AA00B92AF1}": _urlmon_clsid("AP Class Install Handler filter"),
+				"{8f6b0360-b80d-11d0-a9b3-006097942311}": _urlmon_clsid("AP lzdhtml encoding/decoding Filter"),
+				"{54c37cd0-d944-11d0-a9f4-006097942311}": _urlmon_clsid("Standard Encoding Filter Factory"),
+			},
+			"PROTOCOLS": {
+				"Handler": {
+					"http": {
+						"": (REG_SZ, utf16le_z("http: Asynchronous Pluggable Protocol Handler")),
+						"CLSID": (REG_SZ, utf16le_z("{79eac9e2-baf9-11ce-8c82-00aa004ba90b}")),
+					},
+					"ftp": {
+						"": (REG_SZ, utf16le_z("ftp: Asynchronous Pluggable Protocol Handler")),
+						"CLSID": (REG_SZ, utf16le_z("{79eac9e3-baf9-11ce-8c82-00aa004ba90b}")),
+					},
+					"gopher": {
+						"": (REG_SZ, utf16le_z("gopher: Asynchronous Pluggable Protocol Handler")),
+						"CLSID": (REG_SZ, utf16le_z("{79eac9e4-baf9-11ce-8c82-00aa004ba90b}")),
+					},
+					"https": {
+						"": (REG_SZ, utf16le_z("https: Asynchronous Pluggable Protocol Handler")),
+						"CLSID": (REG_SZ, utf16le_z("{79eac9e5-baf9-11ce-8c82-00aa004ba90b}")),
+					},
+					"mk": {
+						"": (REG_SZ, utf16le_z("mk: Asynchronous Pluggable Protocol Handler")),
+						"CLSID": (REG_SZ, utf16le_z("{79eac9e6-baf9-11ce-8c82-00aa004ba90b}")),
+					},
+					"file": {
+						"": (REG_SZ, utf16le_z("file:, local: Asynchronous Pluggable Protocol Handler")),
+						"CLSID": (REG_SZ, utf16le_z("{79eac9e7-baf9-11ce-8c82-00aa004ba90b}")),
+					},
+					"local": {
+						"": (REG_SZ, utf16le_z("file:, local: Asynchronous Pluggable Protocol Handler")),
+						"CLSID": (REG_SZ, utf16le_z("{79eac9e7-baf9-11ce-8c82-00aa004ba90b}")),
+					},
+					"cdl": {
+						"": (REG_SZ, utf16le_z("CDL: Asynchronous Pluggable Protocol Handler")),
+						"CLSID": (REG_SZ, utf16le_z("{3dd53d40-7b8b-11D0-b013-00aa0059ce02}")),
+					},
+				},
+				"Filter": {
+					"Class Install Handler": {
+						"": (REG_SZ, utf16le_z("AP Class Install Handler filter")),
+						"CLSID": (REG_SZ, utf16le_z("{32B533BB-EDAE-11d0-BD5A-00AA00B92AF1}")),
+					},
+					"lzdhtml": {
+						"": (REG_SZ, utf16le_z("AP lzdhtml encoding/decoding Filter")),
+						"CLSID": (REG_SZ, utf16le_z("{8f6b0360-b80d-11d0-a9b3-006097942311}")),
+					},
+					"deflate": {
+						"": (REG_SZ, utf16le_z("AP Deflate Encoding/Decoding Filter")),
+						"CLSID": (REG_SZ, utf16le_z("{8f6b0360-b80d-11d0-a9b3-006097942311}")),
+					},
+					"gzip": {
+						"": (REG_SZ, utf16le_z("AP GZIP Encoding/Decoding Filter")),
+						"CLSID": (REG_SZ, utf16le_z("{8f6b0360-b80d-11d0-a9b3-006097942311}")),
+					},
+				},
+			},
+			"TypeLib": {
+				"{3050F1C5-98B5-11CF-BB82-00AA00BDCE0B}": {
+					"4.0": {
+						"": (REG_SZ, utf16le_z("Microsoft HTML Object Library")),
+						"0": {"win32": {"": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\system32\\mshtml.tlb"))}},
+					},
+				},
+			},
+			".htm": {
+				"": (REG_SZ, utf16le_z("htmlfile")),
+				"Content Type": (REG_SZ, utf16le_z("text/html")),
+			},
+			".html": {
+				"": (REG_SZ, utf16le_z("htmlfile")),
+				"Content Type": (REG_SZ, utf16le_z("text/html")),
+			},
+			"htmlfile": {
+				"": (REG_SZ, utf16le_z("HTML Document")),
+				"DefaultIcon": {"": (REG_SZ, utf16le_z("C:\\Program Files\\Internet Explorer\\iexplore.exe,1"))},
+				"shell": {
+					"open": {
+						"command": {"": (REG_SZ, utf16le_z('"C:\\Program Files\\Internet Explorer\\iexplore.exe" "%1"'))},
+					},
+				},
+			},
+			".url": {
+				"": (REG_SZ, utf16le_z("InternetShortcut")),
+			},
+			"InternetShortcut": {
+				"": (REG_SZ, utf16le_z("Internet Shortcut")),
+				"IsShortcut": (REG_SZ, utf16le_z("")),
+				"shell": {
+					"open": {
+						"command": {"": (REG_SZ, utf16le_z("rundll32.exe shdocvw.dll,OpenURL %l"))},
+					},
+				},
+			},
+			"http": {
+				"": (REG_SZ, utf16le_z("URL:HyperText Transfer Protocol")),
+				"URL Protocol": (REG_SZ, utf16le_z("")),
+				"shell": {
+					"open": {
+						"command": {"": (REG_SZ, utf16le_z('"C:\\Program Files\\Internet Explorer\\iexplore.exe" "%1"'))},
+					},
+				},
+			},
+			"https": {
+				"": (REG_SZ, utf16le_z("URL:HyperText Transfer Protocol with Privacy")),
+				"URL Protocol": (REG_SZ, utf16le_z("")),
+				"shell": {
+					"open": {
+						"command": {"": (REG_SZ, utf16le_z('"C:\\Program Files\\Internet Explorer\\iexplore.exe" "%1"'))},
+					},
+				},
+			},
 		},
 		"Microsoft": {
+			"Internet Explorer": {
+				"Version": (REG_SZ, utf16le_z("6.0.2800.1106")),
+				"Build": (REG_SZ, utf16le_z("62800.1106")),
+			},
 			"Windows": {
 				"CurrentVersion": {
 					"App Paths": {
+						"IEXPLORE.EXE": {
+							"": (REG_SZ, utf16le_z("C:\\Program Files\\Internet Explorer\\iexplore.exe")),
+							"Path": (REG_SZ, utf16le_z("C:\\Program Files\\Internet Explorer;")),
+						},
 						"pinball.exe": {
 							"": (REG_SZ, utf16le_z("C:\\Program Files\\Windows NT\\Pinball\\PINBALL.EXE")),
 							"Path": (REG_SZ, utf16le_z("C:\\Program Files\\Windows NT\\Pinball")),
+						},
+					},
+					"DateTime": {
+						"Servers": {
+							"": (REG_SZ, utf16le_z("1")),
+							"1": (REG_SZ, utf16le_z("time.windows.com")),
+							"2": (REG_SZ, utf16le_z("time.nist.gov")),
+							"3": (REG_SZ, utf16le_z("pool.ntp.org")),
 						},
 					},
 					"Explorer": {
@@ -979,6 +1201,13 @@ def make_xp_empty_hive(out_path: Path, hive_name: str) -> None:
 	if hive_name == "DEFAULT":
 		inf_dir = XP_ROOT / "mergedcomponents/setupinfs"
 		_apply_setup_inx(root, "DEFAULT", inf_dir / "hivedef.inx", inf_dir / "usa/hivedef.txt")
+		_apply_selfreg_inx(
+			root,
+			XP_ROOT / "inetcore/urlmon/dll/selfreg.inx",
+			"%SystemRoot%\\system32\\urlmon.dll",
+			["Zones.RegCU", "ZoneMap.RegCU"],
+			target_hive="DEFAULT",
+		)
 		_merge_tree(root, {
 			"Control Panel": {
 				"Desktop": {
@@ -993,6 +1222,20 @@ def make_xp_empty_hive(out_path: Path, hive_name: str) -> None:
 			},
 			"Software": {
 				"Microsoft": {
+					"Internet Explorer": {
+						"Main": {
+							"Start Page": (REG_SZ, utf16le_z("file:///C:/WINDOWS/Web/welcome.htm")),
+							"Local Page": (REG_SZ, utf16le_z("C:\\WINDOWS\\Web\\welcome.htm")),
+							"Check_Associations": (REG_SZ, utf16le_z("no")),
+							"Disable Script Debugger": (REG_SZ, utf16le_z("yes")),
+							"Display Inline Images": (REG_SZ, utf16le_z("yes")),
+							"Show_FullURL": (REG_SZ, utf16le_z("yes")),
+							"Show_StatusBar": (REG_SZ, utf16le_z("yes")),
+							"Show_ToolBar": (REG_SZ, utf16le_z("yes")),
+							"Show_URLToolBar": (REG_SZ, utf16le_z("yes")),
+							"Use_DlgBox_Colors": (REG_SZ, utf16le_z("yes")),
+						},
+					},
 					"Media Player": {
 						"Options": {
 							"Ignore Registry Check": (REG_DWORD, struct.pack("<I", 1)),
@@ -1000,7 +1243,16 @@ def make_xp_empty_hive(out_path: Path, hive_name: str) -> None:
 					},
 					"Windows": {
 						"CurrentVersion": {
+							"Internet Settings": {
+								"ProxyEnable": (REG_DWORD, struct.pack("<I", 0)),
+								"EnableHttp1_1": (REG_DWORD, struct.pack("<I", 1)),
+								"GlobalUserOffline": (REG_DWORD, struct.pack("<I", 0)),
+								"MigrateProxy": (REG_DWORD, struct.pack("<I", 1)),
+							},
 							"Explorer": {
+								"BrowseNewProcess": {
+									"BrowseNewProcess": (REG_SZ, utf16le_z("yes")),
+								},
 								"Advanced": {
 									"Hidden": (REG_DWORD, struct.pack("<I", 1)),
 									"HideFileExt": (REG_DWORD, struct.pack("<I", 0)),
@@ -1298,6 +1550,8 @@ def make_xp_system_hive(
 			"SystemRoot": (REG_EXPAND_SZ, utf16le_z("C:\\WINDOWS")),
 			"SystemDrive": (REG_SZ, utf16le_z("C:")),
 			"windir": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%")),
+			"ProgramFiles": (REG_SZ, utf16le_z("C:\\Program Files")),
+			"CommonProgramFiles": (REG_SZ, utf16le_z("C:\\Program Files\\Common Files")),
 			"TEMP": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\Temp")),
 			"TMP": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\Temp")),
 			"USERPROFILE": (REG_SZ, utf16le_z("C:\\Documents and Settings\\Default User")),
@@ -1493,7 +1747,52 @@ def make_xp_system_hive(
 		"Services": services,
 	}
 
-	root = {
+	services.setdefault("W32Time", {
+		"Start": (REG_DWORD, struct.pack("<I", 2)),
+		"Type": (REG_DWORD, struct.pack("<I", 0x20)),
+		"Parameters": {
+			"Type": (REG_SZ, utf16le_z("NTP")),
+			"NtpServer": (REG_SZ, utf16le_z("time.windows.com,0x1 pool.ntp.org,0x1")),
+		},
+		"TimeProviders": {
+			"NtpClient": {
+				"Enabled": (REG_DWORD, struct.pack("<I", 1)),
+				"SpecialPollInterval": (REG_DWORD, struct.pack("<I", 604800)),
+			},
+		},
+	})
+
+	root: dict = {}
+	inf_dir = XP_ROOT / "mergedcomponents/setupinfs"
+	_apply_setup_inx(root, "SYSTEM", inf_dir / "hivesys.inx", inf_dir / "usa/hivesys.txt")
+
+	# Disable any boot/system-start kernel driver from hivesys.inx that we do not ship on PPC,
+	# while preserving all XP service config subkeys (W32Time, EventLog, Tcpip, WinSock, etc.).
+	active_svcs = {name.lower() for name in services}
+	base_cs = _ensure_key(root, "ControlSet001")
+	base_svcs = _ensure_key(base_cs, "Services")
+	for svc_name, svc_val in list(base_svcs.items()):
+		if not isinstance(svc_val, dict) or svc_name.lower() in active_svcs:
+			continue
+		for k_start, v_start in list(svc_val.items()):
+			if k_start.lower() == "start" and isinstance(v_start, tuple) and v_start[0] == REG_DWORD and len(v_start[1]) == 4:
+				start_val = struct.unpack("<I", v_start[1])[0]
+				if start_val in (0, 1):
+					svc_val[k_start] = (REG_DWORD, struct.pack("<I", 4))
+
+	# Replace hardware/boot-specific subtrees so x86 PnP/video/KnownDLLs/Posix entries don't interfere.
+	base_ctrl = _ensure_key(base_cs, "Control")
+	for drop_k in ("Video", "CriticalDeviceDatabase"):
+		for existing in [k for k in base_ctrl if k.lower() == drop_k.lower()]:
+			del base_ctrl[existing]
+	base_sm = _ensure_key(base_ctrl, "Session Manager")
+	for drop_k in ("KnownDLLs", "SubSystems"):
+		for existing in [k for k in base_sm if k.lower() == drop_k.lower()]:
+			del base_sm[existing]
+	for existing in [k for k in base_cs if k.lower() == "enum"]:
+		del base_cs[existing]
+
+	_merge_tree(root, {
 		"ControlSet001": cs001,
 		"Select": {
 			"Current": (REG_DWORD, struct.pack("<I", 1)),
@@ -1504,7 +1803,7 @@ def make_xp_system_hive(
 		"Setup": {
 			"SystemSetupInProgress": (REG_DWORD, struct.pack("<I", 0)),
 		},
-	}
+	})
 
 	write_hive_from_tree(out_path, root, hive_name="SYSTEM")
 
