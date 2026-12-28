@@ -232,6 +232,7 @@ def populate_windows_tree(
 				"version.dll", "msls31.dll", "mlang.dll", "wininet.dll", "urlmon.dll",
 				"schannel.dll", "wintrust.dll", "w32time.dll",
 				"imgutil.dll", "pngfilt.dll", "mshtml.dll", "mshtmled.dll", "jscript.dll",
+				"inetcpl.cpl", "inetcplc.dll",
 				"browseui.dll", "browselc.dll", "shdocvw.dll", "shdoclc.dll", "shell32.dll",
 				"cards.dll", "getuname.dll", "themeui.dll", "powrprof.dll", "batmeter.dll",
 				"timedate.cpl", "main.cpl", "access.cpl", "intl.cpl",

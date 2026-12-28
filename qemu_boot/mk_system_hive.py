@@ -915,6 +915,13 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 			"JPEG.Inst", "JPG.Inst", "JPE.Inst", "PNG.Inst", "PJPG.Inst", "XBM.Inst", "GIF.Inst",
 		],
 	)
+	_apply_selfreg_inx(
+		root,
+		XP_ROOT / "shell/cpls/inetcpl/selfreg.inx",
+		"%SystemRoot%\\system32\\inetcpl.cpl",
+		["ao2_reg_hklm", "so_reg_hklm", "so_reg_hklm_adm", "add_NT5", "add_Whistler"],
+	)
+	_del_key(root, "Microsoft\\Internet Explorer\\AdvancedOptions\\BROWSE\\IEONDESKTOP")
 	# themeui is already registered in SOFTWARE above and regsvr32.exe is not staged.
 	_del_key(root, "Microsoft\\Active Setup\\Installed Components\\{2C7339CF-2B09-4501-B3F3-F3508C9228ED}")
 
