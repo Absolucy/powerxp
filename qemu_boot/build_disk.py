@@ -231,7 +231,7 @@ def populate_windows_tree(
 				"dhcpc.exe", "ipconfig.exe", "ping.exe", "tracert.exe", "netstat.exe", "nettest.exe",
 				"version.dll", "msls31.dll", "mlang.dll", "wininet.dll", "urlmon.dll",
 				"schannel.dll", "wintrust.dll", "w32time.dll",
-				"imgutil.dll", "pngfilt.dll", "mshtml.dll",
+				"imgutil.dll", "pngfilt.dll", "mshtml.dll", "jscript.dll",
 				"browseui.dll", "browselc.dll", "shdocvw.dll", "shdoclc.dll", "shell32.dll",
 				"cards.dll", "getuname.dll", "themeui.dll", "powrprof.dll", "batmeter.dll",
 				"timedate.cpl", "main.cpl", "access.cpl", "intl.cpl",
@@ -554,9 +554,28 @@ def populate_windows_tree(
 					'<tr><td>Networking</td><td>wininet.dll + urlmon.dll over native tcpip.sys</td></tr>\r\n'
 					'<tr><td>TLS / HTTPS</td><td>TLS 1.2 / 1.3 (ChaCha20-Poly1305 + X25519) via schannel.dll</td></tr>\r\n'
 					'<tr><td>Images</td><td>BMP, GIF, JPEG, ICO + pngfilt.dll / imgutil.dll</td></tr>\r\n'
+					'<tr><td>Scripting</td><td id="js-status">jscript.dll (script did not run)</td></tr>\r\n'
 					'</table>\r\n'
+					'<p><button id="js-btn" onclick="bump()">Click me (0)</button> '
+					'<span id="js-detail"></span></p>\r\n'
 					'<p>Quick HTTPS test: <a href="https://example.com/">https://example.com/</a> | '
-					'<a href="http://frogfind.com/">http://frogfind.com/</a></p>'
+					'<a href="http://frogfind.com/">http://frogfind.com/</a></p>\r\n'
+					'<script type="text/javascript">\r\n'
+					'var clicks = 0;\r\n'
+					'function bump() {\r\n'
+					'  clicks++;\r\n'
+					'  document.getElementById("js-btn").innerHTML = "Click me (" + clicks + ")";\r\n'
+					'}\r\n'
+					'(function() {\r\n'
+					'  var eng = ScriptEngine() + " " + ScriptEngineMajorVersion() + "." + ScriptEngineMinorVersion();\r\n'
+					'  var re = /Power(PC)/.exec("XP PowerPC");\r\n'
+					'  var arr = [2, 4, 6];\r\n'
+					'  var sum = 0;\r\n'
+					'  for (var i = 0; i < arr.length; i++) sum += arr[i];\r\n'
+					'  document.getElementById("js-status").innerHTML = eng + " LIVE (sum=" + sum + ", re=" + (re ? re[1] : "no") + ")";\r\n'
+					'  document.getElementById("js-detail").innerHTML = "Year: " + (new Date()).getFullYear() + " | Math.sqrt(144)=" + Math.sqrt(144);\r\n'
+					'})();\r\n'
+					'</script>\r\n'
 					'</div></body></html>\r\n',
 					encoding="utf-8",
 				)

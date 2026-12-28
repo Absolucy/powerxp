@@ -100,6 +100,7 @@ EXPORTS
 	LPSAFEARRAY_UserMarshal        @292
 	LPSAFEARRAY_UserUnmarshal      @293
 	LPSAFEARRAY_UserFree           @294
+	VarUdateFromDate               @331
 	OleLoadPictureEx               @401
 	OleLoadPictureFileEx           @402
 	SafeArrayCreateVector          @411

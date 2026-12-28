@@ -960,6 +960,96 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 				"{32B533BB-EDAE-11d0-BD5A-00AA00B92AF1}": _urlmon_clsid("AP Class Install Handler filter"),
 				"{8f6b0360-b80d-11d0-a9b3-006097942311}": _urlmon_clsid("AP lzdhtml encoding/decoding Filter"),
 				"{54c37cd0-d944-11d0-a9f4-006097942311}": _urlmon_clsid("Standard Encoding Filter Factory"),
+				"{F414C260-6AC0-11CF-B6D1-00AA00BBBB58}": {
+					"": (REG_SZ, utf16le_z("JScript Language")),
+					"InprocServer32": {
+						"": (REG_SZ, utf16le_z("jscript.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Both")),
+					},
+					"ProgID": {"": (REG_SZ, utf16le_z("JScript"))},
+					"OLEScript": {},
+					"Implemented Categories": {
+						"{F0B7A1A1-9847-11CF-8F20-00805F2CD064}": {},
+						"{F0B7A1A2-9847-11CF-8F20-00805F2CD064}": {},
+					},
+				},
+				"{F414C261-6AC0-11CF-B6D1-00AA00BBBB58}": {
+					"": (REG_SZ, utf16le_z("JScript Language Authoring")),
+					"InprocServer32": {
+						"": (REG_SZ, utf16le_z("jscript.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Both")),
+					},
+					"ProgID": {"": (REG_SZ, utf16le_z("JScript Author"))},
+					"OLEScript": {},
+					"Implemented Categories": {
+						"{0AEE2A92-BCBB-11D0-8C72-00C04FC2B085}": {},
+					},
+				},
+				"{F414C262-6AC0-11CF-B6D1-00AA00BBBB58}": {
+					"": (REG_SZ, utf16le_z("JScript Language Encoding")),
+					"InprocServer32": {
+						"": (REG_SZ, utf16le_z("jscript.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Both")),
+					},
+					"ProgID": {"": (REG_SZ, utf16le_z("JScript.Encode"))},
+					"OLEScript": {},
+					"Implemented Categories": {
+						"{F0B7A1A1-9847-11CF-8F20-00805F2CD064}": {},
+						"{F0B7A1A2-9847-11CF-8F20-00805F2CD064}": {},
+						"{F0B7A1A3-9847-11CF-8F20-00805F2CD064}": {},
+					},
+				},
+			},
+			"Component Categories": {
+				"{F0B7A1A1-9847-11CF-8F20-00805F2CD064}": {"409": (REG_SZ, utf16le_z("Active Scripting Engine"))},
+				"{F0B7A1A2-9847-11CF-8F20-00805F2CD064}": {"409": (REG_SZ, utf16le_z("Active Scripting Engine with Parsing"))},
+				"{F0B7A1A3-9847-11CF-8F20-00805F2CD064}": {"409": (REG_SZ, utf16le_z("Active Scripting Engine with Encoding"))},
+				"{0AEE2A92-BCBB-11D0-8C72-00C04FC2B085}": {"409": (REG_SZ, utf16le_z("Active Scripting Engine with Authoring"))},
+			},
+			"JScript": {
+				"": (REG_SZ, utf16le_z("JScript Language")),
+				"CLSID": {"": (REG_SZ, utf16le_z("{F414C260-6AC0-11CF-B6D1-00AA00BBBB58}"))},
+				"OLEScript": {},
+			},
+			"JavaScript": {
+				"": (REG_SZ, utf16le_z("JScript Language")),
+				"CLSID": {"": (REG_SZ, utf16le_z("{F414C260-6AC0-11CF-B6D1-00AA00BBBB58}"))},
+				"OLEScript": {},
+			},
+			"JavaScript1.1": {
+				"": (REG_SZ, utf16le_z("JScript Language")),
+				"CLSID": {"": (REG_SZ, utf16le_z("{F414C260-6AC0-11CF-B6D1-00AA00BBBB58}"))},
+				"OLEScript": {},
+			},
+			"JavaScript1.2": {
+				"": (REG_SZ, utf16le_z("JScript Language")),
+				"CLSID": {"": (REG_SZ, utf16le_z("{F414C260-6AC0-11CF-B6D1-00AA00BBBB58}"))},
+				"OLEScript": {},
+			},
+			"JavaScript1.3": {
+				"": (REG_SZ, utf16le_z("JScript Language")),
+				"CLSID": {"": (REG_SZ, utf16le_z("{F414C260-6AC0-11CF-B6D1-00AA00BBBB58}"))},
+				"OLEScript": {},
+			},
+			"ECMAScript": {
+				"": (REG_SZ, utf16le_z("JScript Language")),
+				"CLSID": {"": (REG_SZ, utf16le_z("{F414C260-6AC0-11CF-B6D1-00AA00BBBB58}"))},
+				"OLEScript": {},
+			},
+			"LiveScript": {
+				"": (REG_SZ, utf16le_z("JScript Language")),
+				"CLSID": {"": (REG_SZ, utf16le_z("{F414C260-6AC0-11CF-B6D1-00AA00BBBB58}"))},
+				"OLEScript": {},
+			},
+			"JScript.Encode": {
+				"": (REG_SZ, utf16le_z("JScript Language Encoding")),
+				"CLSID": {"": (REG_SZ, utf16le_z("{F414C262-6AC0-11CF-B6D1-00AA00BBBB58}"))},
+				"OLEScript": {},
+			},
+			"JScript Author": {
+				"": (REG_SZ, utf16le_z("JScript Language Authoring")),
+				"CLSID": {"": (REG_SZ, utf16le_z("{F414C261-6AC0-11CF-B6D1-00AA00BBBB58}"))},
+				"OLEScript": {},
 			},
 			"PROTOCOLS": {
 				"Handler": {

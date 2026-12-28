@@ -968,6 +968,25 @@ INT WINAPI VariantTimeToDosDateTime(DOUBLE vtime, USHORT *pwDOSDate, USHORT *pwD
 	return 1;
 }
 
+HRESULT WINAPI VarUdateFromDate(DATE dateIn, ULONG dwFlags, UDATE *pudateOut)
+{
+	static const WORD month_start[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+	SYSTEMTIME st;
+	int leap;
+	(void)dwFlags;
+	if (!pudateOut)
+		return E_INVALIDARG;
+	if (!VariantTimeToSystemTime(dateIn, &st))
+		return E_INVALIDARG;
+	memset(pudateOut, 0, sizeof(*pudateOut));
+	pudateOut->st = st;
+	leap = (st.wYear % 4 == 0 && (st.wYear % 100 != 0 || st.wYear % 400 == 0));
+	if (st.wMonth >= 1 && st.wMonth <= 12) {
+		pudateOut->wDayOfYear = (USHORT)(month_start[st.wMonth - 1] + st.wDay + ((leap && st.wMonth > 2) ? 1 : 0));
+	}
+	return S_OK;
+}
+
 /* ---- ErrorInfo & Color ---- */
 
 HRESULT WINAPI SetErrorInfo(ULONG dwReserved, IErrorInfo *perrinfo)
