@@ -999,6 +999,57 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 						"{F0B7A1A3-9847-11CF-8F20-00805F2CD064}": {},
 					},
 				},
+				"{3050F4F5-98B5-11CF-BB82-00AA00BDCE0B}": {
+					"": (REG_SZ, utf16le_z("Trident HTMLEditor")),
+					"ProgID": {"": (REG_SZ, utf16le_z("Trident.HTMLEditor.1"))},
+					"InprocServer32": {
+						"": (REG_SZ, utf16le_z("mshtmled.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Apartment")),
+					},
+				},
+				"{3050F494-98B5-11CF-BB82-00AA00BDCE0B}": {
+					"": (REG_SZ, utf16le_z("Trident Editing Command Target")),
+					"ProgID": {"": (REG_SZ, utf16le_z("Trident.Mshtmled.1"))},
+					"InprocServer32": {
+						"": (REG_SZ, utf16le_z("mshtmled.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Apartment")),
+					},
+				},
+				"{3050F4E1-98B5-11CF-BB82-00AA00BDCE0B}": {
+					"": (REG_SZ, utf16le_z("HtmlDlgHelper Class")),
+					"ProgID": {"": (REG_SZ, utf16le_z("HtmlDlgHelper.HtmlDlgHelper.1"))},
+					"VersionIndependentProgID": {"": (REG_SZ, utf16le_z("HtmlDlgHelper.HtmlDlgHelper"))},
+					"InprocServer32": {
+						"": (REG_SZ, utf16le_z("mshtmled.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Apartment")),
+					},
+				},
+				"{3050F819-98B5-11CF-BB82-00AA00BDCE0B}": {
+					"": (REG_SZ, utf16le_z("HtmlDlgSafeHelper Class")),
+					"ProgID": {"": (REG_SZ, utf16le_z("HtmlDlgSafeHelper.HtmlDlgSafeHelper.1"))},
+					"VersionIndependentProgID": {"": (REG_SZ, utf16le_z("HtmlDlgSafeHelper.HtmlDlgSafeHelper"))},
+					"InprocServer32": {
+						"": (REG_SZ, utf16le_z("mshtmled.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Apartment")),
+					},
+				},
+				"{3050F4EC-98B5-11CF-BB82-00AA00BDCE0B}": {
+					"": (REG_SZ, utf16le_z("CFontsOption Class")),
+					"ProgID": {"": (REG_SZ, utf16le_z("FontsOption.FontsOption.1"))},
+					"VersionIndependentProgID": {"": (REG_SZ, utf16le_z("FontsOption.FontsOption"))},
+					"InprocServer32": {
+						"": (REG_SZ, utf16le_z("mshtmled.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Apartment")),
+					},
+				},
+			},
+			"Trident.HTMLEditor.1": {
+				"": (REG_SZ, utf16le_z("Trident HTMLEditor")),
+				"CLSID": {"": (REG_SZ, utf16le_z("{3050F4F5-98B5-11CF-BB82-00AA00BDCE0B}"))},
+			},
+			"Trident.Mshtmled.1": {
+				"": (REG_SZ, utf16le_z("Trident Editing Command Target")),
+				"CLSID": {"": (REG_SZ, utf16le_z("{3050F494-98B5-11CF-BB82-00AA00BDCE0B}"))},
 			},
 			"Component Categories": {
 				"{F0B7A1A1-9847-11CF-8F20-00805F2CD064}": {"409": (REG_SZ, utf16le_z("Active Scripting Engine"))},

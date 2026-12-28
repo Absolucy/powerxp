@@ -231,7 +231,7 @@ def populate_windows_tree(
 				"dhcpc.exe", "ipconfig.exe", "ping.exe", "tracert.exe", "netstat.exe", "nettest.exe",
 				"version.dll", "msls31.dll", "mlang.dll", "wininet.dll", "urlmon.dll",
 				"schannel.dll", "wintrust.dll", "w32time.dll",
-				"imgutil.dll", "pngfilt.dll", "mshtml.dll", "jscript.dll",
+				"imgutil.dll", "pngfilt.dll", "mshtml.dll", "mshtmled.dll", "jscript.dll",
 				"browseui.dll", "browselc.dll", "shdocvw.dll", "shdoclc.dll", "shell32.dll",
 				"cards.dll", "getuname.dll", "themeui.dll", "powrprof.dll", "batmeter.dll",
 				"timedate.cpl", "main.cpl", "access.cpl", "intl.cpl",
@@ -550,7 +550,7 @@ def populate_windows_tree(
 					'<p>Running native 32-bit little-endian PowerPC Trident (<code>mshtml.dll</code>), '
 					'<code>urlmon.dll</code>, and <code>wininet.dll</code> on Windows XP SP1 Build 2600.1106.</p>\r\n'
 					'<table><tr><th>Component</th><th>Status</th></tr>\r\n'
-					'<tr><td>HTML / CSS Layout</td><td>mshtml.dll + msls31.dll + mlang.dll</td></tr>\r\n'
+					'<tr><td>HTML / CSS Layout</td><td>mshtml.dll + mshtmled.dll + msls31.dll + mlang.dll</td></tr>\r\n'
 					'<tr><td>Networking</td><td>wininet.dll + urlmon.dll over native tcpip.sys</td></tr>\r\n'
 					'<tr><td>TLS / HTTPS</td><td>TLS 1.2 / 1.3 (ChaCha20-Poly1305 + X25519) via schannel.dll</td></tr>\r\n'
 					'<tr><td>Images</td><td>BMP, GIF, JPEG, ICO + pngfilt.dll / imgutil.dll</td></tr>\r\n'
@@ -564,7 +564,7 @@ def populate_windows_tree(
 					'var clicks = 0;\r\n'
 					'function bump() {\r\n'
 					'  clicks++;\r\n'
-					'  document.getElementById("js-btn").innerHTML = "Click me (" + clicks + ")";\r\n'
+					'  document.getElementById("js-btn").innerText = "Click me (" + clicks + ")";\r\n'
 					'}\r\n'
 					'(function() {\r\n'
 					'  var eng = ScriptEngine() + " " + ScriptEngineMajorVersion() + "." + ScriptEngineMinorVersion();\r\n'
@@ -572,8 +572,8 @@ def populate_windows_tree(
 					'  var arr = [2, 4, 6];\r\n'
 					'  var sum = 0;\r\n'
 					'  for (var i = 0; i < arr.length; i++) sum += arr[i];\r\n'
-					'  document.getElementById("js-status").innerHTML = eng + " LIVE (sum=" + sum + ", re=" + (re ? re[1] : "no") + ")";\r\n'
-					'  document.getElementById("js-detail").innerHTML = "Year: " + (new Date()).getFullYear() + " | Math.sqrt(144)=" + Math.sqrt(144);\r\n'
+					'  document.getElementById("js-status").innerText = eng + " LIVE + innerText (sum=" + sum + ", re=" + (re ? re[1] : "no") + ")";\r\n'
+					'  document.getElementById("js-detail").innerText = "Year: " + (new Date()).getFullYear() + " | Math.sqrt(144)=" + Math.sqrt(144);\r\n'
 					'})();\r\n'
 					'</script>\r\n'
 					'</div></body></html>\r\n',
