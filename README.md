@@ -19,11 +19,11 @@ PowerXP boots directly from a hybrid APM+MBR USB stick image (`out/xp_usb.img`, 
 
 - **Boot and Kernel:** `osloader.exe`, `ntkrnlmp.exe`, `hal.dll` (Mac99 Uni-North + MPIC), `bootvid.dll`, `kdcom.dll`, `libcntpr.lib`
 - **Storage, Input, and Video Drivers:** `fastfat.sys`, `ramdisk.sys`, `wmilib.sys`, `kbdclass.sys`, `mouclass.sys`, `macusb.sys` (OHCI USB keyboard, mouse, hub, and mass storage), `macide.sys`, `macfb.sys` / `framebuf.dll`, `r128mp.sys` / `r128disp.dll`
-- **Win32 Subsystem and Core DLLs:** `ntdll.dll`, `smss.exe`, `csrsrv.dll`, `csrss.exe`, `basesrv.dll`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll`, `advapi32.dll`, `msvcrt.dll`, `rpcrt4.dll`, `ole32.dll`, `oleaut32.dll` (full Wine/ReactOS OLE Automation + `ITypeLib`/`ITypeInfo` + PowerPC `DispCallFunc` + `stdole2.tlb`), `sxs.dll`, `msimg32.dll`, `winmm.dll`, `macsnd.dll`, `usp10.dll` (Uniscribe)
+- **Win32 Subsystem and Core DLLs:** `ntdll.dll`, `smss.exe`, `csrsrv.dll`, `csrss.exe`, `basesrv.dll`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll`, `advapi32.dll`, `msvcrt.dll`, `rpcrt4.dll`, `ole32.dll`, `oleaut32.dll` (full Wine/ReactOS OLE Automation + `ITypeLib`/`ITypeInfo` + PowerPC `DispCallFunc` + `stdole2.tlb`), `sxs.dll`, `msimg32.dll`, `winmm.dll`, `macsnd.dll`, `usp10.dll` (Uniscribe), `riched20.dll` (RichEdit 3.0) + `riched32.dll`, `gdiplus.dll` (GDI+ 1.0 + WinSxS `Microsoft.Windows.GdiPlus` 1.0.10.0)
 - **Internet Explorer 6, Scripting, and XML:** `iexplore.exe`, `mshtml.dll`, `mshtmled.dll`, `msls31.dll`, `mlang.dll`, `wininet.dll`, `urlmon.dll`, `version.dll`, `schannel.dll` (TLS 1.2/1.3 via mbedTLS), `wintrust.dll`, `imgutil.dll`, `pngfilt.dll`, `inetcpl.cpl` + `inetcplc.dll`, `jscript.dll`, `vbscript.dll`, `msxml3.dll` (full DOM, XPath, XSLPattern, XSLT via static `libxml2` + `libxslt`, SAX2, MXWriter, XSD schema cache, and `XMLHTTP`)
-- **Shell, Theming, and Common Controls:** `winlogon.exe` (with built-in theme service), `uxtheme.dll`, `luna.msstyles`, `Bliss.bmp`, `comctl32.dll` (v5.82 and WinSxS v6.0), `comdlg32.dll`, `shlwapi.dll`, `shell32.dll` (48x48 XP Luna drive and folder icons), `shdocvw.dll` / `shdoclc.dll`, `browseui.dll` / `browselc.dll`, `explorer.exe`
+- **Shell, Theming, and Common Controls:** `winlogon.exe` (with built-in theme service), `uxtheme.dll`, `luna.msstyles`, `Bliss.bmp`, `comctl32.dll` (v5.82 and WinSxS v6.0), `comdlg32.dll`, `shlwapi.dll`, `shell32.dll` (48x48 XP Luna drive and folder icons), `shdocvw.dll` / `shdoclc.dll`, `browseui.dll` / `browselc.dll`, `shimgvw.dll` (Windows Picture and Fax Viewer), `explorer.exe`
 - **Networking Stack:** `ndis.sys`, `tdi.sys`, `tcpip.sys`, `afd.sys`, `gmacdrv.sys` (Apple GMAC / SunGEM Ethernet), `ws2help.dll`, `ws2_32.dll`, `wshtcpip.dll`, `msafd.dll`, `mswsock.dll`, `wsock32.dll`, `iphlpapi.dll`, `icmp.dll`, `dnsapi.dll`, plus `dhcpc.exe` (auto-launched by `winlogon.exe`), `ipconfig.exe`, `ping.exe`, `tracert.exe`, `netstat.exe`, and `nettest.exe`
-- **Applications:** `cmd.exe`, `calc.exe`, `notepad.exe`, `regedit.exe`, `taskmgr.exe`, `winver.exe`, `charmap.exe`, `sndvol32.exe`, `mplay32.exe`, `sol.exe`, `freecell.exe`, `winmine.exe` (plus `cards.dll`, `getuname.dll`), and 3D Pinball asset extraction (`apps/extract_pinball.py`)
+- **Applications:** `cmd.exe`, `calc.exe`, `notepad.exe`, `wordpad.exe`, `mspaint.exe`, `regedit.exe`, `taskmgr.exe`, `winver.exe`, `charmap.exe` (with RichEdit 3.0 enabled), `sndvol32.exe`, `mplay32.exe`, `sol.exe`, `freecell.exe`, `winmine.exe` (plus `cards.dll`, `getuname.dll`), and 3D Pinball asset extraction (`apps/extract_pinball.py`)
 - **Control Panel:** `control.exe`, `rundll32.exe`, `desk.cpl` + `themeui.dll` (all 5 Display Properties tabs), `sysdm.cpl`, `main.cpl` (Mouse and Keyboard), `mmsys.cpl`, `intl.cpl`, `access.cpl`, `timedate.cpl`, `powercfg.cpl` + `powrprof.dll` + `batmeter.dll`, `inetcpl.cpl` + `inetcplc.dll`
 
 ### Not Built / Out of Scope
@@ -58,8 +58,9 @@ The build scripts currently reference local paths at the top of each script (`XP
 | `usermode/`, `win32/`, `win32k/`, `win32gui/` | `ntdll.dll`, `smss.exe`, `csrsrv`/`csrss`/`basesrv`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll` |
 | `advapi32/`, `msvcrt/`, `rpcrt4/`, `ole32/`, `oleaut32/`, `sxs/` | Security/registry, user-mode CRT, RPC runtime, COM/OLE automation, and WinSxS |
 | `msimg32/`, `winmm/`, `uxtheme/`, `luna/` | Alpha blending, multimedia audio, visual styles engine, and Luna theme + Bliss wallpaper |
-| `comctl32/`, `comctl32_v6/`, `comdlg32/`, `shlwapi/`, `shell32/`, `shdocvw/`, `browseui/`, `explorer/` | Common controls, common dialogs, shell libraries, and Explorer shell |
-| `winlogon/`, `apps/` | Minimal `winlogon.exe` with embedded theme service and auto-DHCP launch, classic Win32 apps, and Control Panel applets |
+| `comctl32/`, `comctl32_v6/`, `comdlg32/`, `shlwapi/`, `shell32/`, `shdocvw/`, `browseui/`, `shimgvw/`, `explorer/` | Common controls, common dialogs, shell libraries, Picture and Fax Viewer (`shimgvw.dll`), and Explorer shell |
+| `richedit/`, `gdiplus/` | RichEdit 3.0 (`riched20.dll`, `riched32.dll`) and GDI+ 1.0 (`gdiplus.dll` + `gdiplus.lib`) |
+| `winlogon/`, `apps/` | Minimal `winlogon.exe` with embedded theme service and auto-DHCP launch, classic Win32 apps (including `wordpad.exe` and `mspaint.exe`), and Control Panel applets |
 | `net/` | Kernel networking drivers (`ndis`, `tdi`, `tcpip`, `afd`, `gmacdrv`), user-mode WinSock2/IP Helper/DNS DLLs, DHCPv4 client, and CLI tools |
 | `ie/` | Internet Explorer 6 (`iexplore`, `mshtml`, `mshtmled`, `wininet`, `urlmon`, `mlang`, `msls31`, `version`, `schannel`/`wintrust`, `imgutil`/`pngfilt`, `inetcpl`), `jscript.dll`, `vbscript.dll`, `msxml3.dll`, and `usp10.dll` |
 | `assets/`, `qemu_boot/` | Fonts, NLS tables, registry hive generator (`mk_system_hive.py`), disk/USB image builders, and QEMU runner |
@@ -137,16 +138,21 @@ python3 -P ie/build_vbscript.py
 python3 -P ie/build_msxml3.py
 python3 -P ie/build_inetcpl.py
 python3 -P ie/build_iexplore.py
+python3 -P richedit/build_richedit.py
+python3 -P gdiplus/build_gdiplus.py
+python3 -P shimgvw/build_shimgvw.py
+python3 -P apps/build_wordpad.py
+python3 -P apps/build_mspaint.py
 ```
 
 ### 5. Disk and USB Image Assembly
 
 ```bash
-# Build the 64 MiB hybrid HFS + FAT16 direct-boot USB stick image (out/xp_usb.img)
+# Build the hybrid HFS + FAT16 direct-boot USB stick image (out/xp_usb.img)
 python3 -P qemu_boot/build_usb.py
 
-# Or build the 96 MiB IDE disk image for QEMU (out/xp_disk.img)
-python3 -P qemu_boot/build_disk.py
+# Or build the IDE disk image for QEMU (out/xp_disk.img)
+python3 -P qemu_boot/build_disk.py --profile gui out/xp_disk.img
 ```
 
 ## Booting and Testing
@@ -180,4 +186,5 @@ Write `out/xp_usb.img` to a USB flash drive (`dd if=out/xp_usb.img of=/dev/sdX b
 - **String Helper Link Order:** Always link `shlwapip.lib` (or `shlwapi.lib`) before `shell32p.lib` / `comdlg32.lib` so `StrCpyNW` resolves to `shlwapi.dll` instead of legacy `shell32` exports.
 - **`lib_shfusion.lib` Targets:** Targets linking `shell32/obj/lib_shfusion.lib` must compile with `-D_COMCTL32_ -D_COMDLG32_` to avoid `LNK4217` dead local import chunks under `lld-link`.
 - **Single-User Minimal `winlogon.exe`:** `winlogon.exe` auto-launches `explorer.exe` directly into `WinSta0\Default` and hosts an embedded `\ThemeApiPort` server rather than running the full SCM + `svchost` Themes service.
+- **GDI+ TIFF Codec Omitted:** `nt5src` omits the proprietary Office `libtiff` tree under `gdiplus/engine/imaging/off_tiff/libtiff`, so `gdiplus.dll` builds with native XP BMP, JPEG, GIF, PNG, ICO, EMF, and WMF codecs without TIFF support.
 - **Hardcoded Host Paths:** Most `build_*.py` scripts hardcode `XP_ROOT`, `NT4_ROOT`, `LLVM_BIN`, and `MACINTOSH_DIR` rather than reading environment variables.

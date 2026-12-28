@@ -1,0 +1,1 @@
+pathselfintersectremover.hpp

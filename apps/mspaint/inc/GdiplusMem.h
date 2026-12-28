@@ -1,0 +1,1 @@
+#include <gdiplusmem.h>

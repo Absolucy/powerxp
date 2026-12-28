@@ -1,0 +1,1 @@
+/home/lucy/Code/sources/misc/reactos/sdk/lib/atl/atlstr.h

@@ -921,6 +921,12 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 		"%SystemRoot%\\system32\\inetcpl.cpl",
 		["ao2_reg_hklm", "so_reg_hklm", "so_reg_hklm_adm", "add_NT5", "add_Whistler"],
 	)
+	_apply_selfreg_inx(
+		root,
+		XP_ROOT / "shell/ext/shimgvw/selfreg.inx",
+		"%SystemRoot%\\system32\\shimgvw.dll",
+		["RegAll"],
+	)
 	_del_key(root, "Microsoft\\Internet Explorer\\AdvancedOptions\\BROWSE\\IEONDESKTOP")
 	# themeui is already registered in SOFTWARE above and regsvr32.exe is not staged.
 	_del_key(root, "Microsoft\\Active Setup\\Installed Components\\{2C7339CF-2B09-4501-B3F3-F3508C9228ED}")
@@ -934,6 +940,29 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 	_del_key(root, "Microsoft\\Windows\\CurrentVersion\\Explorer\\ControlPanel\\NameSpace\\{D6277990-4C6A-11CF-8D87-00AA0060F5BF}")
 
 	# 4. Mac99 PowerPC override layer (including urlmon.dll C++ self-reg CLSIDs/protocols)
+	def _shimgvw_clsid(desc: str) -> dict:
+		return {
+			"": (REG_SZ, utf16le_z(desc)),
+			"InprocServer32": {
+				"": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\system32\\shimgvw.dll")),
+				"ThreadingModel": (REG_SZ, utf16le_z("Apartment")),
+			},
+		}
+
+	def _img_assoc(desc: str, icon_idx: int) -> dict:
+		return {
+			"": (REG_SZ, utf16le_z(desc)),
+			"DefaultIcon": {"": (REG_EXPAND_SZ, utf16le_z(f"%SystemRoot%\\system32\\shimgvw.dll,{icon_idx}"))},
+			"shell": {
+				"open": {
+					"command": {"": (REG_EXPAND_SZ, utf16le_z("rundll32.exe %SystemRoot%\\system32\\shimgvw.dll,ImageView_Fullscreen %1"))},
+				},
+				"edit": {
+					"command": {"": (REG_EXPAND_SZ, utf16le_z('"%SystemRoot%\\system32\\mspaint.exe" "%1"'))},
+				},
+			},
+		}
+
 	def _urlmon_clsid(desc: str, threading: str = "Apartment") -> dict:
 		return {
 			"": (REG_SZ, utf16le_z(desc)),
@@ -976,6 +1005,21 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 				"shell": {"open": {"command": {"": (REG_EXPAND_SZ, utf16le_z('%SystemRoot%\\system32\\mplay32.exe "%1"'))}}},
 			},
 			"CLSID": {
+				# shimgvw.dll ATL objects (Preview control + GDI+ thumbnail extractors)
+				"{50F16B26-467E-11D1-8271-00C04FC3183B}": {
+					"": (REG_SZ, utf16le_z("Preview Class")),
+					"ProgID": {"": (REG_SZ, utf16le_z("Preview.Preview.1"))},
+					"VersionIndependentProgID": {"": (REG_SZ, utf16le_z("Preview.Preview"))},
+					"InprocServer32": {
+						"": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\system32\\shimgvw.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Apartment")),
+					},
+					"TypeLib": {"": (REG_SZ, utf16le_z("{50F16B18-467E-11D1-8271-00C04FC3183B}"))},
+					"Version": {"": (REG_SZ, utf16le_z("1.0"))},
+				},
+				"{3F30C968-480A-4C6C-862D-EFC0897BB84B}": _shimgvw_clsid("GDI+ file thumbnail extractor"),
+				"{9DBD2C50-62AD-11d0-B806-00C04FD706EC}": _shimgvw_clsid("Summary Info Thumbnail handler (DOCFILES)"),
+				"{EAB841A0-9550-11cf-8C16-00805F1408F3}": _shimgvw_clsid("HTML Thumbnail Extractor"),
 				"{B15B8DC0-C7E1-11d0-8680-00AA00BDCB71}": _urlmon_clsid("SoftDist"),
 				"{79eac9e0-baf9-11ce-8c82-00aa004ba90b}": _urlmon_clsid("URL Moniker"),
 				"{79eac9f1-baf9-11ce-8c82-00aa004ba90b}": _urlmon_clsid("URLMoniker ProxyStub Factory"),
@@ -1263,6 +1307,27 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 			"Msxml2.XMLParser": _progid("XML Parser", "{F5078F19-C551-11D3-89B9-0000F81FE221}"),
 			"Msxml2.XMLParser.2.6": _progid("XML Parser 2.6", "{F5078F20-C551-11D3-89B9-0000F81FE221}"),
 			"Msxml2.XMLParser.3.0": _progid("XML Parser 3.0", "{F5078F31-C551-11D3-89B9-0000F81FE221}"),
+			"Preview.Preview": _progid("Preview Class", "{50F16B26-467E-11D1-8271-00C04FC3183B}"),
+			"Preview.Preview.1": _progid("Preview Class", "{50F16B26-467E-11D1-8271-00C04FC3183B}"),
+			".rtf": {"": (REG_SZ, utf16le_z("rtffile"))},
+			"rtffile": {
+				"": (REG_SZ, utf16le_z("Rich Text Format")),
+				"DefaultIcon": {"": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\system32\\wordpad.exe,1"))},
+				"shell": {
+					"open": {
+						"command": {"": (REG_EXPAND_SZ, utf16le_z('"%SystemRoot%\\system32\\wordpad.exe" "%1"'))},
+					},
+				},
+			},
+			".bmp": {"": (REG_SZ, utf16le_z("Paint.Picture")), "PerceivedType": (REG_SZ, utf16le_z("image"))},
+			".png": {"": (REG_SZ, utf16le_z("pngfile")), "PerceivedType": (REG_SZ, utf16le_z("image"))},
+			".jpg": {"": (REG_SZ, utf16le_z("jpegfile")), "PerceivedType": (REG_SZ, utf16le_z("image"))},
+			".jpeg": {"": (REG_SZ, utf16le_z("jpegfile")), "PerceivedType": (REG_SZ, utf16le_z("image"))},
+			".gif": {"": (REG_SZ, utf16le_z("giffile")), "PerceivedType": (REG_SZ, utf16le_z("image"))},
+			"Paint.Picture": _img_assoc("Bitmap Image", 1),
+			"giffile": _img_assoc("GIF Image", 2),
+			"jpegfile": _img_assoc("JPEG Image", 3),
+			"pngfile": _img_assoc("PNG Image", 3),
 			"PROTOCOLS": {
 				"Handler": {
 					"http": {
@@ -1328,6 +1393,12 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 					"4.0": {
 						"": (REG_SZ, utf16le_z("Microsoft HTML Object Library")),
 						"0": {"win32": {"": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\system32\\mshtml.tlb"))}},
+					},
+				},
+				"{50F16B18-467E-11D1-8271-00C04FC3183B}": {
+					"1.0": {
+						"": (REG_SZ, utf16le_z("Preview 1.0 Type Library")),
+						"0": {"win32": {"": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\system32\\shimgvw.dll"))}},
 					},
 				},
 				"{F5078F18-C551-11D3-89B9-0000F81FE221}": {

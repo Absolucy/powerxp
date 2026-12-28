@@ -708,7 +708,7 @@ def main() -> int:
 			cm_src / "uce.rc",
 			cm_res,
 			[cm_src.parent / "inc"],
-			defs=["WIN32", "WINNT=1", "UNICODE", "_UNICODE", "AFX_RESOURCE_DLL", "AFX_TARG_ENU", "DISABLE_RICHEDIT"],
+			defs=["WIN32", "WINNT=1", "UNICODE", "_UNICODE", "AFX_RESOURCE_DLL", "AFX_TARG_ENU"],
 			manifest_spec=("Microsoft.Windows.CharMap", "Character Map", 1),
 			force=args.regen_rc,
 		)
@@ -717,27 +717,12 @@ def main() -> int:
 		uce_h_alias = cm_gen / "UCE.h"
 		if not uce_h_alias.exists():
 			uce_h_alias.symlink_to(cm_src / "uce.h")
-		# uce.cxx/uce.rc already support DISABLE_RICHEDIT (standard Edit control),
-		# except WinMain unconditionally calls LoadLibrary(L"RICHED20.DLL"); guard that call.
-		uce_cxx_patched = cm_gen / "uce.cxx"
-		uce_text = (cm_src / "uce.cxx").read_text(errors="replace").replace(
-			'    if ((ghRichEditLib = LoadLibrary(L"RICHED20.DLL")) == NULL)\n'
-			'        return FALSE;   // Rich edit control initialisation failed',
-			'#ifndef DISABLE_RICHEDIT\n'
-			'    if ((ghRichEditLib = LoadLibrary(L"RICHED20.DLL")) == NULL)\n'
-			'        return FALSE;   // Rich edit control initialisation failed\n'
-			'#endif',
-		).replace(
-			'    FreeLibrary(ghRichEditLib);',
-			'    if (ghRichEditLib) FreeLibrary(ghRichEditLib);',
-		)
-		write_if_changed(uce_cxx_patched, uce_text)
-		cm_common = ["-DUNICODE", "-D_UNICODE", "-DDISABLE_RICHEDIT", f"-I{cm_gen}", f"-I{cm_src}", f"-I{cm_src.parent / 'inc'}"] + inc_sdk_flags
+		cm_common = ["-DUNICODE", "-D_UNICODE", f"-I{cm_gen}", f"-I{cm_src}", f"-I{cm_src.parent / 'inc'}"] + inc_sdk_flags
 		cm_cxx_flags = BASE_FLAGS + CXX_ONLY_FLAGS + cm_common
 		cm_c_flags = BASE_FLAGS + C_ONLY_FLAGS + cm_common
 		cm_objs = [
 			add_compile(
-				uce_cxx_patched if f == "uce.cxx" else (cm_src / f),
+				cm_src / f,
 				OBJ_DIR / "charmap" / f"{Path(f).stem}.obj",
 				cm_cxx_flags,
 				"cxx",

@@ -230,6 +230,7 @@ def populate_windows_tree(
 				"msafd.dll", "mswsock.dll", "wsock32.dll", "iphlpapi.dll", "icmp.dll",
 				"dhcpc.exe", "ipconfig.exe", "ping.exe", "tracert.exe", "netstat.exe", "nettest.exe",
 				"version.dll", "msls31.dll", "usp10.dll", "mlang.dll", "wininet.dll", "urlmon.dll",
+				"riched20.dll", "riched32.dll", "gdiplus.dll", "shimgvw.dll",
 				"schannel.dll", "wintrust.dll", "w32time.dll",
 				"imgutil.dll", "pngfilt.dll", "mshtml.dll", "mshtmled.dll",
 				"jscript.dll", "vbscript.dll", "msxml3.dll", "stdole2.tlb",
@@ -238,7 +239,8 @@ def populate_windows_tree(
 				"cards.dll", "getuname.dll", "themeui.dll", "powrprof.dll", "batmeter.dll",
 				"timedate.cpl", "main.cpl", "access.cpl", "intl.cpl",
 				"sysdm.cpl", "mmsys.cpl", "desk.cpl", "powercfg.cpl",
-				"cmd.exe", "calc.exe", "notepad.exe", "taskmgr.exe", "regedit.exe", "sndtest.exe",
+				"cmd.exe", "calc.exe", "notepad.exe", "wordpad.exe", "mspaint.exe",
+				"taskmgr.exe", "regedit.exe", "sndtest.exe",
 				"sol.exe", "freecell.exe", "winmine.exe", "winver.exe", "charmap.exe",
 				"sndvol32.exe", "mplay32.exe", "rundll32.exe", "control.exe",
 				"winlogon.exe", "xpgui_demo.exe", "explorer.exe",
@@ -398,6 +400,35 @@ def populate_windows_tree(
 				mcopy(part_img, ws_manifest_tmp, "::/WINDOWS/WindowsShell.Manifest")
 				ws_manifest_tmp.unlink(missing_ok=True)
 
+			# WinSxS assembly store for Microsoft.Windows.GdiPlus v1.0.10.0 (hash 7aca67ab for PPC)
+			gdip_dll = OUT_DIR / "gdiplus.dll"
+			if (OUT_DIR / "sxs.dll").exists() and gdip_dll.exists():
+				gdip_asm_id = "ppc_Microsoft.Windows.GdiPlus_6595b64144ccf1df_1.0.10.0_x-ww_7aca67ab"
+				for d in (
+					"::/WINDOWS/WinSxS",
+					"::/WINDOWS/WinSxS/Manifests",
+					"::/WINDOWS/WinSxS/Policies",
+					f"::/WINDOWS/WinSxS/{gdip_asm_id}",
+				):
+					mmd(part_img, d)
+				mcopy(part_img, gdip_dll, f"::/WINDOWS/WinSxS/{gdip_asm_id}/GdiPlus.dll")
+				gdip_manifest_tmp = hive_dir / "_gdiplus.manifest"
+				gdip_manifest_tmp.write_bytes((
+					'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
+					'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\r\n'
+					'    <assemblyIdentity\r\n'
+					'        type="win32"\r\n'
+					'        name="Microsoft.Windows.GdiPlus"\r\n'
+					'        version="1.0.10.0"\r\n'
+					'        processorArchitecture="ppc"\r\n'
+					'        publicKeyToken="6595b64144ccf1df"\r\n'
+					'    />\r\n'
+					'    <file name="GdiPlus.dll"/>\r\n'
+					'</assembly>\r\n'
+				).encode("utf-8"))
+				mcopy(part_img, gdip_manifest_tmp, f"::/WINDOWS/WinSxS/Manifests/{gdip_asm_id}.manifest")
+				gdip_manifest_tmp.unlink(missing_ok=True)
+
 			# Luna visual style and Bliss wallpaper
 			luna_mst = OUT_DIR / "luna.msstyles"
 			if luna_mst.exists():
@@ -475,6 +506,7 @@ def populate_windows_tree(
 				"::/Documents and Settings/Default User/Start Menu/Programs/Accessories",
 				"::/Documents and Settings/Default User/Start Menu/Programs/Startup",
 				"::/Documents and Settings/Default User/My Documents",
+				"::/Documents and Settings/Default User/My Documents/My Pictures",
 				"::/Documents and Settings/Default User/Favorites",
 				"::/Documents and Settings/Default User/Recent",
 				"::/Documents and Settings/Default User/SendTo",
@@ -492,6 +524,8 @@ def populate_windows_tree(
 				("Command Prompt.lnk", "C:\\WINDOWS\\system32\\cmd.exe", "Windows XP Command Prompt", True),
 				("Calculator.lnk", "C:\\WINDOWS\\system32\\calc.exe", "Windows Calculator", True),
 				("Notepad.lnk", "C:\\WINDOWS\\system32\\notepad.exe", "Notepad Text Editor", True),
+				("WordPad.lnk", "C:\\WINDOWS\\system32\\wordpad.exe", "WordPad Rich Text Editor", True),
+				("Paint.lnk", "C:\\WINDOWS\\system32\\mspaint.exe", "Paint", True),
 				("Task Manager.lnk", "C:\\WINDOWS\\system32\\taskmgr.exe", "Windows Task Manager", True),
 				("Registry Editor.lnk", "C:\\WINDOWS\\system32\\regedit.exe", "Registry Editor", True),
 				("About Windows.lnk", "C:\\WINDOWS\\system32\\winver.exe", "About Windows", False),
@@ -623,6 +657,50 @@ def populate_windows_tree(
 			)
 			mcopy(part_img, welcome_tmp, "::/Documents and Settings/Default User/My Documents/Welcome.txt")
 			welcome_tmp.unlink(missing_ok=True)
+
+			# Rich Text sample for WordPad / riched20.dll verification
+			rtf_tmp = hive_dir / "_welcome.rtf"
+			rtf_tmp.write_bytes(
+				b"{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fswiss Tahoma;}{\\f1\\fmodern Courier New;}}"
+				b"{\\colortbl ;\\red0\\green84\\blue227;\\red180\\green0\\blue0;\\red0\\green128\\blue0;}"
+				b"\\viewkind4\\uc1\\pard\\cf1\\b\\f0\\fs32 Windows XP SP1 PowerPC\\cf0\\b0\\fs20\\par"
+				b"\\par "
+				b"Rendered live by native PowerPC \\b riched20.dll\\b0  (RichEdit 3.0) + \\i msls31.dll\\i0  + \\ul usp10.dll\\ulnone .\\par"
+				b"\\par"
+				b"\\cf2 Bold red text\\cf0 , \\cf3 green italic text\\cf0 , and \\f1 monospace code\\f0 .\\par"
+				b"}\r\n"
+			)
+			mcopy(part_img, rtf_tmp, "::/Documents and Settings/Default User/My Documents/Welcome.rtf")
+			rtf_tmp.unlink(missing_ok=True)
+
+			# Sample PNG & BMP images for shimgvw.dll / mspaint.exe / gdiplus.dll verification
+			if bliss_bmp.exists():
+				mcopy(part_img, bliss_bmp, "::/Documents and Settings/Default User/My Documents/My Pictures/Bliss.bmp")
+			try:
+				import zlib as _zlib
+				w, h = 256, 192
+				raw = bytearray()
+				for y in range(h):
+					raw.append(0)
+					for x in range(w):
+						r = x & 0xFF
+						g = (y * 255 // h) & 0xFF
+						b = (255 - ((x + y) * 255 // (w + h))) & 0xFF
+						raw.extend((r, g, b))
+				def _png_chunk(tag: bytes, data: bytes) -> bytes:
+					return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", _zlib.crc32(tag + data) & 0xFFFFFFFF)
+				png_bytes = (
+					b"\x89PNG\r\n\x1a\n"
+					+ _png_chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+					+ _png_chunk(b"IDAT", _zlib.compress(bytes(raw), 6))
+					+ _png_chunk(b"IEND", b"")
+				)
+				png_tmp = hive_dir / "_sample.png"
+				png_tmp.write_bytes(png_bytes)
+				mcopy(part_img, png_tmp, "::/Documents and Settings/Default User/My Documents/My Pictures/Sample.png")
+				png_tmp.unlink(missing_ok=True)
+			except Exception:
+				pass
 
 
 def build_disk(
