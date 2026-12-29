@@ -341,7 +341,7 @@ def populate_windows_tree(
 				"timedate.cpl", "main.cpl", "access.cpl", "intl.cpl",
 				"sysdm.cpl", "mmsys.cpl", "desk.cpl", "powercfg.cpl",
 				"cmd.exe", "calc.exe", "notepad.exe", "wordpad.exe", "mspaint.exe",
-				"taskmgr.exe", "regedit.exe", "sndtest.exe",
+				"taskmgr.exe", "regedit.exe", "sndtest.exe", "r128test.exe",
 				"sol.exe", "freecell.exe", "winmine.exe", "winver.exe", "charmap.exe",
 				"sndvol32.exe", "mplay32.exe", "rundll32.exe", "control.exe",
 				"winlogon.exe", "xpgui_demo.exe", "explorer.exe",

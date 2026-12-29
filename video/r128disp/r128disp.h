@@ -1,4 +1,4 @@
-// ATI Rage 128 / Rage 128 Pro XP SP1 GDI display driver definitions.
+// ATI Rage 128 / Rage 128 Pro XP SP1 accelerated 2D + 3D-composite display driver definitions.
 #pragma once
 
 #include <stddef.h>
@@ -9,10 +9,12 @@
 #include <winddi.h>
 #include <devioctl.h>
 #include <ntddvdeo.h>
-#include "r128_regs.h"
+#include "r128_xp_regs.h"
 
-#define R128_ALLOC_TAG      '821R'
-#define R128_DLL_NAME       L"r128disp"
+#define R128_ALLOC_TAG          '821R'
+#define R128_DLL_NAME           L"r128disp"
+#define R128_SCRATCH_BYTES      (256u * 1024u)
+#define R128_VRAM_ALIGN         256u
 
 #define R128_HOOKS ( \
 	HOOK_BITBLT | \
@@ -32,49 +34,118 @@
 	HOOK_GRADIENTFILL \
 	)
 
+// Device-managed bitmaps get the same drawing hooks minus HOOK_SYNCHRONIZE (primary handles sync).
+#define R128_DFB_HOOKS (R128_HOOKS & ~HOOK_SYNCHRONIZE)
+
+typedef struct _R128_PDEV R128_PDEV, *PR128_PDEV;
+
 typedef struct _R128_RBRUSH {
 	ULONG ulForeColor;
 	ULONG ulBackColor;
 	BYTE  ajPattern[8]; // 8x8 1bpp pattern, MSB-first (bit 7 = x=0)
 } R128_RBRUSH, *PR128_RBRUSH;
 
-typedef struct _R128_PDEV {
-	HANDLE   hDriver;
-	HDEV     hdevEng;
-	HSURF    hsurfEng;
-	HSURF    hsurfShadow;
-	SURFOBJ *psoShadow;
-	PBYTE    pvShadow;
-	PBYTE    pvVram;
-	ULONG    cbVram;
-	PUCHAR   pvMmio;
+// Free-list node for the 1D offscreen VRAM heap.
+typedef struct _R128_VRAM_NODE {
+	ULONG ulOffset;
+	ULONG ulSize;
+	struct _R128_VRAM_NODE *pNext;
+} R128_VRAM_NODE, *PR128_VRAM_NODE;
 
-	ULONG    ulMode;
-	ULONG    cxScreen;
-	ULONG    cyScreen;
-	ULONG    ulBitCount;
-	ULONG    GammaTenths;
-	LONG     lDelta;
-	FLONG    flRed;
-	FLONG    flGreen;
-	FLONG    flBlue;
-	HPALETTE hpalDefault;
+// Represents either the primary framebuffer or an offscreen device bitmap (DFB).
+typedef struct _R128_SURF {
+	PR128_PDEV ppdev;
+	HSURF      hsurf;
+	BOOL       bPrimary;
+	BOOL       bInVram;
+	ULONG      ulVramOffset;  // 32-byte aligned VRAM byte offset (0 for primary)
+	ULONG      ulVramSize;    // allocated heap block size (0 for primary)
+	ULONG      ulPitchPixels; // multiple of 8 pixels
+	LONG       lDelta;        // ulPitchPixels * ulBypp
+	ULONG      ulPitchOffset; // R128_PACK_PITCH_OFFSET(ulVramOffset, ulPitchPixels)
+	ULONG      cx;
+	ULONG      cy;
 
-	ULONG    ulDeviceId;
-	BOOL     bBusLittleEndian;
-	BOOL     bAccelEnabled;
-	BOOL     bHostDataText;
-	BOOL     bHwBusy;
-	ULONG    ulFifoSlots;
-	ULONG    ulDstDataType; // R128_GMC_DST_32BPP, _16BPP, or _8BPP_CI
+	// Only populated if a DFB is evicted to system RAM on DrvAssertMode(FALSE).
+	HBITMAP    hbmDib;
+	SURFOBJ   *psoDib;
+	PBYTE      pvDib;
+
+	struct _R128_SURF *pPrev;
+	struct _R128_SURF *pNext;
+} R128_SURF, *PR128_SURF;
+
+// Temporary banded RAM view of a VRAM surface for unaccelerated GDI punts.
+typedef struct _R128_PUNT {
+	PR128_SURF pSurf;
+	RECTL      rc;
+	PBYTE      pvBand;
+	BOOL       bOwnMem;
+	HSURF      hsurfTmp;
+	SURFOBJ   *psoTmp;
+	BOOL       bModified;
+} R128_PUNT, *PR128_PUNT;
+
+struct _R128_PDEV {
+	HANDLE    hDriver;
+	HDEV      hdevEng;
+	HSURF     hsurfEng;
+	R128_SURF surfPrimary;
+
+	PBYTE     pvVram;
+	ULONG     cbVram;
+	PUCHAR    pvMmio;
+
+	ULONG     ulMode;
+	ULONG     cxScreen;
+	ULONG     cyScreen;
+	ULONG     ulBitCount;
+	ULONG     ulBypp;
+	ULONG     ulBitmapFormat;
+	ULONG     GammaTenths;
+	LONG      lDelta;
+	FLONG     flRed;
+	FLONG     flGreen;
+	FLONG     flBlue;
+	HPALETTE  hpalDefault;
+
+	ULONG     ulDeviceId;
+	BOOL      bBusLittleEndian;
+	BOOL      bAccelBasic;   // R128_CAP_2D_BASIC (PATCOPY/BLACK/WHITE, SRCCOPY, offscreen)
+	BOOL      bAccelFull;    // R128_CAP_2D_FULL (all ROP3s, mono pattern, MONO_FG_LA text, colorkey, Bresenham)
+	BOOL      bCce3d;        // R128_CAP_CCE_3D (verified PIO CCE + 3D engine)
+	BOOL      bVramWc;       // R128_CAP_VRAM_WC
+	BOOL      bEnabled;
+	BOOL      bHwBusy;
+	BOOL      bCceOdd;
+	BOOL      b3dSetupDone;
+	ULONG     ulFifoSlots;
+	ULONG     ulDstDataType; // R128_GMC_DST_32BPP, _16BPP, or _8BPP_CI
+	ULONG     ulColorMask;   // 0x00FFFFFF / 0x0000FFFF / 0x000000FF
+
+	// Offscreen VRAM heap & live DFB list.
+	ULONG           ulHeapStart;
+	ULONG           ulHeapEnd;
+	PR128_VRAM_NODE pFreeList;
+	PR128_SURF      pDfbHead;
+
+	// Dedicated power-of-two VRAM texture scratch buffer for 3D AlphaBlend / StretchBlt.
+	ULONG     ulTexScratchOffset;
+	ULONG     ulTexScratchDim;  // 512 or 256 (0 if unavailable)
+	ULONG     ulTexScratchLog2; // 9 or 8
+
+	// Reusable system-RAM scratch buffers and clip object for banded GDI punts.
+	PBYTE     pvScratchDst;
+	PBYTE     pvScratchSrc;
+	CLIPOBJ  *pcoPunt;
 
 	// 64x64 monochrome hardware cursor state.
-	ULONG    ulCursorOffset;
-	BOOL     bCursorEnabled;
-	BOOL     bCursorVisible;
-	LONG     xCursorHot;
-	LONG     yCursorHot;
-} R128_PDEV, *PR128_PDEV;
+	ULONG     ulCursorOffset;
+	BOOL      bCursorEnabled;
+	BOOL      bCursorVisible;
+	LONG      xCursorHot;
+	LONG      yCursorHot;
+};
 
 // Surface & mode helpers (enable.c).
 DWORD R128GetAvailableModes(HANDLE hDriver, PVIDEO_MODE_INFORMATION *ModeTable, DWORD *ModeSize);
@@ -83,6 +154,26 @@ BOOL APIENTRY DrvSetPalette(
 ULONG APIENTRY DrvDitherColor(
 	DHPDEV dhpdev, ULONG iMode, ULONG rgb, ULONG *pul);
 VOID APIENTRY DrvSynchronize(DHPDEV dhpdev, RECTL *prcl);
+VOID APIENTRY DrvSynchronizeSurface(SURFOBJ *pso, RECTL *prcl, FLONG fl);
+
+// Offscreen VRAM heap, DFBs, and banded GDI punt helpers (heap.c).
+VOID R128HeapInit(PR128_PDEV ppdev, ULONG startOffset, ULONG endOffset);
+VOID R128HeapDestroy(PR128_PDEV ppdev);
+BOOL R128HeapAlloc(PR128_PDEV ppdev, ULONG size, ULONG *pOffsetOut);
+VOID R128HeapFree(PR128_PDEV ppdev, ULONG offset, ULONG size);
+VOID R128EvictAllDfbsToDib(PR128_PDEV ppdev);
+HBITMAP APIENTRY DrvCreateDeviceBitmap(DHPDEV dhpdev, SIZEL sizl, ULONG iFormat);
+VOID APIENTRY DrvDeleteDeviceBitmap(DHSURF dhsurf);
+
+PR128_SURF R128GetVramSurf(SURFOBJ *pso);
+SURFOBJ *R128ResolveSurf(SURFOBJ *pso, PR128_SURF *ppVramOut);
+BOOL R128ClampToSurf(PR128_SURF pSurf, const RECTL *in, RECTL *out);
+BOOL R128IntersectRect(const RECTL *a, const RECTL *b, RECTL *out);
+BOOL R128PuntBegin(
+	PR128_SURF pSurf, const RECTL *prclBounds, BOOL bNeedReadback,
+	BOOL bUseSrcScratch, R128_PUNT *pPunt);
+VOID R128PuntEnd(R128_PUNT *pPunt, CLIPOBJ *pco);
+CLIPOBJ *R128SetupPuntClip(PR128_PDEV ppdev, const RECTL *prcl);
 
 // Hardware cursor (pointer.c).
 VOID R128InitPointer(PR128_PDEV ppdev);
@@ -92,26 +183,60 @@ ULONG APIENTRY DrvSetPointerShape(
 	SURFOBJ *pso, SURFOBJ *psoMask, SURFOBJ *psoColor, XLATEOBJ *pxlo,
 	LONG xHot, LONG yHot, LONG x, LONG y, RECTL *prcl, FLONG fl);
 
-// MMIO, 2D hardware acceleration, and shadow-to-VRAM flushing (accel.c).
+// MMIO, CCE PIO, 2D hardware acceleration, and VRAM upload/readback (accel.c).
 ULONG R128MmioRead32(PR128_PDEV ppdev, ULONG Offset);
 VOID R128MmioWrite32(PR128_PDEV ppdev, ULONG Offset, ULONG Value);
+VOID R128WaitFifo(PR128_PDEV ppdev, ULONG Entries);
+VOID R128RegWrite(PR128_PDEV ppdev, ULONG Offset, ULONG Value);
+VOID R128CceWait(PR128_PDEV ppdev, ULONG Words);
+VOID R128CceEmit(PR128_PDEV ppdev, ULONG Word);
+VOID R128CceEmitReg(PR128_PDEV ppdev, ULONG Reg, ULONG Value);
+VOID R128CcePadEven(PR128_PDEV ppdev);
 VOID R128WaitIdle(PR128_PDEV ppdev);
+VOID R128FlushPixelCache(PR128_PDEV ppdev);
 VOID R128HwInit(PR128_PDEV ppdev);
-VOID R128FlushRect(PR128_PDEV ppdev, const RECTL *prcl);
-VOID R128FlushClipped(PR128_PDEV ppdev, CLIPOBJ *pco, const RECTL *prcl);
-VOID R128HwSolidFillRect(PR128_PDEV ppdev, const RECTL *prcl, ULONG color);
+
+VOID R128UploadRectRaw(
+	PR128_SURF pSurf, const RECTL *rc, const BYTE *srcBase, LONG srcStride,
+	LONG srcOriginX, LONG srcOriginY);
+VOID R128UploadRectClipped(
+	PR128_SURF pSurf, CLIPOBJ *pco, const RECTL *prcl,
+	const BYTE *srcBase, LONG srcStride, LONG srcOriginX, LONG srcOriginY);
+VOID R128ReadbackRectRaw(
+	PR128_SURF pSurf, const RECTL *rc, BYTE *dstBase, LONG dstStride,
+	LONG dstOriginX, LONG dstOriginY);
+
 VOID R128HwSolidFillRopClipped(
-	PR128_PDEV ppdev, CLIPOBJ *pco, const RECTL *prcl, ULONG color, ULONG rop3);
+	PR128_SURF pDst, CLIPOBJ *pco, const RECTL *prcl, ULONG color, ULONG rop3);
+VOID R128HwSolidFillRect(PR128_SURF pDst, const RECTL *prcl, ULONG color);
 VOID R128HwMonoPatternFillClipped(
-	PR128_PDEV ppdev, CLIPOBJ *pco, const RECTL *prcl,
+	PR128_SURF pDst, CLIPOBJ *pco, const RECTL *prcl,
 	const R128_RBRUSH *prb, const POINTL *pptlBrush, ULONG rop3);
-VOID R128HwScreenBlitRopClipped(
-	PR128_PDEV ppdev, CLIPOBJ *pco, const RECTL *prclDst, const POINTL *pptlSrc,
+VOID R128HwVramBlitRopClipped(
+	PR128_SURF pDst, PR128_SURF pSrc, CLIPOBJ *pco,
+	const RECTL *prclDst, const POINTL *pptlSrc,
 	ULONG rop3, ULONG solidColor, BOOL useSolidBrush);
+BOOL R128HwTransparentBlitClipped(
+	PR128_SURF pDst, PR128_SURF pSrc, CLIPOBJ *pco,
+	const RECTL *prclDst, const POINTL *pptlSrc, ULONG transColor);
+BOOL R128HwLineClipped(
+	PR128_SURF pDst, CLIPOBJ *pco, LONG x1, LONG y1, LONG x2, LONG y2,
+	ULONG color, ULONG rop3);
 BOOL R128HwTextOut(
-	PR128_PDEV ppdev, STROBJ *pstro, CLIPOBJ *pco,
+	PR128_SURF pDst, STROBJ *pstro, CLIPOBJ *pco,
 	const RECTL *prclOpaque, const RECTL *prclExtra,
 	ULONG foreColor, ULONG opaqueColor);
+
+// 3D-engine-accelerated XP 2D effects over PIO CCE (accel3d.c).
+BOOL R128Hw3dGradientFill(
+	PR128_SURF pDst, CLIPOBJ *pco, TRIVERTEX *pVertex, ULONG nVertex,
+	PVOID pMesh, ULONG nMesh, RECTL *prclExtents, ULONG ulMode);
+BOOL R128Hw3dStretchBlt(
+	PR128_SURF pDst, SURFOBJ *psoSrc, PR128_SURF pSrcVram, CLIPOBJ *pco,
+	const RECTL *prclDst, const RECTL *prclSrc, BOOL bBilinear);
+BOOL R128Hw3dAlphaBlend(
+	PR128_SURF pDst, SURFOBJ *psoSrc, PR128_SURF pSrcVram, CLIPOBJ *pco,
+	const RECTL *prclDst, const RECTL *prclSrc, BLENDFUNCTION bf);
 
 // GDI drawing hooks (draw.c).
 BOOL APIENTRY DrvRealizeBrush(

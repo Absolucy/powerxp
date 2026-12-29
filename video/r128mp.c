@@ -10,15 +10,40 @@
 #include <ntddk.h>
 #include <devioctl.h>
 #include <ntddvdeo.h>
+#include <stdio.h>
+#include <stdarg.h>
 #include <runtime.h>
 #include <macinfo.h>
-#include "r128_regs.h"
+#include "r128_xp_regs.h"
+#include "r128_cce_ucode.h"
 
 typedef BOOLEAN (*INBV_RESET_DISPLAY_PARAMETERS)(ULONG Columns, ULONG Rows);
 NTSYSAPI VOID NTAPI InbvNotifyDisplayOwnershipLost(INBV_RESET_DISPLAY_PARAMETERS ResetDisplayParameters);
+NTSYSAPI VOID NTAPI HalDisplayString(PUCHAR String);
+
+static VOID
+R128Log(
+	const char *Fmt,
+	...
+	)
+{
+	char buf[192];
+	va_list ap;
+	int n;
+
+	va_start(ap, Fmt);
+	n = _vsnprintf(buf, sizeof(buf) - 1, Fmt, ap);
+	va_end(ap);
+	if (n < 0 || n >= (int)sizeof(buf) - 1) {
+		n = (int)sizeof(buf) - 1;
+	}
+	buf[n] = '\0';
+	DbgPrint("%s", buf);
+	HalDisplayString((PUCHAR)buf);
+}
 
 #define R128_MMIO_SIZE      0x4000u
-#define R128_MAX_VRAM_MAP   0x01000000u // 16 MB
+#define R128_MAX_VRAM_MAP   0x02000000u // up to 32 MB (falls back 32 -> 16 -> 8 MB)
 #define R128_MAX_PCI_BUSES  16u
 
 typedef struct _R128_TIMING {
@@ -104,6 +129,8 @@ typedef struct _R128_DEVICE_EXT {
 	BOOLEAN BusIsLittleEndian;
 	BOOLEAN IsPro;
 	BOOLEAN ModeWasSet;
+	BOOLEAN VramWriteCombined;
+	BOOLEAN CcePioReady;
 	R128_BOOT_STATE BootState;
 	ULONG RefClk10k;    // Crystal frequency in 10 kHz (2950 = 29.50 MHz on Mac99)
 	ULONG XClk10k;      // Memory/engine clock in 10 kHz
@@ -121,7 +148,8 @@ static PVOID
 R128MapPhysical(
 	PR128_DEVICE_EXT Ext,
 	ULONG PhysAddr,
-	ULONG Length
+	ULONG Length,
+	MEMORY_CACHING_TYPE CacheType
 	)
 {
 	PHYSICAL_ADDRESS busAddr, translated;
@@ -131,7 +159,7 @@ R128MapPhysical(
 	if (!HalTranslateBusAddress(PCIBus, Ext->BusNumber, busAddr, &addrSpace, &translated)) {
 		translated = busAddr;
 	}
-	return MmMapIoSpace(translated, Length, MmNonCached);
+	return MmMapIoSpace(translated, Length, CacheType);
 }
 
 static BOOLEAN
@@ -324,7 +352,7 @@ R128BuildModeTable(
 			m->Frequency = tm->RefreshHz;
 			m->XMillimeter = 300;
 			m->YMillimeter = 225;
-			m->AttributeFlags = VIDEO_MODE_COLOR | VIDEO_MODE_GRAPHICS | VIDEO_MODE_NO_OFF_SCREEN;
+			m->AttributeFlags = VIDEO_MODE_COLOR | VIDEO_MODE_GRAPHICS;
 
 			if (bpp == 32u) {
 				m->NumberRedBits = 8;
@@ -502,12 +530,90 @@ R128LoadGammaLut(
 }
 
 static VOID
+R128StopCcePio(
+	PR128_DEVICE_EXT Ext
+	)
+{
+	ULONG i;
+	if (Ext == NULL || Ext->MmioBase == NULL || !Ext->CcePioReady) {
+		return;
+	}
+	for (i = 0; i < 100000u; i++) {
+		if ((R128Read32(Ext, R128_PM4_STAT) & (R128_PM4_BUSY | R128_PM4_GUI_ACTIVE)) == 0) {
+			break;
+		}
+	}
+	R128Write32(Ext, R128_PM4_MICRO_CNTL, 0);
+	R128Write32(Ext, R128_PM4_BUFFER_CNTL, R128_PM4_NONPM4 | R128_PM4_BUFFER_CNTL_NOUPDATE);
+	Ext->CcePioReady = FALSE;
+}
+
+static VOID
+R128TryInitCcePio(
+	PR128_DEVICE_EXT Ext
+	)
+{
+	ULONG i;
+
+	Ext->CcePioReady = FALSE;
+	// QEMU ati-vga has no CCE/PM4 microengine; only arm CCE PIO on real hardware / full R128 emulators.
+	if (RUNTIME_BLOCK[RUNTIME_IN_EMULATOR] != NULL) {
+		return;
+	}
+
+	R128Write32(Ext, R128_PM4_MICRO_CNTL, 0);
+	R128Write32(Ext, R128_PM4_BUFFER_CNTL, R128_PM4_NONPM4 | R128_PM4_BUFFER_CNTL_NOUPDATE);
+
+	R128Write32(Ext, R128_PM4_MICROCODE_ADDR, 0);
+	for (i = 0; i < R128_CCE_UCODE_ENTRIES; i++) {
+		R128Write32(Ext, R128_PM4_MICROCODE_DATAH, s_R128CceUcode[i * 2u]);
+		R128Write32(Ext, R128_PM4_MICROCODE_DATAL, s_R128CceUcode[i * 2u + 1u]);
+	}
+
+	R128Write32(Ext, R128_PM4_BUFFER_CNTL,
+		R128_PM4_64PIO_64VCPIO_64INDPIO | R128_PM4_BUFFER_CNTL_NOUPDATE);
+	(VOID)R128Read32(Ext, R128_PM4_BUFFER_ADDR);
+	R128Write32(Ext, R128_PM4_MICRO_CNTL, R128_PM4_MICRO_FREERUN);
+
+	// Self-test CCE PIO by writing a sentinel to GUI_SCRATCH_REG0 through PM4_FIFO_DATA_EVEN/ODD.
+	R128Write32(Ext, R128_GUI_SCRATCH_REG0, 0x12345678u);
+	for (i = 0; i < 10000u; i++) {
+		if ((R128Read32(Ext, R128_PM4_STAT) & R128_PM4_FIFOCNT_MASK) >= 4u) {
+			break;
+		}
+	}
+	if ((R128Read32(Ext, R128_PM4_STAT) & R128_PM4_FIFOCNT_MASK) < 4u) {
+		goto fail;
+	}
+
+	R128Write32(Ext, R128_PM4_FIFO_DATA_EVEN, R128_CCE_PACKET0(R128_GUI_SCRATCH_REG0, 0));
+	R128Write32(Ext, R128_PM4_FIFO_DATA_ODD, 0xA55A1280u);
+
+	for (i = 0; i < 50000u; i++) {
+		if ((R128Read32(Ext, R128_PM4_STAT) & (R128_PM4_BUSY | R128_PM4_GUI_ACTIVE)) == 0 &&
+		    R128Read32(Ext, R128_GUI_SCRATCH_REG0) == 0xA55A1280u) {
+			Ext->CcePioReady = TRUE;
+			R128Log("[r128mp] CCE PIO microcode active (self-test ok)\n");
+			return;
+		}
+	}
+
+fail:
+	R128Write32(Ext, R128_PM4_MICRO_CNTL, 0);
+	R128Write32(Ext, R128_PM4_BUFFER_CNTL, R128_PM4_NONPM4 | R128_PM4_BUFFER_CNTL_NOUPDATE);
+	R128Log("[r128mp] CCE PIO self-test failed (stat=%08lx scratch=%08lx); using MMIO 2D\n",
+		R128Read32(Ext, R128_PM4_STAT), R128Read32(Ext, R128_GUI_SCRATCH_REG0));
+}
+
+static VOID
 R128Init2DEngine(
 	PR128_DEVICE_EXT Ext,
 	ULONG PitchPixels
 	)
 {
 	ULONG i, clkIdx, mclkCntl, resetCntl;
+
+	R128StopCcePio(Ext);
 
 	R128Write32(Ext, R128_SCALE_3D_CNTL, 0);
 	R128Write32(Ext, R128_PC_NGUI_CTLSTAT,
@@ -533,7 +639,8 @@ R128Init2DEngine(
 	R128Write32(Ext, R128_CLOCK_CNTL_INDEX, clkIdx);
 	R128Write32(Ext, R128_GEN_RESET_CNTL, resetCntl);
 
-	R128Write32(Ext, R128_PM4_BUFFER_CNTL, 0);
+	R128Write32(Ext, R128_PM4_MICRO_CNTL, 0);
+	R128Write32(Ext, R128_PM4_BUFFER_CNTL, R128_PM4_NONPM4 | R128_PM4_BUFFER_CNTL_NOUPDATE);
 
 	for (i = 0; i < 10000u; i++) {
 		if ((R128Read32(Ext, R128_GUI_STAT) & R128_GUI_FIFOCNT_MASK) >= 16u) {
@@ -550,6 +657,8 @@ R128Init2DEngine(
 	R128Write32(Ext, R128_DP_WRITE_MASK, 0xFFFFFFFFu);
 	R128Write32(Ext, R128_DP_CNTL, R128_DST_X_LEFT_TO_RIGHT | R128_DST_Y_TOP_TO_BOTTOM);
 	R128Write32(Ext, R128_DP_DATATYPE, R128Read32(Ext, R128_DP_DATATYPE) & ~R128_HOST_BIG_ENDIAN_EN);
+
+	R128TryInitCcePio(Ext);
 }
 
 static VOID
@@ -610,6 +719,8 @@ R128RestoreBootState(
 	if (Ext == NULL || Ext->MmioBase == NULL || !bs->Valid || !Ext->ModeWasSet) {
 		return;
 	}
+
+	R128StopCcePio(Ext);
 
 	for (i = 0; i < 4000u; i++) {
 		if ((R128Read32(Ext, R128_GUI_STAT) & R128_GUI_ACTIVE) == 0) {
@@ -764,7 +875,7 @@ R128SetMode(
 
 	Ext->CurrentMode = ModeIndex;
 	Ext->ModeWasSet = TRUE;
-	DbgPrint("[r128mp] mode %lu set: %lux%lux%lu @ %luHz\n",
+	R128Log("[r128mp] mode %lu set: %lux%lux%lu @ %luHz\n",
 		ModeIndex, tm->Width, tm->Height, bpp, tm->RefreshHz);
 	return STATUS_SUCCESS;
 }
@@ -863,6 +974,7 @@ R128DeviceControl(
 
 	case IOCTL_VIDEO_RESET_DEVICE:
 		if (ext->MmioBase != NULL) {
+			R128StopCcePio(ext);
 			R128Write32(ext, R128_CRTC_GEN_CNTL,
 				R128Read32(ext, R128_CRTC_GEN_CNTL) & ~R128_CRTC_CUR_EN);
 		}
@@ -875,14 +987,26 @@ R128DeviceControl(
 			PVIDEO_MEMORY_INFORMATION outMem = (PVIDEO_MEMORY_INFORMATION)buf;
 			if (ext->VramBase == NULL) {
 				ULONG mapLen = ext->VramApertureSize;
-				ext->VramBase = R128MapPhysical(ext, ext->VramPhys.LowPart, mapLen);
-				if (ext->VramBase == NULL && mapLen > 0x00800000u) {
-					mapLen = 0x00800000u;
-					ext->VramBase = R128MapPhysical(ext, ext->VramPhys.LowPart, mapLen);
+				ext->VramWriteCombined = FALSE;
+				// Prefer MmWriteCombined (WIMG=0100) for G3/G4 32-byte store gathering.
+				while (mapLen >= 0x00800000u && ext->VramBase == NULL) {
+					ext->VramBase = R128MapPhysical(ext, ext->VramPhys.LowPart, mapLen, MmWriteCombined);
+					if (ext->VramBase != NULL) {
+						ext->VramWriteCombined = TRUE;
+						break;
+					}
+					ext->VramBase = R128MapPhysical(ext, ext->VramPhys.LowPart, mapLen, MmNonCached);
+					if (ext->VramBase != NULL) {
+						break;
+					}
+					mapLen >>= 1;
 				}
 				if (ext->VramBase != NULL) {
 					ext->VramMappedLength = mapLen;
 					ext->VramMapCount = 0;
+					R128Log("[r128mp] mapped %lu MB VRAM at %p (%s)\n",
+						mapLen >> 20, ext->VramBase,
+						ext->VramWriteCombined ? "write-combined" : "non-cached");
 				}
 			}
 			if (ext->VramBase != NULL) {
@@ -949,13 +1073,21 @@ R128DeviceControl(
 			status = STATUS_BUFFER_TOO_SMALL;
 		} else {
 			PR128_HW_INFO hwInfo = (PR128_HW_INFO)buf;
+			ULONG caps = R128_CAP_2D_BASIC;
+			if (RUNTIME_BLOCK[RUNTIME_IN_EMULATOR] == NULL) {
+				caps |= R128_CAP_2D_FULL;
+			}
+			if (ext->CcePioReady) {
+				caps |= R128_CAP_CCE_3D;
+			}
+			if (ext->VramWriteCombined) {
+				caps |= R128_CAP_VRAM_WC;
+			}
 			hwInfo->MmioBase = ext->MmioBase;
-			hwInfo->VramSize = ext->VramApertureSize;
+			hwInfo->VramSize = (ext->VramMappedLength != 0) ? ext->VramMappedLength : ext->VramApertureSize;
 			hwInfo->DeviceId = ext->DeviceId;
 			hwInfo->BusIsLittleEndian = ext->BusIsLittleEndian ? 1u : 0u;
-			// Bit 0: 2D accel enabled. Bit 1: HOST_DATA transparent MONO_FG_LA text
-			// (QEMU ati_2d.c ignores MONO_FG_LA and paints DP_SRC_BKGD_CLR on 0-bits).
-			hwInfo->AccelEnabled = (RUNTIME_BLOCK[RUNTIME_IN_EMULATOR] != NULL) ? 1u : 3u;
+			hwInfo->AccelEnabled = caps;
 			info = sizeof(R128_HW_INFO);
 		}
 		break;
@@ -1167,7 +1299,7 @@ DriverEntry(
 	ext->VramPhys.QuadPart = (LONGLONG)(ULONGLONG)bar0;
 	ext->MmioPhys.QuadPart = (LONGLONG)(ULONGLONG)bar2;
 
-	ext->MmioBase = (PUCHAR)R128MapPhysical(ext, bar2, R128_MMIO_SIZE);
+	ext->MmioBase = (PUCHAR)R128MapPhysical(ext, bar2, R128_MMIO_SIZE, MmNonCached);
 	if (ext->MmioBase == NULL) {
 		DbgPrint("[r128mp] MmMapIoSpace(BAR2=%08lx) failed\n", bar2);
 		IoDeleteDevice(devObj);
@@ -1195,7 +1327,7 @@ DriverEntry(
 
 	s_R128Ext = ext;
 	st = R128RegisterDeviceMapAndInfo(ext);
-	DbgPrint("[r128mp] ready: PCI %04x:%04x bus=%lu slot=%lu bar0=%08lx bar2=%08lx vram=%luMB modes=%lu le=%u devmap=0x%08lx\n",
+	R128Log("[r128mp] ready: PCI %04x:%04x bus=%lu slot=%lu bar0=%08lx bar2=%08lx vram=%luMB modes=%lu le=%u devmap=0x%08lx\n",
 		ext->VendorId, ext->DeviceId, ext->BusNumber, ext->SlotNumber,
 		bar0, bar2, ext->VramSize >> 20, ext->NumModes,
 		ext->BusIsLittleEndian ? 1u : 0u, st);

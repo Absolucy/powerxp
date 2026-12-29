@@ -1,4 +1,4 @@
-// ATI Rage 128 XP SP1 GDI display driver lifecycle, mode enumeration, and surface setup.
+// ATI Rage 128 XP SP1 GDI display driver lifecycle, mode enumeration, and pure-VRAM surface setup.
 #include "r128disp.h"
 #include <macinfo.h>
 #include "gamma.h"
@@ -54,6 +54,8 @@ static DRVFN s_DrvFns[] = {
 	{ INDEX_DrvEnableSurface,       (PFN)DrvEnableSurface       },
 	{ INDEX_DrvDisableSurface,      (PFN)DrvDisableSurface      },
 	{ INDEX_DrvAssertMode,          (PFN)DrvAssertMode          },
+	{ INDEX_DrvCreateDeviceBitmap,  (PFN)DrvCreateDeviceBitmap  },
+	{ INDEX_DrvDeleteDeviceBitmap,  (PFN)DrvDeleteDeviceBitmap  },
 	{ INDEX_DrvSetPalette,          (PFN)DrvSetPalette          },
 	{ INDEX_DrvMovePointer,         (PFN)DrvMovePointer         },
 	{ INDEX_DrvSetPointerShape,     (PFN)DrvSetPointerShape     },
@@ -61,6 +63,7 @@ static DRVFN s_DrvFns[] = {
 	{ INDEX_DrvRealizeBrush,        (PFN)DrvRealizeBrush        },
 	{ INDEX_DrvGetModes,            (PFN)DrvGetModes            },
 	{ INDEX_DrvSynchronize,         (PFN)DrvSynchronize         },
+	{ INDEX_DrvSynchronizeSurface,  (PFN)DrvSynchronizeSurface  },
 	{ INDEX_DrvCopyBits,            (PFN)DrvCopyBits            },
 	{ INDEX_DrvBitBlt,              (PFN)DrvBitBlt              },
 	{ INDEX_DrvPaint,               (PFN)DrvPaint               },
@@ -139,7 +142,7 @@ R128LoadDefault8bppDac(
 }
 
 static const DEVINFO s_DefaultDevInfo = {
-	(GCAPS_OPAQUERECT | GCAPS_MONO_DITHER),
+	(GCAPS_OPAQUERECT | GCAPS_MONO_DITHER | GCAPS_ASYNCMOVE),
 	{ 16, 7, 0, 0, 700, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, VARIABLE_PITCH | FF_DONTCARE, L"System" },
 	{ 12, 9, 0, 0, 400, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_STROKE_PRECIS, PROOF_QUALITY, VARIABLE_PITCH | FF_DONTCARE, L"MS Sans Serif" },
 	{ 12, 9, 0, 0, 400, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_STROKE_PRECIS, PROOF_QUALITY, FIXED_PITCH | FF_DONTCARE, L"Courier" },
@@ -363,16 +366,23 @@ DrvEnablePDEV(
 	ppdev->cxScreen = selected->VisScreenWidth;
 	ppdev->cyScreen = selected->VisScreenHeight;
 	ppdev->ulBitCount = selected->BitsPerPlane * selected->NumberOfPlanes;
+	ppdev->ulBypp = ppdev->ulBitCount / 8u;
 	ppdev->lDelta = (LONG)selected->ScreenStride;
 	ppdev->flRed = selected->RedMask;
 	ppdev->flGreen = selected->GreenMask;
 	ppdev->flBlue = selected->BlueMask;
 	if (ppdev->ulBitCount == 32u) {
 		ppdev->ulDstDataType = R128_GMC_DST_32BPP;
+		ppdev->ulBitmapFormat = BMF_32BPP;
+		ppdev->ulColorMask = 0x00FFFFFFu;
 	} else if (ppdev->ulBitCount == 16u) {
 		ppdev->ulDstDataType = R128_GMC_DST_16BPP;
+		ppdev->ulBitmapFormat = BMF_16BPP;
+		ppdev->ulColorMask = 0x0000FFFFu;
 	} else {
 		ppdev->ulDstDataType = R128_GMC_DST_8BPP_CI;
+		ppdev->ulBitmapFormat = BMF_8BPP;
+		ppdev->ulColorMask = 0x000000FFu;
 	}
 
 	memset(&gdiInfo, 0, sizeof(gdiInfo));
@@ -429,12 +439,8 @@ DrvEnablePDEV(
 	EngFreeMem(modeTable);
 
 	devInfo = s_DefaultDevInfo;
-	if (ppdev->ulBitCount == 32u) {
-		devInfo.iDitherFormat = BMF_32BPP;
-	} else if (ppdev->ulBitCount == 16u) {
-		devInfo.iDitherFormat = BMF_16BPP;
-	} else {
-		devInfo.iDitherFormat = BMF_8BPP;
+	devInfo.iDitherFormat = ppdev->ulBitmapFormat;
+	if (ppdev->ulBitCount == 8u) {
 		devInfo.flGraphicsCaps |= GCAPS_PALMANAGED;
 	}
 
@@ -496,6 +502,7 @@ R128EnableHardware(
 {
 	ULONG remap = 0;
 	DWORD returned = 0;
+	R128_HW_INFO hwInfo;
 
 	if (EngDeviceIoControl(
 			ppdev->hDriver,
@@ -510,7 +517,6 @@ R128EnableHardware(
 	if (mapMemory) {
 		VIDEO_MEMORY vidMem;
 		VIDEO_MEMORY_INFORMATION vidInfo;
-		R128_HW_INFO hwInfo;
 
 		vidMem.RequestedVirtualAddress = NULL;
 		if (EngDeviceIoControl(
@@ -523,34 +529,40 @@ R128EnableHardware(
 		}
 		ppdev->pvVram = (PBYTE)vidInfo.FrameBufferBase;
 		ppdev->cbVram = vidInfo.FrameBufferLength;
+	}
 
-		memset(&hwInfo, 0, sizeof(hwInfo));
-		if (!EngDeviceIoControl(
-				ppdev->hDriver,
-				IOCTL_R128_GET_HW_INFO,
-				NULL, 0,
-				&hwInfo, sizeof(hwInfo),
-				&returned)) {
-			ppdev->pvMmio = (PUCHAR)hwInfo.MmioBase;
-			ppdev->ulDeviceId = hwInfo.DeviceId;
-			ppdev->bBusLittleEndian = (hwInfo.BusIsLittleEndian != 0);
-			ppdev->bAccelEnabled = ((hwInfo.AccelEnabled & 1u) != 0 && ppdev->pvMmio != NULL);
-			ppdev->bHostDataText = ((hwInfo.AccelEnabled & 2u) != 0 && ppdev->bAccelEnabled);
-		} else {
-			ULONG ibat3l = 0;
-			__asm__ __volatile__("mfspr %0, 535" : "=r"(ibat3l));
-			ppdev->bBusLittleEndian = ((ibat3l & 1u) == 0);
-			ppdev->bAccelEnabled = FALSE;
-			ppdev->bHostDataText = FALSE;
-		}
+	memset(&hwInfo, 0, sizeof(hwInfo));
+	if (!EngDeviceIoControl(
+			ppdev->hDriver,
+			IOCTL_R128_GET_HW_INFO,
+			NULL, 0,
+			&hwInfo, sizeof(hwInfo),
+			&returned)) {
+		ppdev->pvMmio = (PUCHAR)hwInfo.MmioBase;
+		ppdev->ulDeviceId = hwInfo.DeviceId;
+		ppdev->bBusLittleEndian = (hwInfo.BusIsLittleEndian != 0);
+		ppdev->bAccelBasic = ((hwInfo.AccelEnabled & R128_CAP_2D_BASIC) != 0 && ppdev->pvMmio != NULL);
+		ppdev->bAccelFull = ((hwInfo.AccelEnabled & R128_CAP_2D_FULL) != 0 && ppdev->bAccelBasic);
+		ppdev->bCce3d = ((hwInfo.AccelEnabled & R128_CAP_CCE_3D) != 0 && ppdev->bAccelFull);
+		ppdev->bVramWc = ((hwInfo.AccelEnabled & R128_CAP_VRAM_WC) != 0);
+	} else {
+		ULONG ibat3l = 0;
+		__asm__ __volatile__("mfspr %0, 535" : "=r"(ibat3l));
+		ppdev->bBusLittleEndian = ((ibat3l & 1u) == 0);
+		ppdev->bAccelBasic = FALSE;
+		ppdev->bAccelFull = FALSE;
+		ppdev->bCce3d = FALSE;
+		ppdev->bVramWc = FALSE;
 	}
 
 	if (ppdev->ulBitCount == 8u) {
 		R128LoadDefault8bppDac(ppdev);
 	}
 
+	ppdev->b3dSetupDone = FALSE;
 	R128HwInit(ppdev);
 	R128InitPointer(ppdev);
+	ppdev->bEnabled = TRUE;
 	return TRUE;
 }
 
@@ -561,8 +573,7 @@ DrvEnableSurface(
 {
 	PR128_PDEV ppdev = (PR128_PDEV)dhpdev;
 	SIZEL sizl;
-	ULONG ulFormat;
-	ULONG fbBytes;
+	ULONG fbBytes, heapStart, heapEnd;
 	RECTL full;
 
 	if (!R128EnableHardware(ppdev, TRUE)) {
@@ -571,44 +582,65 @@ DrvEnableSurface(
 
 	sizl.cx = (LONG)ppdev->cxScreen;
 	sizl.cy = (LONG)ppdev->cyScreen;
-	if (ppdev->ulBitCount == 32u) {
-		ulFormat = BMF_32BPP;
-	} else if (ppdev->ulBitCount == 16u) {
-		ulFormat = BMF_16BPP;
-	} else {
-		ulFormat = BMF_8BPP;
-	}
 	fbBytes = (ULONG)ppdev->lDelta * ppdev->cyScreen;
 
-	ppdev->pvShadow = (PBYTE)EngAllocMem(FL_ZERO_MEMORY, fbBytes, R128_ALLOC_TAG);
-	if (ppdev->pvShadow == NULL) {
+	// Primary screen is a pure VRAM-backed device surface (no full-screen CPU shadow copy).
+	memset(&ppdev->surfPrimary, 0, sizeof(ppdev->surfPrimary));
+	ppdev->surfPrimary.ppdev = ppdev;
+	ppdev->surfPrimary.bPrimary = TRUE;
+	ppdev->surfPrimary.bInVram = TRUE;
+	ppdev->surfPrimary.ulVramOffset = 0;
+	ppdev->surfPrimary.ulVramSize = fbBytes;
+	ppdev->surfPrimary.ulPitchPixels = ppdev->cxScreen;
+	ppdev->surfPrimary.lDelta = ppdev->lDelta;
+	ppdev->surfPrimary.ulPitchOffset = R128_PACK_PITCH_OFFSET(0u, ppdev->cxScreen);
+	ppdev->surfPrimary.cx = ppdev->cxScreen;
+	ppdev->surfPrimary.cy = ppdev->cyScreen;
+
+	// Carve out offscreen VRAM: [fbBytes .. top - 4KB - texScratch] (keep 4KB top margin for cursor & QEMU).
+	heapStart = (fbBytes + R128_VRAM_ALIGN - 1u) & ~(R128_VRAM_ALIGN - 1u);
+	heapEnd = ppdev->bCursorEnabled ? ppdev->ulCursorOffset : ((ppdev->cbVram > 0x1000u) ? (ppdev->cbVram - 0x1000u) : 0u);
+	heapEnd &= ~(R128_VRAM_ALIGN - 1u);
+
+	ppdev->ulTexScratchOffset = 0;
+	ppdev->ulTexScratchDim = 0;
+	ppdev->ulTexScratchLog2 = 0;
+	if (ppdev->bCce3d && heapEnd > heapStart) {
+		ULONG avail = heapEnd - heapStart;
+		ULONG texDim = 0, texLog2 = 0, texBytes = 0;
+		if (avail >= 0x00400000u) {
+			// >= 4 MB free: reserve a 512x512x32bpp (1 MB) POT staging texture.
+			texDim = 512u;
+			texLog2 = 9u;
+			texBytes = 512u * 512u * 4u;
+		} else if (avail >= 0x00100000u) {
+			// >= 1 MB free (e.g. 8 MB iMac G3): reserve a 256x256x32bpp (256 KB) staging texture.
+			texDim = 256u;
+			texLog2 = 8u;
+			texBytes = 256u * 256u * 4u;
+		}
+		if (texBytes != 0) {
+			heapEnd = (heapEnd - texBytes) & ~0xFFFu;
+			ppdev->ulTexScratchOffset = heapEnd;
+			ppdev->ulTexScratchDim = texDim;
+			ppdev->ulTexScratchLog2 = texLog2;
+		}
+	}
+
+	R128HeapInit(ppdev, heapStart, heapEnd);
+
+	ppdev->pvScratchDst = (PBYTE)EngAllocMem(0, R128_SCRATCH_BYTES, R128_ALLOC_TAG);
+	ppdev->pvScratchSrc = (PBYTE)EngAllocMem(0, R128_SCRATCH_BYTES, R128_ALLOC_TAG);
+	ppdev->pcoPunt = EngCreateClip();
+	if (ppdev->pvScratchDst == NULL || ppdev->pvScratchSrc == NULL || ppdev->pcoPunt == NULL) {
 		goto fail;
 	}
 
-	ppdev->hsurfShadow = (HSURF)EngCreateBitmap(
-		sizl,
-		ppdev->lDelta,
-		ulFormat,
-		BMF_TOPDOWN,
-		ppdev->pvShadow
-	);
-	if (ppdev->hsurfShadow == NULL) {
-		goto fail;
-	}
-
-	ppdev->psoShadow = EngLockSurface(ppdev->hsurfShadow);
-	if (ppdev->psoShadow == NULL) {
-		goto fail;
-	}
-
-	if (!EngAssociateSurface(ppdev->hsurfShadow, ppdev->hdevEng, 0)) {
-		goto fail;
-	}
-
-	ppdev->hsurfEng = EngCreateDeviceSurface((DHSURF)ppdev, sizl, ulFormat);
+	ppdev->hsurfEng = EngCreateDeviceSurface((DHSURF)&ppdev->surfPrimary, sizl, ppdev->ulBitmapFormat);
 	if (ppdev->hsurfEng == NULL) {
 		goto fail;
 	}
+	ppdev->surfPrimary.hsurf = ppdev->hsurfEng;
 
 	if (!EngAssociateSurface(ppdev->hsurfEng, ppdev->hdevEng, R128_HOOKS)) {
 		goto fail;
@@ -618,7 +650,7 @@ DrvEnableSurface(
 	full.top = 0;
 	full.right = (LONG)ppdev->cxScreen;
 	full.bottom = (LONG)ppdev->cyScreen;
-	R128HwSolidFillRect(ppdev, &full, 0x00000000u);
+	R128HwSolidFillRect(&ppdev->surfPrimary, &full, 0x00000000u);
 	R128WaitIdle(ppdev);
 
 	return ppdev->hsurfEng;
@@ -638,24 +670,27 @@ DrvDisableSurface(
 		return;
 	}
 
+	ppdev->bEnabled = FALSE;
 	R128HidePointer(ppdev);
+	R128EvictAllDfbsToDib(ppdev);
 	R128WaitIdle(ppdev);
+	R128HeapDestroy(ppdev);
 
 	if (ppdev->hsurfEng != NULL) {
 		EngDeleteSurface(ppdev->hsurfEng);
 		ppdev->hsurfEng = NULL;
 	}
-	if (ppdev->psoShadow != NULL) {
-		EngUnlockSurface(ppdev->psoShadow);
-		ppdev->psoShadow = NULL;
+	if (ppdev->pcoPunt != NULL) {
+		EngDeleteClip(ppdev->pcoPunt);
+		ppdev->pcoPunt = NULL;
 	}
-	if (ppdev->hsurfShadow != NULL) {
-		EngDeleteSurface(ppdev->hsurfShadow);
-		ppdev->hsurfShadow = NULL;
+	if (ppdev->pvScratchSrc != NULL) {
+		EngFreeMem(ppdev->pvScratchSrc);
+		ppdev->pvScratchSrc = NULL;
 	}
-	if (ppdev->pvShadow != NULL) {
-		EngFreeMem(ppdev->pvShadow);
-		ppdev->pvShadow = NULL;
+	if (ppdev->pvScratchDst != NULL) {
+		EngFreeMem(ppdev->pvScratchDst);
+		ppdev->pvScratchDst = NULL;
 	}
 	if (ppdev->pvVram != NULL) {
 		VIDEO_MEMORY vidMem;
@@ -690,11 +725,14 @@ DrvAssertMode(
 		full.top = 0;
 		full.right = (LONG)ppdev->cxScreen;
 		full.bottom = (LONG)ppdev->cyScreen;
-		R128FlushRect(ppdev, &full);
+		R128HwSolidFillRect(&ppdev->surfPrimary, &full, 0x00000000u);
+		R128WaitIdle(ppdev);
 		return TRUE;
 	}
 
+	ppdev->bEnabled = FALSE;
 	R128HidePointer(ppdev);
+	R128EvictAllDfbsToDib(ppdev);
 	R128WaitIdle(ppdev);
 	EngDeviceIoControl(
 		ppdev->hDriver,
@@ -776,5 +814,19 @@ DrvSynchronize(
 	(VOID)prcl;
 	if (dhpdev != NULL) {
 		R128WaitIdle((PR128_PDEV)dhpdev);
+	}
+}
+
+VOID APIENTRY
+DrvSynchronizeSurface(
+	SURFOBJ *pso,
+	RECTL   *prcl,
+	FLONG    fl
+	)
+{
+	(VOID)prcl;
+	(VOID)fl;
+	if (pso != NULL && pso->dhpdev != NULL) {
+		R128WaitIdle((PR128_PDEV)pso->dhpdev);
 	}
 }

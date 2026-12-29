@@ -84,10 +84,15 @@ FRAMEBUF_SRCS = [
 
 R128DISP_SRCS = [
 	VIDEO_DIR / "r128disp/enable.c",
+	VIDEO_DIR / "r128disp/heap.c",
 	VIDEO_DIR / "r128disp/draw.c",
 	VIDEO_DIR / "r128disp/accel.c",
+	VIDEO_DIR / "r128disp/accel3d.c",
 	VIDEO_DIR / "r128disp/pointer.c",
 ]
+
+R128_CCE_FW_ZST = Path("/usr/lib/firmware/r128/r128_cce.bin.zst")
+R128_CCE_FW_RAW = Path("/usr/lib/firmware/r128/r128_cce.bin")
 
 
 def ninja_esc(s: str) -> str:
@@ -107,7 +112,37 @@ def ensure_gamma_header() -> Path:
 	return gamma_h
 
 
-def write_ninja(build_display_dlls: bool, gamma_h: Path) -> Path:
+def ensure_cce_ucode_header() -> Path:
+	import struct
+
+	ucode_h = OBJ_DIR / "r128mp/r128_cce_ucode.h"
+	ucode_h.parent.mkdir(parents=True, exist_ok=True)
+	if ucode_h.exists():
+		return ucode_h
+	if R128_CCE_FW_ZST.exists():
+		blob = subprocess.check_output(["zstd", "-dc", str(R128_CCE_FW_ZST)])
+	elif R128_CCE_FW_RAW.exists():
+		blob = R128_CCE_FW_RAW.read_bytes()
+	else:
+		raise FileNotFoundError("Missing /usr/lib/firmware/r128/r128_cce.bin[.zst]")
+	if len(blob) != 256 * 8:
+		raise RuntimeError(f"Unexpected r128_cce.bin size: {len(blob)}")
+	words = struct.unpack(">512I", blob)
+	lines = [
+		"// Generated from /usr/lib/firmware/r128/r128_cce.bin (256 x 64-bit DATAH/DATAL pairs).",
+		"#pragma once",
+		"#define R128_CCE_UCODE_ENTRIES 256u",
+		"static const ULONG s_R128CceUcode[512] = {",
+	]
+	for i in range(0, 512, 8):
+		chunk = ", ".join(f"0x{w:08X}u" for w in words[i : i + 8])
+		lines.append(f"\t{chunk},")
+	lines.append("};")
+	ucode_h.write_text("\n".join(lines) + "\n")
+	return ucode_h
+
+
+def write_ninja(build_display_dlls: bool, build_test_exe: bool, gamma_h: Path, ucode_h: Path) -> Path:
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
 
 	headers = stage_component(HARNESS_DIR, XP_ROOT, "driver-headers")
@@ -129,8 +164,9 @@ def write_ninja(build_display_dlls: bool, gamma_h: Path) -> Path:
 		SRC_DIR / "public/halkit/inc",
 	]
 	inc_flags = [f"-I{d}" for d in base_incs]
-	r128mp_inc_flags = [f"-I{R128DRV_SRC}"] + inc_flags
+	r128mp_inc_flags = [f"-I{VIDEO_DIR}", f"-I{ucode_h.parent}", f"-I{R128DRV_SRC}"] + inc_flags
 	r128disp_inc_flags = [
+		f"-I{VIDEO_DIR}",
 		f"-I{VIDEO_DIR / 'r128disp'}",
 		f"-I{gamma_h.parent}",
 		f"-I{R128DRV_SRC}",
@@ -181,6 +217,24 @@ def write_ninja(build_display_dlls: bool, gamma_h: Path) -> Path:
 		"/merge:.reldata=.rdata",
 		"/export:DrvEnableDriver",
 	]
+	test_cflags = COMMON_C_FLAGS + [
+		f"-I{SRC_DIR / 'public/sdk/inc'}",
+		f"-I{XP_ROOT / 'public/sdk/inc'}",
+		f"-I{SRC_DIR / 'public/sdk/inc/crt'}",
+		f"-I{XP_ROOT / 'public/sdk/inc/crt'}",
+	]
+	test_link = [
+		"/machine:ppc",
+		"/nodefaultlib",
+		"/subsystem:console,5.01",
+		"/version:5.01",
+		"/entry:mainCRTStartup",
+		"/stack:1048576,1048576",
+		"/dynamicbase:no",
+		"/nxcompat:no",
+		"/tsaware:no",
+		"/merge:.reldata=.rdata",
+	]
 
 	lines = [
 		"ninja_required_version = 1.5",
@@ -193,6 +247,8 @@ def write_ninja(build_display_dlls: bool, gamma_h: Path) -> Path:
 		f"sys_lflags = {ninja_flags(sys_link)}",
 		f"fb_lflags = {ninja_flags(fb_link)}",
 		f"r128disp_lflags = {ninja_flags(r128disp_link)}",
+		f"test_cflags = {ninja_flags(test_cflags)}",
+		f"test_lflags = {ninja_flags(test_link)}",
 		"",
 		"rule cc",
 		"  command = $clang $cflags -MD -MF $out.d -c $in -o $out",
@@ -223,7 +279,7 @@ def write_ninja(build_display_dlls: bool, gamma_h: Path) -> Path:
 		"  lflags = $sys_lflags",
 		f"  libs = {sys_libs}",
 		"",
-		f"build {ninja_esc(str(r128mp_obj))}: cc {ninja_esc(str(VIDEO_DIR / 'r128mp.c'))}",
+		f"build {ninja_esc(str(r128mp_obj))}: cc {ninja_esc(str(VIDEO_DIR / 'r128mp.c'))} | {ninja_esc(str(ucode_h))}",
 		"  cflags = $r128mp_cflags",
 		f"build {ninja_esc(str(r128mp_out))}: link {ninja_esc(str(r128mp_obj))} | {sys_libs}",
 		"  lflags = $sys_lflags",
@@ -273,6 +329,24 @@ def write_ninja(build_display_dlls: bool, gamma_h: Path) -> Path:
 		]
 		defaults.append(ninja_esc(str(r128_out)))
 
+	if build_test_exe:
+		test_obj = OBJ_DIR / "r128test/r128test.obj"
+		test_obj.parent.mkdir(parents=True, exist_ok=True)
+		test_out = OUT_DIR / "r128test.exe"
+		test_libs = " ".join(
+			ninja_esc(str(LIB_DIR / name))
+			for name in ("gdi32.lib", "user32.lib", "msimg32.lib", "kernel32.lib", "ntdll.lib", "msvcrt.lib", "libcntpr.lib")
+		)
+		lines += [
+			f"build {ninja_esc(str(test_obj))}: cc {ninja_esc(str(VIDEO_DIR / 'r128test.c'))}",
+			"  cflags = $test_cflags",
+			f"build {ninja_esc(str(test_out))}: link {ninja_esc(str(test_obj))} | {test_libs}",
+			"  lflags = $test_lflags",
+			f"  libs = {test_libs}",
+			"",
+		]
+		defaults.append(ninja_esc(str(test_out)))
+
 	lines.append(f"default {' '.join(defaults)}")
 	ninja_path = VIDEO_DIR / "build.ninja"
 	ninja_path.write_text("\n".join(lines) + "\n")
@@ -288,8 +362,10 @@ def main() -> int:
 		shutil.rmtree(OBJ_DIR)
 
 	gamma_h = ensure_gamma_header()
+	ucode_h = ensure_cce_ucode_header()
 	has_win32k_lib = (LIB_DIR / "win32k.lib").exists()
-	write_ninja(build_display_dlls=has_win32k_lib, gamma_h=gamma_h)
+	has_test_libs = all((LIB_DIR / n).exists() for n in ("gdi32.lib", "user32.lib", "msimg32.lib", "kernel32.lib"))
+	write_ninja(build_display_dlls=has_win32k_lib, build_test_exe=has_test_libs, gamma_h=gamma_h, ucode_h=ucode_h)
 	rc = subprocess.run(["ninja", "-C", str(VIDEO_DIR)]).returncode
 	if rc != 0:
 		return rc
@@ -299,6 +375,8 @@ def main() -> int:
 		targets += [OUT_DIR / "framebuf.dll", OUT_DIR / "r128disp.dll"]
 	else:
 		print("[video] note: out/lib/win32k.lib not built yet; skipping framebuf.dll and r128disp.dll for now")
+	if has_test_libs:
+		targets.append(OUT_DIR / "r128test.exe")
 
 	for t in targets:
 		info = subprocess.check_output([str(LLVM_READOBJ), "--file-headers", "--coff-imports", str(t)], text=True)
