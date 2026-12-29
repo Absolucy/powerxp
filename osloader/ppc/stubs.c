@@ -530,16 +530,22 @@ BlPpcChooseBootMode(
 	}
 	ArcClose(DevId);
 
-	// If xp.img.zst sits on the same partition, check its decompressed size instead.
+	// If xp.zst sits on the same partition, check its decompressed size instead.
+	ULONG ZstMb = 0;
 	{
 		CHAR ZstPath[260];
 		ULONG ZstId = 0;
-		_snprintf(ZstPath, sizeof(ZstPath) - 1, "%s\\xp.img.zst", PartPath);
+		_snprintf(ZstPath, sizeof(ZstPath) - 1, "%s\\xp.zst", PartPath);
 		ZstPath[sizeof(ZstPath) - 1] = '\0';
 		if (ArcOpen(ZstPath, ArcOpenReadOnly, &ZstId) == ESUCCESS) {
 			UCHAR Hdr[32];
 			ULONG HdrCount = 0;
 			ULONGLONG ZstBytes = 0;
+			FILE_INFORMATION ZstInfo;
+			RtlZeroMemory(&ZstInfo, sizeof(ZstInfo));
+			if (ArcGetFileInformation(ZstId, &ZstInfo) == ESUCCESS) {
+				ZstMb = (ULONG)(ZstInfo.EndingAddress.QuadPart >> 20);
+			}
 			if (ArcRead(ZstId, Hdr, sizeof(Hdr), &HdrCount) == ESUCCESS &&
 			    BlPpcZstdProbe(Hdr, HdrCount, &ZstBytes)) {
 				PartBytes = ZstBytes;
@@ -580,7 +586,12 @@ BlPpcChooseBootMode(
 	while (BlGetKey() != 0) {
 	}
 
-	BlPpcTrace("\r\nWindows XP PowerPC Boot Mode (%lu MB volume):\r\n", (ULONG)(PartBytes >> 20));
+	if (ZstMb > 0) {
+		BlPpcTrace("\r\nWindows XP PowerPC Boot Mode (%lu MB volume, %lu MB zstd):\r\n",
+			(ULONG)(PartBytes >> 20), ZstMb);
+	} else {
+		BlPpcTrace("\r\nWindows XP PowerPC Boot Mode (%lu MB volume):\r\n", (ULONG)(PartBytes >> 20));
+	}
 	BlPpcTrace("  [1] RAM disk (fast, changes reset on reboot)\r\n");
 	BlPpcTrace("  [2] Direct USB / Disk (slower on USB 1.1, persistent)\r\n");
 	BlPpcTrace("\r> [1] RAM disk - booting in %lus (press 1, 2, Up/Down, or Enter)   ", Countdown);

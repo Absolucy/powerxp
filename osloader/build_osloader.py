@@ -277,7 +277,7 @@ def write_ninja(boot: Path) -> tuple[Path, list[Path]]:
 			[
 				PPC_DIR / "zstd_core.c",
 			],
-			["-std=gnu99", "-Wno-unused-function", "-Wno-unused-variable"],
+			["-std=gnu99", "-fbuiltin", "-O3", "-Wno-unused-function", "-Wno-unused-variable"],
 			[],
 		),
 		(

@@ -214,7 +214,7 @@ NTHALAPI VOID HalSweepIcacheRange(IN PVOID BaseAddress, IN ULONG Length) {
 }
 
 VOID HalpSweepPhysicalRange(ULONG Page, ULONG Offset, ULONG Length, BOOLEAN AlsoFlushDcache) {
-    ULONG phys, count, omsr, nmsr, pc, ret;
+    ULONG phys, p, count, omsr, nmsr, pc, ret;
     ULONG dflush = AlsoFlushDcache ? 1u : 0u;
 
     if (Length == 0u) {
@@ -229,7 +229,6 @@ VOID HalpSweepPhysicalRange(ULONG Page, ULONG Offset, ULONG Length, BOOLEAN Also
     }
 
     __asm__ __volatile__(
-        "mtctr %[cnt]\n\t"
         "mfmsr %[omsr]\n\t"
         "rlwinm %[nmsr], %[omsr], 0, 17, 15\n\t" // clear MSR[EE]
         "mtmsr %[nmsr]\n\t"
@@ -248,19 +247,26 @@ VOID HalpSweepPhysicalRange(ULONG Page, ULONG Offset, ULONG Length, BOOLEAN Also
     "2:\n\t"
         "mtsrr0 %[ret]\n\t"
         "mtsrr1 %[omsr]\n\t"
-        "cmplwi %[dflush], 0\n"
-    "4:\n\t"
+        "cmplwi %[dflush], 0\n\t"
         "beq 5f\n\t"
-        "dcbst 0, %[addr]\n"
+        "mr %[p], %[addr]\n\t"
+        "mtctr %[cnt]\n"
+    "4:\n\t"
+        "dcbst 0, %[p]\n\t"
+        "addi %[p], %[p], 32\n\t"
+        "bdnz 4b\n\t"
+        "sync\n"
     "5:\n\t"
+        "mtctr %[cnt]\n"
+    "6:\n\t"
         "icbi 0, %[addr]\n\t"
         "addi %[addr], %[addr], 32\n\t"
-        "bdnz 4b\n\t"
+        "bdnz 6b\n\t"
         "sync\n\t"
         "isync\n\t"
         "rfi\n"
     "3:\n\t"
-        : [addr] "+b"(phys), [omsr] "=&r"(omsr), [nmsr] "=&r"(nmsr),
+        : [addr] "+b"(phys), [p] "=&b"(p), [omsr] "=&r"(omsr), [nmsr] "=&r"(nmsr),
           [pc] "=&b"(pc), [ret] "=&r"(ret)
         : [cnt] "r"(count), [dflush] "r"(dflush)
         : "lr", "ctr", "cr0", "memory"

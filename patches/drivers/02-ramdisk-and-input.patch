@@ -110,3 +110,20 @@ index 3f2469d5d228be60b284c1d9b6792fb3db63265a..9993dab019264617d23d943b90d1e218
                  mappedDataBuffer = systemAddress + originalDataBufferOffset;
                  srb->DataBuffer = mappedDataBuffer;
  
+diff --git a/drivers/storage/ramdisk/readwrite.c b/drivers/storage/ramdisk/readwrite.c
+--- a/drivers/storage/ramdisk/readwrite.c
++++ b/drivers/storage/ramdisk/readwrite.c
+@@ -280,9 +280,13 @@ RamdiskReadWriteReal (
+         ioLength -= mappedLength;
+         ioOffset += mappedLength;
+         bufferAddress += mappedLength;
+     }
+ 
++    if ( (irpSp->MajorFunction == IRP_MJ_READ) && (Irp->MdlAddress != NULL) ) {
++        KeFlushIoBuffers( Irp->MdlAddress, TRUE, FALSE );
++    }
++
+     return status;
+ 
+ } // RamdiskReadWriteReal
+ 

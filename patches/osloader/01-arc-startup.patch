@@ -59,7 +59,7 @@ index 4662178436a7bf6d3e0fe6979421baf4e0441940..3fcaa520c9711308ddd5e74cb63d7592
 +                    ArcClose(probeFid);
 +                    directBoot = TRUE;
 +                }
-+                sprintf(probePath, "%s\\xp.img.zst", AutoPartBuf);
++                sprintf(probePath, "%s\\xp.zst", AutoPartBuf);
 +                if (ArcOpen(probePath, ArcOpenReadOnly, &probeFid) == ESUCCESS) {
 +                    ArcClose(probeFid);
 +                    AutoHasZstd = TRUE;
@@ -80,7 +80,7 @@ index 4662178436a7bf6d3e0fe6979421baf4e0441940..3fcaa520c9711308ddd5e74cb63d7592
 +                    sprintf(SynthOptions, "OSLOADOPTIONS=%s", AutoExtraOpts);
 +                    AutoDirectPrompt = TRUE;
 +                } else {
-+                    const CHAR *rdFile = AutoHasZstd ? "xp.img.zst" : "xp.img";
++                    const CHAR *rdFile = AutoHasZstd ? "xp.zst" : "xp.img";
 +                    strcpy(SynthLoadPart, "OSLOADPARTITION=ramdisk(0)");
 +                    if (AutoExtraOpts[0] != '\0') {
 +                        sprintf(SynthOptions, "OSLOADOPTIONS=/RDPATH=%s\\%s %s", AutoPartBuf, rdFile, AutoExtraOpts);
@@ -118,7 +118,7 @@ index 4662178436a7bf6d3e0fe6979421baf4e0441940..3fcaa520c9711308ddd5e74cb63d7592
 +#if defined(_PPC_)
 +    if (AutoDirectPrompt) {
 +        if (BlPpcChooseBootMode(AutoPartBuf)) {
-+            const CHAR *rdSuffix = AutoHasZstd ? "xp.img.zst" : "";
++            const CHAR *rdSuffix = AutoHasZstd ? "xp.zst" : "";
 +            strcpy(SynthLoadPart, "OSLOADPARTITION=ramdisk(0)");
 +            if (AutoExtraOpts[0] != '\0') {
 +                sprintf(SynthOptions, "OSLOADOPTIONS=/RDPATH=%s\\%s %s", AutoPartBuf, rdSuffix, AutoExtraOpts);

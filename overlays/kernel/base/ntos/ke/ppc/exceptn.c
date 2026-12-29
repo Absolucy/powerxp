@@ -19,6 +19,8 @@ Environment:
 
 #include "ki.h"
 #pragma hdrstop
+#include <stdio.h>
+#include <inbv.h>
 #define _KXPPC_C_HEADER_
 #include "kxppc.h"
 
@@ -382,22 +384,55 @@ KiDispatchException (
             TrapFrame->Fpscr = SANITIZE_FPSCR(TrapFrame->Fpscr, UserMode);
             goto Handled2;
 
-        } else if (DbgkForwardException(ExceptionRecord, FALSE, TRUE)) {
-            if ((UserApcPending == FALSE) &&
-                (KeGetCurrentThread()->ApcState.UserApcPending != FALSE)) {
-                NOTHING;
-            }
-
-            TrapFrame->Fpscr = SANITIZE_FPSCR(TrapFrame->Fpscr, UserMode);
-            goto Handled2;
-
         } else {
-            ZwTerminateProcess(NtCurrentProcess(), ExceptionRecord->ExceptionCode);
-            KeBugCheckEx(KMODE_EXCEPTION_NOT_HANDLED,
-                         ExceptionRecord->ExceptionCode,
-                         (ULONG)ExceptionRecord->ExceptionAddress,
-                         ExceptionRecord->ExceptionInformation[0],
-                         ExceptionRecord->ExceptionInformation[1]);
+            {
+                CHAR buf[160];
+                ULONG insn = 0;
+                PEPROCESS proc = PsGetCurrentProcess();
+                PCHAR pname = (proc != NULL && proc->ImageFileName[0] != '\0')
+                    ? (PCHAR)proc->ImageFileName : "?";
+                try {
+                    if (ExceptionRecord->ExceptionAddress != NULL) {
+                        ProbeForRead(ExceptionRecord->ExceptionAddress, sizeof(ULONG), sizeof(ULONG));
+                        insn = *(PULONG)ExceptionRecord->ExceptionAddress;
+                    }
+                } except (EXCEPTION_EXECUTE_HANDLER) {
+                    insn = 0xBAD0BAD0u;
+                }
+                sprintf(buf, "[exc2] %s code=%08lx pc=%08lx info=%08lx,%08lx\n",
+                        pname,
+                        (ULONG)ExceptionRecord->ExceptionCode,
+                        (ULONG)ExceptionRecord->ExceptionAddress,
+                        (ULONG)ExceptionRecord->ExceptionInformation[0],
+                        (ULONG)ExceptionRecord->ExceptionInformation[1]);
+                DbgPrint("%s", buf);
+                InbvDisplayString((PUCHAR)buf);
+                sprintf(buf, "[exc2] lr=%08lx sp=%08lx toc=%08lx r3=%08lx insn=%08lx\n",
+                        (ULONG)ContextFrame.Lr,
+                        (ULONG)ContextFrame.Gpr1,
+                        (ULONG)ContextFrame.Gpr2,
+                        (ULONG)ContextFrame.Gpr3,
+                        insn);
+                DbgPrint("%s", buf);
+                InbvDisplayString((PUCHAR)buf);
+            }
+            if (DbgkForwardException(ExceptionRecord, FALSE, TRUE)) {
+                if ((UserApcPending == FALSE) &&
+                    (KeGetCurrentThread()->ApcState.UserApcPending != FALSE)) {
+                    NOTHING;
+                }
+
+                TrapFrame->Fpscr = SANITIZE_FPSCR(TrapFrame->Fpscr, UserMode);
+                goto Handled2;
+
+            } else {
+                ZwTerminateProcess(NtCurrentProcess(), ExceptionRecord->ExceptionCode);
+                KeBugCheckEx(KMODE_EXCEPTION_NOT_HANDLED,
+                             ExceptionRecord->ExceptionCode,
+                             (ULONG)ExceptionRecord->ExceptionAddress,
+                             ExceptionRecord->ExceptionInformation[0],
+                             ExceptionRecord->ExceptionInformation[1]);
+            }
         }
     }
 
