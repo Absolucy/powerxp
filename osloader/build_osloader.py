@@ -264,11 +264,21 @@ def write_ninja(boot: Path) -> tuple[Path, list[Path]]:
 				boot / "lib/ramdisk.c",
 				PPC_DIR / "ntsetup.c",
 				PPC_DIR / "stubs.c",
+				PPC_DIR / "zstd_ramdisk.c",
 				PPC_DIR / "query.s",
 				PPC_DIR / "xxchkstk.s",
 			],
 			[],
 			[boot_lib_dir, boot / "lib", PPC_DIR],
+		),
+		(
+			"zstd",
+			"zstd.lib",
+			[
+				PPC_DIR / "zstd_core.c",
+			],
+			["-std=gnu99", "-Wno-unused-function", "-Wno-unused-variable"],
+			[],
 		),
 		(
 			"bconfig",

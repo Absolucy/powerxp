@@ -155,6 +155,23 @@ BlPpcChooseBootMode (
 	IN CONST CHAR *PartPath
 	);
 
+BOOLEAN
+BlPpcZstdProbe (
+	IN CONST VOID *Header,
+	IN ULONG HeaderSize,
+	OUT ULONGLONG *UncompressedSize
+	);
+
+ARC_STATUS
+BlPpcZstdDecompress (
+	IN ULONG DeviceId,
+	IN ULONG FileId,
+	IN BOOLEAN RawPartition,
+	IN ULONGLONG CompressedSize,
+	OUT PVOID OutBuffer,
+	IN ULONGLONG OutSize
+	);
+
 // Forward declarations for VGA/logo/console helpers referenced by osloader.c / regboot.c / advboot.c.
 VOID
 TextClearDisplay (

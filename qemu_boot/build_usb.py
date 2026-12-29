@@ -101,7 +101,14 @@ def build_gui_hives(hive_dir: Path) -> None:
 	make_xp_empty_hive(hive_dir / "SECURITY", "SECURITY")
 
 
-def build_usb_image(output: Path, fat_mb: int, use_ramdisk: bool = False, include_wowppc: bool = True) -> None:
+def build_usb_image(
+	output: Path,
+	fat_mb: int,
+	use_ramdisk: bool = False,
+	include_wowppc: bool = True,
+	use_zstd: bool = False,
+	zstd_level: int = 19,
+) -> None:
 	stage1 = MACINTOSH_DIR / "arcloader_unin/stage1.elf"
 	stage2 = MACINTOSH_DIR / "arcunin/stage2.elf"
 	osloader = OUT_DIR / "osloader.exe"
@@ -160,11 +167,20 @@ def build_usb_image(output: Path, fat_mb: int, use_ramdisk: bool = False, includ
 		run(["mcopy", "-i", str(fat_img), str(osloader), "::/xp/osloader.exe"])
 		run(["mcopy", "-i", str(fat_img), str(hal), "::/xp/hal.dll"])
 		if use_ramdisk:
-			run(["mcopy", "-i", str(fat_img), str(xp_img), "::/xp.img"])
+			if use_zstd:
+				zst_img = td_path / "xp.img.zst"
+				run(["zstd", f"-{zstd_level}", "-T0", "-f", "-o", str(zst_img), str(xp_img)])
+				run(["mcopy", "-i", str(fat_img), str(zst_img), "::/xp.img.zst"])
+			else:
+				run(["mcopy", "-i", str(fat_img), str(xp_img), "::/xp.img"])
 		else:
 			hive_dir = td_path / "hives"
 			build_gui_hives(hive_dir)
 			populate_windows_tree(str(fat_img), hive_dir, profile="gui", include_wowppc=include_wowppc)
+			if use_zstd:
+				zst_img = td_path / "xp.img.zst"
+				run(["zstd", f"-{zstd_level}", "-T0", "-f", "-o", str(zst_img), str(fat_img)])
+				run(["mcopy", "-i", str(fat_img), str(zst_img), "::/xp.img.zst"])
 
 		# Assemble final hybrid image.
 		with tmp_out.open("wb") as f:
@@ -212,7 +228,10 @@ def build_usb_image(output: Path, fat_mb: int, use_ramdisk: bool = False, includ
 			run(["humount"], env=hfs_env)
 
 	tmp_out.replace(output)
-	mode = "ramdisk" if use_ramdisk else "direct USB (no ramdisk)"
+	if use_ramdisk:
+		mode = "zstd ramdisk" if use_zstd else "ramdisk"
+	else:
+		mode = "direct USB + zstd ramdisk" if use_zstd else "direct USB (no ramdisk)"
 	print(f"[usb] built {output} ({output.stat().st_size // (1024 * 1024)} MiB, {mode}: 4 MiB HFS + {fat_mb} MiB FAT16)")
 
 
@@ -221,9 +240,18 @@ def main() -> int:
 	ap.add_argument("output", nargs="?", type=Path, default=OUT_DIR / "xp_usb.img")
 	ap.add_argument("--fat-mb", type=int, default=144, help="FAT16 partition size in MiB (default 144 -> 148 MiB total)")
 	ap.add_argument("--ramdisk", action="store_true", help="Pack xp.img RAM disk instead of direct \\WINDOWS layout")
+	ap.add_argument("--zstd", action="store_true", help="Compress RAM disk image with zstd (::/xp.img.zst)")
+	ap.add_argument("--zstd-level", type=int, default=19, help="zstd compression level when --zstd is set (default 19)")
 	ap.add_argument("--no-wowppc", action="store_true", help="Skip staging wowppc.dll and SysWOW32")
 	args = ap.parse_args()
-	build_usb_image(args.output, args.fat_mb, use_ramdisk=args.ramdisk, include_wowppc=not args.no_wowppc)
+	build_usb_image(
+		args.output,
+		args.fat_mb,
+		use_ramdisk=args.ramdisk,
+		include_wowppc=not args.no_wowppc,
+		use_zstd=args.zstd,
+		zstd_level=args.zstd_level,
+	)
 	return 0
 
 

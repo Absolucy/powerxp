@@ -530,6 +530,24 @@ BlPpcChooseBootMode(
 	}
 	ArcClose(DevId);
 
+	// If xp.img.zst sits on the same partition, check its decompressed size instead.
+	{
+		CHAR ZstPath[260];
+		ULONG ZstId = 0;
+		_snprintf(ZstPath, sizeof(ZstPath) - 1, "%s\\xp.img.zst", PartPath);
+		ZstPath[sizeof(ZstPath) - 1] = '\0';
+		if (ArcOpen(ZstPath, ArcOpenReadOnly, &ZstId) == ESUCCESS) {
+			UCHAR Hdr[32];
+			ULONG HdrCount = 0;
+			ULONGLONG ZstBytes = 0;
+			if (ArcRead(ZstId, Hdr, sizeof(Hdr), &HdrCount) == ESUCCESS &&
+			    BlPpcZstdProbe(Hdr, HdrCount, &ZstBytes)) {
+				PartBytes = ZstBytes;
+			}
+			ArcClose(ZstId);
+		}
+	}
+
 	PartPages = (ULONG)((PartBytes + PAGE_SIZE - 1) >> PAGE_SHIFT);
 	while ((Desc = ArcGetMemoryDescriptor(Desc)) != NULL) {
 		ULONG Start;

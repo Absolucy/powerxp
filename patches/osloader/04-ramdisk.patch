@@ -26,7 +26,7 @@ index 054f5fa2352f2057d3d3c3d13d1897cfe5c38082..4f1dfdaa699ea8499b2708b408aa71ad
      if ( RamdiskDeviceId == NET_DEVICE_ID && RamdiskMTFTPAddr == 0) {
  
          //
-@@ -775,29 +776,31 @@ try_again:
+@@ -775,32 +776,52 @@ try_again:
  
  #endif
  
@@ -57,6 +57,8 @@ index 054f5fa2352f2057d3d3c3d13d1897cfe5c38082..4f1dfdaa699ea8499b2708b408aa71ad
 +#endif
 +    {
 +        BOOLEAN rawPartition = (*p == '\0');
++        BOOLEAN isZstd = FALSE;
++        ULONGLONG compressedSize = 0;
 +        if (rawPartition) {
 +            status = ArcGetFileInformation( RamdiskDeviceId, &fileInformation );
 +            if (status != ESUCCESS) {
@@ -81,7 +83,26 @@ index 054f5fa2352f2057d3d3c3d13d1897cfe5c38082..4f1dfdaa699ea8499b2708b408aa71ad
          }
      
          RamdiskFileSize = fileInformation.EndingAddress.QuadPart;
-@@ -824,7 +827,7 @@ try_again:
++#if defined(_PPC_)
++        if (RamdiskFileSize >= 18) {
++            UCHAR hdr[32];
++            ULONG hdrCount = 0;
++            LARGE_INTEGER zeroOff;
++            ULONGLONG zstdSize = 0;
++            zeroOff.QuadPart = 0;
++            if ((rawPartition ? ArcSeek(RamdiskDeviceId, &zeroOff, SeekAbsolute) : BlSeek(RamdiskFileId, &zeroOff, SeekAbsolute)) == ESUCCESS &&
++                (rawPartition ? ArcRead(RamdiskDeviceId, hdr, sizeof(hdr), &hdrCount) : BlRead(RamdiskFileId, hdr, sizeof(hdr), &hdrCount)) == ESUCCESS &&
++                BlPpcZstdProbe(hdr, hdrCount, &zstdSize)) {
++                isZstd = TRUE;
++                compressedSize = RamdiskFileSize;
++                RamdiskFileSize = zstdSize;
++            }
++        }
++#endif
+         RamdiskFileSizeInPages = (ULONG)BYTES_TO_PAGES(RamdiskFileSize);
+         if ( (RamdiskImageLength == 0) ||
+              (RamdiskImageLength > (RamdiskFileSize - RamdiskImageOffset)) ) {
+@@ -824,7 +840,7 @@ try_again:
  
          if (status != ESUCCESS) {
              DBGPRINT(ERR, ("BlAllocateAlignedDescriptor(%d pages) failed: %d\n", RamdiskFileSizeInPages, status));
@@ -90,7 +111,29 @@ index 054f5fa2352f2057d3d3c3d13d1897cfe5c38082..4f1dfdaa699ea8499b2708b408aa71ad
              ArcClose( RamdiskDeviceId );
              return status;
          }
-@@ -858,18 +861,18 @@ try_again:
+@@ -840,6 +856,21 @@ try_again:
+         offset.QuadPart = 0;
+         remainingLength = RamdiskFileSize;
+ 
++#if defined(_PPC_)
++        if (isZstd) {
++            LONGLONG availableLength;
++            PVOID va = MapRamdisk( 0, &availableLength );
++            status = BlPpcZstdDecompress( RamdiskDeviceId, RamdiskFileId, rawPartition, compressedSize, va, RamdiskFileSize );
++            if (status != ESUCCESS) {
++                if (!rawPartition) { BlClose( RamdiskFileId ); }
++                ArcClose( RamdiskDeviceId );
++                return status;
++            }
++            offset.QuadPart = RamdiskFileSize;
++            remainingLength = 0;
++        }
++#endif
++
+         while ( offset.QuadPart < RamdiskFileSize ) {
+     
+             LONGLONG availableLength;
+@@ -858,18 +889,18 @@ try_again:
                  readLength = MAX_DISK_READ;
              }
      
@@ -113,7 +156,7 @@ index 054f5fa2352f2057d3d3c3d13d1897cfe5c38082..4f1dfdaa699ea8499b2708b408aa71ad
                  ArcClose( RamdiskDeviceId );
                  return status;
              }
-@@ -887,8 +890,10 @@ try_again:
+@@ -887,8 +918,10 @@ try_again:
          }
          DBGPRINT(VERBOSE, ( "Done reading ramdisk\n" ) );
      
