@@ -836,11 +836,10 @@ def build_component_specs() -> list[dict]:
 	gre_srcs = parse_sources_list(OV_CORE / "ntgdi/gre/sources.inc", OV_CORE / "ntgdi/gre/daytona")
 	gre_srcs.append(OV_CORE / "ntgdi/gre/amd64/tiler.cxx")
 
-	# 3. efloat.lib (portable IEEE float: fontmath.cxx + amd64/math.cxx + amd64/xformer.cxx)
+	# 3. efloat.lib (x86-layout lMant/lExp EFLOAT: fontmath.cxx + ppc/efloat_ppc.cxx)
 	efloat_srcs = [
 		OV_CORE / "ntgdi/math/fontmath.cxx",
-		OV_CORE / "ntgdi/math/daytona/amd64/math.cxx",
-		OV_CORE / "ntgdi/math/daytona/amd64/xformer.cxx",
+		PPC_DIR / "efloat_ppc.cxx",
 	]
 
 	# 4. Font drivers
@@ -877,7 +876,7 @@ def build_component_specs() -> list[dict]:
 			"name": "gre",
 			"lib": LIB_DIR / "gre.lib",
 			"srcs": gre_srcs,
-			"inc": [OV_CORE / "ntgdi/gre", OV_CORE / "ntgdi/math/daytona/amd64"],
+			"inc": [OV_CORE / "ntgdi/gre", OV_CORE / "ntgdi/math/daytona/i386"],
 			"defs": [
 				*CORE_FEATURE_DEFINES,
 				"-DNTOS_KERNEL_RUNTIME=1",
@@ -897,7 +896,7 @@ def build_component_specs() -> list[dict]:
 			"name": "efloat",
 			"lib": LIB_DIR / "efloat.lib",
 			"srcs": efloat_srcs,
-			"inc": [OV_CORE / "ntgdi/gre", OV_CORE / "ntgdi/math", OV_CORE / "ntgdi/math/daytona/amd64"],
+			"inc": [OV_CORE / "ntgdi/gre", OV_CORE / "ntgdi/math", OV_CORE / "ntgdi/math/daytona/i386"],
 			"defs": [
 				*CORE_FEATURE_DEFINES,
 				"-DNTOS_KERNEL_RUNTIME=1",

@@ -27,32 +27,6 @@ index 510f58513fb296992b03e3539e0960d4eb717946..bb108a8c99991d0edf680c5d19104609
  UnloadUserModePrinterDriver(
      PUMPD   pUMPD,
      BOOL    bNotifySpooler,
-diff --git a/windows/core/ntgdi/client/csxobj.cxx b/windows/core/ntgdi/client/csxobj.cxx
-index 28c6dcfb8f38ecf2ff2c9b0db0f415e5e8e2e56c..3e22ad71e1c57e65edc243cb786e5bb7b54f2a68 100644
---- a/windows/core/ntgdi/client/csxobj.cxx
-+++ b/windows/core/ntgdi/client/csxobj.cxx
-@@ -51,7 +51,7 @@ extern "C" {
- #include "xfflags.h"
- #include "csxobj.hxx"
- 
--#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432)
-+#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432) || defined(_PPC_)
- #define vSetTo1Over16(ef)   (ef.e = EFLOAT_1Over16)
- #else
- #define vSetTo1Over16(ef)   (ef.i.lMant = 0x040000000, ef.i.lExp = -2)
-diff --git a/windows/core/ntgdi/client/csxobj.hxx b/windows/core/ntgdi/client/csxobj.hxx
-index d2e0f239c85fcf6269757cad8a02f22021f97551..481e12cd21e334f74c2d1f36b97274aaa236e2d7 100644
---- a/windows/core/ntgdi/client/csxobj.hxx
-+++ b/windows/core/ntgdi/client/csxobj.hxx
-@@ -11,7 +11,7 @@
- 
- 
- 
--#if defined(_AMD64_)
-+#if defined(_AMD64_) || defined(_PPC_)
- #include "..\math\daytona\amd64\efloat.hxx"
- #elif defined(_IA64_)
- #include "..\math\daytona\ia64\efloat.hxx"
 diff --git a/windows/core/ntgdi/client/icm.c b/windows/core/ntgdi/client/icm.c
 index d1a087a8f0b1ec418cd4eeac8b0ab74e334570f7..0df0b0b620d787b4a72ec53ac9ced0265ebddca2 100644
 --- a/windows/core/ntgdi/client/icm.c

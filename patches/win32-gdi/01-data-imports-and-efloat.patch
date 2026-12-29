@@ -14,18 +14,24 @@ index a896f1a2daee65b45929c96f362ad5e0a698928d..03ae54330b95ebb745884f26e227e131
  #define DECLSPEC_IMPORT __declspec(dllimport)
  #else
  #define DECLSPEC_IMPORT
-diff --git a/public/internal/windows/inc/ntgdistr.h b/public/internal/windows/inc/ntgdistr.h
-index d18345f4ddcddfbc93e0812a3ff3ad9245d85bd1..3726d63b9a4650110172714c6baf48f3f7af706a 100644
---- a/public/internal/windows/inc/ntgdistr.h
-+++ b/public/internal/windows/inc/ntgdistr.h
-@@ -439,7 +439,7 @@ HANDLE WINAPI SetObjectOwner(HGDIOBJ, HANDLE);
- // efloat.hxx should more or less disappear.
+diff --git a/windows/core/ntgdi/math/daytona/i386/efloat.hxx b/windows/core/ntgdi/math/daytona/i386/efloat.hxx
+--- a/windows/core/ntgdi/math/daytona/i386/efloat.hxx
++++ b/windows/core/ntgdi/math/daytona/i386/efloat.hxx
+@@ -16,9 +16,15 @@
  //
+ // IEEE format 32bits number
+ //
++#if defined(_PPC_)
++#define IEEE_0_0F  0.0f
++#define IEEE_1_0F  1.0f
++#define IEEE_10_0F 10.0f
++#else
+ #define IEEE_0_0F  ((FLOATL)0x00000000)
+ #define IEEE_1_0F  ((FLOATL)0x3F800000)
+ #define IEEE_10_0F ((FLOATL)0x41200000)
++#endif
  
--#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432)
-+#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432) || defined(_PPC_)
- 
-   typedef FLOAT EFLOAT_S;
+ class EFLOAT;
  
 diff --git a/windows/core/ntuser/inc/ntcb.h b/windows/core/ntuser/inc/ntcb.h
 index 705b87dfcafd13a24bbb67d88b286e2739571e46..a3e5ace2a0167d17f7f8257dd2a2f4857555486d 100644

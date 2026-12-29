@@ -101,7 +101,7 @@ def build_gui_hives(hive_dir: Path) -> None:
 	make_xp_empty_hive(hive_dir / "SECURITY", "SECURITY")
 
 
-def build_usb_image(output: Path, fat_mb: int, use_ramdisk: bool = False) -> None:
+def build_usb_image(output: Path, fat_mb: int, use_ramdisk: bool = False, include_wowppc: bool = True) -> None:
 	stage1 = MACINTOSH_DIR / "arcloader_unin/stage1.elf"
 	stage2 = MACINTOSH_DIR / "arcunin/stage2.elf"
 	osloader = OUT_DIR / "osloader.exe"
@@ -164,7 +164,7 @@ def build_usb_image(output: Path, fat_mb: int, use_ramdisk: bool = False) -> Non
 		else:
 			hive_dir = td_path / "hives"
 			build_gui_hives(hive_dir)
-			populate_windows_tree(str(fat_img), hive_dir, profile="gui")
+			populate_windows_tree(str(fat_img), hive_dir, profile="gui", include_wowppc=include_wowppc)
 
 		# Assemble final hybrid image.
 		with tmp_out.open("wb") as f:
@@ -219,10 +219,11 @@ def build_usb_image(output: Path, fat_mb: int, use_ramdisk: bool = False) -> Non
 def main() -> int:
 	ap = argparse.ArgumentParser(description="Build bootable Mac99 XP SP1 PowerPC hybrid USB image")
 	ap.add_argument("output", nargs="?", type=Path, default=OUT_DIR / "xp_usb.img")
-	ap.add_argument("--fat-mb", type=int, default=92, help="FAT16 partition size in MiB (default 92 -> 96 MiB total)")
+	ap.add_argument("--fat-mb", type=int, default=144, help="FAT16 partition size in MiB (default 144 -> 148 MiB total)")
 	ap.add_argument("--ramdisk", action="store_true", help="Pack xp.img RAM disk instead of direct \\WINDOWS layout")
+	ap.add_argument("--no-wowppc", action="store_true", help="Skip staging wowppc.dll and SysWOW32")
 	args = ap.parse_args()
-	build_usb_image(args.output, args.fat_mb, use_ramdisk=args.ramdisk)
+	build_usb_image(args.output, args.fat_mb, use_ramdisk=args.ramdisk, include_wowppc=not args.no_wowppc)
 	return 0
 
 

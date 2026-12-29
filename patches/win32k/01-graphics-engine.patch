@@ -156,19 +156,6 @@ index a1d590e1f2ca972db6fc25c75f2dc75f260ed911..ec4906ec631ba77baf2838f3c0396fd9
      {
          *phdev = pmdev1->Dev[i].hdev;
          phdev++; chdevList++;
-diff --git a/windows/core/ntgdi/gre/engine.hxx b/windows/core/ntgdi/gre/engine.hxx
-index 59bef6662f38aaf727d54e202f63cf325d09a42c..fec263d1374d97d49a09dec7c03c03c034f544ba 100644
---- a/windows/core/ntgdi/gre/engine.hxx
-+++ b/windows/core/ntgdi/gre/engine.hxx
-@@ -4,7 +4,7 @@
- * Copyright (c) 1989-1999 Microsoft Corporation
- \**************************************************************************/
- 
--#if defined(_AMD64_)
-+#if defined(_AMD64_) || defined(_PPC_)
- #include "..\math\daytona\amd64\efloat.hxx"
- #elif defined(_IA64_)
- #include "..\math\daytona\ia64\efloat.hxx"
 diff --git a/windows/core/ntgdi/gre/fntcache.cxx b/windows/core/ntgdi/gre/fntcache.cxx
 index d810e4f9ec45fbbae781d62ba66010b68a9cd016..47bdecaf5dedd08282ac57ed39bcbcdba976f6cf 100644
 --- a/windows/core/ntgdi/gre/fntcache.cxx
@@ -472,38 +459,3 @@ index db3a38f73e3f58a4b7d22dfd7a9f40bb08102dee..42c60ea0222e26e8c5af9405da801e1f
      PLDEV   pldev,
      BOOL *  pbDrvFn)
  {
-diff --git a/windows/core/ntgdi/gre/xformgdi.cxx b/windows/core/ntgdi/gre/xformgdi.cxx
-index 5b0e95a8ba3f6ff7f38d79098da75394eab16039..0559c4ed79005c1fa892ef4b54efa0df3e40f4d8 100644
---- a/windows/core/ntgdi/gre/xformgdi.cxx
-+++ b/windows/core/ntgdi/gre/xformgdi.cxx
-@@ -542,7 +542,7 @@ BOOL bWorldMatrixInRange(PMATRIX pmx)
- 
-     BOOL bRet;
- 
--#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432)
-+#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_) || defined(BUILD_WOW6432)
- /*
-     EFLOAT ef = pmx->efM11;
-     ef.vAbs();
-@@ -1400,7 +1400,7 @@ int DC::iSetMapMode(
- 
-             // If it's cached earlier, use it.
- 
--            #if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432)
-+            #if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_) || defined(BUILD_WOW6432)
-                 if (efM11_TWIPS().e == (FLOAT)0)
-             #else
-                 if (efM11_TWIPS().i.lMant == 0)
-diff --git a/windows/core/ntgdi/gre/xformobj.cxx b/windows/core/ntgdi/gre/xformobj.cxx
-index 8e9acded5c3e8afe643f51294a6987a1d9ebc97b..067af1a16e5c3b220486f4994a44777d478f552e 100644
---- a/windows/core/ntgdi/gre/xformobj.cxx
-+++ b/windows/core/ntgdi/gre/xformobj.cxx
-@@ -15,7 +15,7 @@ extern "C" {
- void __cdecl _fltused(void) {}              // just so that we link clean...
- };
- 
--#if defined(_AMD64_) || defined(_IA64_) || defined(BUILD_WOW6432)
-+#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_) || defined(BUILD_WOW6432)
- #define vSetTo1Over16(ef)   (ef.e = EFLOAT_1Over16)
- #else
- #define vSetTo1Over16(ef)   (ef.i.lMant = 0x040000000, ef.i.lExp = -2)

@@ -655,7 +655,7 @@ def write_ninja(gen: dict[str, Path]) -> Path:
 			OV_CORE / "ntgdi/client",
 			OV_CORE / "ntgdi/inc",
 			OV_CORE / "ntgdi/icm/inc",
-			OV_CORE / "ntgdi/math/daytona/amd64",
+			OV_CORE / "ntgdi/math/daytona/i386",
 		],
 	)
 	gdi_res = emit_rc(

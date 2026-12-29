@@ -9,21 +9,70 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HARNESS_DIR = Path(__file__).resolve().parent.parent
 OUT_DIR = HARNESS_DIR / "out"
 QEMU_BOOT_DIR = Path(__file__).resolve().parent
 XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
+DEFAULT_WOWPPC_DLL = Path("/home/lucy/Code/random-bs/maciNTosh/wx86cpu/wowppc.dll")
+DEFAULT_XP_X86_ISO = Path(
+	"/home/lucy/Documents/References/other-crap/en_windows_xp_professional_with_service_pack_3_x86_cd_vl_x14-73974.iso"
+)
+SYSWOW32_CACHE_DIR = OUT_DIR / "syswow32"
+
+SYSWOW32_ISO_MEMBERS = (
+	"I386/NTDLL.DLL",
+	"I386/IMAGEHLP.DLL",
+	"I386/KERNEL32.DL_",
+	"I386/USER32.DL_",
+	"I386/GDI32.DL_",
+	"I386/MSVCRT.DL_",
+	"I386/ADVAPI32.DL_",
+	"I386/RPCRT4.DL_",
+	"I386/SECUR32.DL_",
+	"I386/SHLWAPI.DL_",
+	"I386/SHELL32.DL_",
+	"I386/COMCTL32.DL_",
+	"I386/COMDLG32.DL_",
+	"I386/OLE32.DL_",
+	"I386/OLEAUT32.DL_",
+	"I386/UXTHEME.DL_",
+	"I386/IMM32.DL_",
+	"I386/VERSION.DL_",
+	"I386/MSIMG32.DL_",
+	"I386/WINMM.DL_",
+	"I386/WINSPOOL.DR_",
+	"I386/WS2_32.DL_",
+	"I386/WS2HELP.DL_",
+	"I386/WSOCK32.DL_",
+	"I386/MSWSOCK.DL_",
+	"I386/IPHLPAPI.DL_",
+	"I386/DNSAPI.DL_",
+	"I386/RICHED20.DL_",
+	"I386/RICHED32.DL_",
+	"I386/PSAPI.DL_",
+	"I386/NETAPI32.DL_",
+	"I386/CRYPT32.DL_",
+	"I386/MSASN1.DL_",
+	"I386/MPR.DL_",
+	"I386/SHFOLDER.DL_",
+	"I386/WININET.DL_",
+	"I386/URLMON.DL_",
+	"I386/CALC.EX_",
+	"I386/WINMINE.EX_",
+	"I386/NOTEPAD.EX_",
+)
 
 sys.path.insert(0, str(QEMU_BOOT_DIR))
 from mk_system_hive import make_xp_empty_hive, make_xp_software_hive, make_xp_system_hive
 
 SECTOR = 512
 P1_LBA, P1_CNT = 64, 1984          # 992 KiB PReP (NVRAM at sector 1345)
-P2_LBA, P2_CNT = 2048, 188416      # 92 MiB FAT16 (OS partition)
-P3_LBA, P3_CNT = 190464, 65536     # 32 MiB FAT16 (ARC system partition)
-TOTAL_SECTORS = P3_LBA + P3_CNT    # 256,000 sectors = 125 MiB
+P2_LBA, P2_CNT = 2048, 294912      # 144 MiB FAT16 (OS partition)
+P3_LBA, P3_CNT = P2_LBA + P2_CNT, 65536  # 32 MiB FAT16 (ARC system partition)
+TOTAL_SECTORS = P3_LBA + P3_CNT    # 362,496 sectors = 177 MiB
 NVRAM_SECTOR = 1345
 
 
@@ -37,6 +86,43 @@ def mmd(img: str, path: str) -> None:
 
 def mcopy(img: str, src: Path, dst: str) -> None:
 	run(["mcopy", "-o", "-i", img, str(src), dst])
+
+
+def resolve_wowppc_dll(wowppc_dll: Path | None) -> Path | None:
+	for cand in (wowppc_dll, OUT_DIR / "wowppc.dll", DEFAULT_WOWPPC_DLL):
+		if cand is not None and cand.is_file():
+			return cand
+	return None
+
+
+def ensure_syswow32(cache_dir: Path, iso_path: Path | None) -> Path | None:
+	if (
+		cache_dir.is_dir()
+		and (cache_dir / "ntdll.dll").is_file()
+		and sum(1 for p in cache_dir.iterdir() if p.is_file()) >= len(SYSWOW32_ISO_MEMBERS)
+	):
+		return cache_dir
+	if iso_path is None or not iso_path.is_file():
+		return None
+	cache_dir.mkdir(parents=True, exist_ok=True)
+	with tempfile.TemporaryDirectory() as td:
+		td_path = Path(td)
+		subprocess.run(
+			["7z", "e", "-y", f"-o{td_path}", str(iso_path), *SYSWOW32_ISO_MEMBERS],
+			check=True,
+			stdout=subprocess.DEVNULL,
+		)
+		for f in sorted(td_path.iterdir()):
+			if not f.is_file():
+				continue
+			if f.name.endswith("_"):
+				subprocess.run(
+					["cabextract", "-q", "-L", "-d", str(cache_dir), str(f)],
+					check=True,
+				)
+			else:
+				shutil.copy2(f, cache_dir / f.name.lower())
+	return cache_dir
 
 
 def _make_target_idlist(target_path: str) -> bytes:
@@ -130,6 +216,10 @@ def populate_windows_tree(
 	include_usermode: bool = True,
 	include_drivers: bool = True,
 	profile: str = "probe",
+	include_wowppc: bool = True,
+	wowppc_dll: Path | None = None,
+	syswow32_dir: Path | None = None,
+	xp_x86_iso: Path | None = DEFAULT_XP_X86_ISO,
 ) -> None:
 	for d in (
 		"::/WINDOWS",
@@ -219,6 +309,17 @@ def populate_windows_tree(
 					mcopy(part_img, p, f"::/WINDOWS/system32/{name}")
 			if profile == "win32-base" and (OUT_DIR / "win32probe.exe").exists():
 				mcopy(part_img, OUT_DIR / "win32probe.exe", "::/WINDOWS/system32/winlogon.exe")
+
+			if include_wowppc:
+				wp_dll = resolve_wowppc_dll(wowppc_dll)
+				if wp_dll is not None:
+					mcopy(part_img, wp_dll, "::/WINDOWS/system32/wowppc.dll")
+					sw_dir = syswow32_dir if syswow32_dir is not None else ensure_syswow32(SYSWOW32_CACHE_DIR, xp_x86_iso)
+					if sw_dir is not None and sw_dir.is_dir():
+						mmd(part_img, "::/WINDOWS/SysWOW32")
+						for swf in sorted(sw_dir.iterdir()):
+							if swf.is_file():
+								mcopy(part_img, swf, f"::/WINDOWS/SysWOW32/{swf.name}")
 
 		if profile == "gui":
 			for name in (
@@ -709,6 +810,10 @@ def build_disk(
 	extra_options: str = "",
 	profile: str = "probe",
 	ram_mb: int = 12,
+	include_wowppc: bool = True,
+	wowppc_dll: Path | None = None,
+	syswow32_dir: Path | None = None,
+	xp_x86_iso: Path | None = DEFAULT_XP_X86_ISO,
 ) -> None:
 	disk_path.parent.mkdir(parents=True, exist_ok=True)
 	tmp_dir = disk_path.parent
@@ -794,23 +899,47 @@ def build_disk(
 		with open(disk_path, "wb") as f:
 			f.truncate(ram_sectors * SECTOR)
 		run(["mkfs.fat", "-F", "16", "-s", "2", "-n", "XPRAM", str(disk_path)])
-		populate_windows_tree(str(disk_path), hive_dir, profile=profile)
+		populate_windows_tree(
+			str(disk_path),
+			hive_dir,
+			profile=profile,
+			include_wowppc=include_wowppc and ram_mb >= 64,
+			wowppc_dll=wowppc_dll,
+			syswow32_dir=syswow32_dir,
+			xp_x86_iso=xp_x86_iso,
+		)
 		shutil.rmtree(hive_dir, ignore_errors=True)
 		print(f"[disk] built standalone RAM disk {disk_path} ({disk_path.stat().st_size // (1024*1024)} MiB)")
 		return
 
-	# Build Partition 2 (FAT16, 62 MiB)
+	# Build Partition 2 (FAT16, 144 MiB)
 	with open(p2_img, "wb") as f:
 		f.truncate(P2_CNT * SECTOR)
 	run(["mkfs.fat", "-F", "16", "-n", "WINXP", str(p2_img)])
-	populate_windows_tree(str(p2_img), hive_dir, profile=profile)
+	populate_windows_tree(
+		str(p2_img),
+		hive_dir,
+		profile=profile,
+		include_wowppc=include_wowppc,
+		wowppc_dll=wowppc_dll,
+		syswow32_dir=syswow32_dir,
+		xp_x86_iso=xp_x86_iso,
+	)
 
 	if mode == "ramdisk":
 		ram_sectors = ram_mb * 1024 * 1024 // SECTOR
 		with open(ram_img, "wb") as f:
 			f.truncate(ram_sectors * SECTOR)
 		run(["mkfs.fat", "-F", "16", "-s", "2", "-n", "XPRAM", str(ram_img)])
-		populate_windows_tree(str(ram_img), hive_dir, profile=profile)
+		populate_windows_tree(
+			str(ram_img),
+			hive_dir,
+			profile=profile,
+			include_wowppc=include_wowppc and ram_mb >= 64,
+			wowppc_dll=wowppc_dll,
+			syswow32_dir=syswow32_dir,
+			xp_x86_iso=xp_x86_iso,
+		)
 		mcopy(str(p2_img), ram_img, "::/xp.img")
 
 	# Build Partition 3 (FAT16, 32 MiB ARC System Partition)
@@ -890,8 +1019,22 @@ def main() -> int:
 	ap.add_argument("--options", default="")
 	ap.add_argument("--profile", choices=("probe", "smss", "win32-base", "gui"), default="probe")
 	ap.add_argument("--ram-mb", type=int, default=12)
+	ap.add_argument("--no-wowppc", action="store_true", help="Skip staging wowppc.dll and SysWOW32")
+	ap.add_argument("--wowppc-dll", type=Path, default=None, help="Path to wowppc.dll")
+	ap.add_argument("--syswow32-dir", type=Path, default=None, help="Pre-extracted x86 SysWOW32 directory")
+	ap.add_argument("--xp-x86-iso", type=Path, default=DEFAULT_XP_X86_ISO, help="XP SP3 x86 ISO for SysWOW32 extraction")
 	args = ap.parse_args()
-	build_disk(args.output, mode=args.mode, extra_options=args.options, profile=args.profile, ram_mb=args.ram_mb)
+	build_disk(
+		args.output,
+		mode=args.mode,
+		extra_options=args.options,
+		profile=args.profile,
+		ram_mb=args.ram_mb,
+		include_wowppc=not args.no_wowppc,
+		wowppc_dll=args.wowppc_dll,
+		syswow32_dir=args.syswow32_dir,
+		xp_x86_iso=args.xp_x86_iso,
+	)
 	return 0
 
 
