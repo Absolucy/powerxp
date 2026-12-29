@@ -283,6 +283,7 @@ def populate_windows_tree(
 		if profile == "gui":
 			drv_list.extend([
 				"r128mp.sys", "macfb.sys", "wmilib.sys", "macusb.sys", "mouclass.sys", "kbdclass.sys", "macsnd.sys",
+				"dxgthk.sys", "dxg.sys",
 				"ndis.sys", "tdi.sys", "gmacdrv.sys", "tcpip.sys", "afd.sys",
 			])
 		for drv in drv_list:
@@ -323,7 +324,8 @@ def populate_windows_tree(
 
 		if profile == "gui":
 			for name in (
-				"win32k.sys", "framebuf.dll", "r128disp.dll", "gdi32.dll", "user32.dll", "winsrv.dll", "kbdus.dll",
+				"win32k.sys", "framebuf.dll", "r128disp.dll", "dciman32.dll", "ddraw.dll",
+				"gdi32.dll", "user32.dll", "winsrv.dll", "kbdus.dll",
 				"msvcrt.dll", "msimg32.dll", "comctl32.dll", "comdlg32.dll", "shlwapi.dll",
 				"rpcrt4.dll", "ole32.dll", "oleaut32.dll", "uxtheme.dll", "sxs.dll",
 				"winmm.dll", "macsnd.dll", "mciwave.dll",
@@ -341,7 +343,7 @@ def populate_windows_tree(
 				"timedate.cpl", "main.cpl", "access.cpl", "intl.cpl",
 				"sysdm.cpl", "mmsys.cpl", "desk.cpl", "powercfg.cpl",
 				"cmd.exe", "calc.exe", "notepad.exe", "wordpad.exe", "mspaint.exe",
-				"taskmgr.exe", "regedit.exe", "sndtest.exe", "r128test.exe",
+				"taskmgr.exe", "regedit.exe", "sndtest.exe", "r128test.exe", "ddtest.exe",
 				"sol.exe", "freecell.exe", "winmine.exe", "winver.exe", "charmap.exe",
 				"sndvol32.exe", "mplay32.exe", "rundll32.exe", "control.exe",
 				"winlogon.exe", "xpgui_demo.exe", "explorer.exe",

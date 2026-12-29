@@ -53,7 +53,8 @@ BOOL
 R128HeapAlloc(
 	PR128_PDEV ppdev,
 	ULONG      size,
-	ULONG     *pOffsetOut
+	ULONG     *pOffsetOut,
+	BOOL      *pbDdHeapOut
 	)
 {
 	PR128_VRAM_NODE *pp = &ppdev->pFreeList;
@@ -67,10 +68,33 @@ R128HeapAlloc(
 		return FALSE;
 	}
 
+	// Share the unified linear VRAM heap with dxg.sys once DirectDraw is initialized.
+	if (ppdev->pvmList != NULL && ppdev->pvmList->lpHeap != NULL) {
+		SURFACEALIGNMENT align;
+		LONG newPitch = 0;
+		FLATPTR ptr;
+
+		memset(&align, 0, sizeof(align));
+		align.Linear.dwStartAlignment = R128_VRAM_ALIGN;
+		align.Linear.dwPitchAlignment = 32u;
+		ptr = HeapVidMemAllocAligned(ppdev->pvmList, aligned, 1u, &align, &newPitch);
+		if (ptr == 0) {
+			return FALSE;
+		}
+		*pOffsetOut = (ULONG)ptr;
+		if (pbDdHeapOut != NULL) {
+			*pbDdHeapOut = TRUE;
+		}
+		return TRUE;
+	}
+
 	while (*pp != NULL) {
 		PR128_VRAM_NODE cur = *pp;
 		if (cur->ulSize >= aligned) {
 			*pOffsetOut = cur->ulOffset;
+			if (pbDdHeapOut != NULL) {
+				*pbDdHeapOut = FALSE;
+			}
 			if (cur->ulSize == aligned) {
 				*pp = cur->pNext;
 				EngFreeMem(cur);
@@ -89,13 +113,20 @@ VOID
 R128HeapFree(
 	PR128_PDEV ppdev,
 	ULONG      offset,
-	ULONG      size
+	ULONG      size,
+	BOOL       bDdHeap
 	)
 {
 	PR128_VRAM_NODE prev = NULL, cur = ppdev->pFreeList, node;
 	ULONG aligned;
 
 	if (size == 0) {
+		return;
+	}
+	if (bDdHeap) {
+		if (ppdev->pvmList != NULL && ppdev->pvmList->lpHeap != NULL) {
+			VidMemFree(ppdev->pvmList->lpHeap, (FLATPTR)offset);
+		}
 		return;
 	}
 	aligned = (size + R128_VRAM_ALIGN - 1u) & ~(R128_VRAM_ALIGN - 1u);
@@ -185,8 +216,9 @@ R128EvictDfbToDib(
 	rc.bottom = (LONG)pSurf->cy;
 	R128ReadbackRectRaw(pSurf, &rc, buf, pSurf->lDelta, 0, 0);
 
-	R128HeapFree(ppdev, pSurf->ulVramOffset, pSurf->ulVramSize);
+	R128HeapFree(ppdev, pSurf->ulVramOffset, pSurf->ulVramSize, pSurf->bDdHeapAlloc);
 	pSurf->bInVram = FALSE;
+	pSurf->bDdHeapAlloc = FALSE;
 	pSurf->ulVramOffset = 0;
 	pSurf->ulVramSize = 0;
 	pSurf->ulPitchOffset = 0;
@@ -221,6 +253,7 @@ DrvCreateDeviceBitmap(
 {
 	PR128_PDEV ppdev = (PR128_PDEV)dhpdev;
 	ULONG pitchPixels, stride, bytes, vramOffset;
+	BOOL bDdHeap = FALSE;
 	PR128_SURF pSurf;
 	HBITMAP hbm;
 
@@ -252,19 +285,20 @@ DrvCreateDeviceBitmap(
 	if (bytes > (ppdev->ulHeapEnd - ppdev->ulHeapStart) / 2u) {
 		return NULL;
 	}
-	if (!R128HeapAlloc(ppdev, bytes, &vramOffset)) {
+	if (!R128HeapAlloc(ppdev, bytes, &vramOffset, &bDdHeap)) {
 		return NULL;
 	}
 
 	pSurf = (PR128_SURF)EngAllocMem(FL_ZERO_MEMORY, sizeof(R128_SURF), R128_ALLOC_TAG);
 	if (pSurf == NULL) {
-		R128HeapFree(ppdev, vramOffset, bytes);
+		R128HeapFree(ppdev, vramOffset, bytes, bDdHeap);
 		return NULL;
 	}
 
 	pSurf->ppdev = ppdev;
 	pSurf->bPrimary = FALSE;
 	pSurf->bInVram = TRUE;
+	pSurf->bDdHeapAlloc = bDdHeap;
 	pSurf->ulVramOffset = vramOffset;
 	pSurf->ulVramSize = bytes;
 	pSurf->ulPitchPixels = pitchPixels;
@@ -276,13 +310,13 @@ DrvCreateDeviceBitmap(
 	hbm = EngCreateDeviceBitmap((DHSURF)pSurf, sizl, iFormat);
 	if (hbm == NULL) {
 		EngFreeMem(pSurf);
-		R128HeapFree(ppdev, vramOffset, bytes);
+		R128HeapFree(ppdev, vramOffset, bytes, bDdHeap);
 		return NULL;
 	}
 	if (!EngAssociateSurface((HSURF)hbm, ppdev->hdevEng, R128_DFB_HOOKS)) {
 		EngDeleteSurface((HSURF)hbm);
 		EngFreeMem(pSurf);
-		R128HeapFree(ppdev, vramOffset, bytes);
+		R128HeapFree(ppdev, vramOffset, bytes, bDdHeap);
 		return NULL;
 	}
 
@@ -322,7 +356,7 @@ DrvDeleteDeviceBitmap(
 		if (ppdev->bHwBusy) {
 			R128WaitIdle(ppdev);
 		}
-		R128HeapFree(ppdev, pSurf->ulVramOffset, pSurf->ulVramSize);
+		R128HeapFree(ppdev, pSurf->ulVramOffset, pSurf->ulVramSize, pSurf->bDdHeapAlloc);
 	}
 	if (pSurf->psoDib != NULL) {
 		EngUnlockSurface(pSurf->psoDib);

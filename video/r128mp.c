@@ -20,6 +20,11 @@
 typedef BOOLEAN (*INBV_RESET_DISPLAY_PARAMETERS)(ULONG Columns, ULONG Rows);
 NTSYSAPI VOID NTAPI InbvNotifyDisplayOwnershipLost(INBV_RESET_DISPLAY_PARAMETERS ResetDisplayParameters);
 NTSYSAPI BOOLEAN NTAPI InbvDisplayString(PUCHAR Str);
+NTSYSAPI NTSTATUS NTAPI ZwAllocateVirtualMemory(
+	HANDLE ProcessHandle, PVOID *BaseAddress, ULONG_PTR ZeroBits,
+	PSIZE_T RegionSize, ULONG AllocationType, ULONG Protect);
+NTSYSAPI NTSTATUS NTAPI ZwFreeVirtualMemory(
+	HANDLE ProcessHandle, PVOID *BaseAddress, PSIZE_T RegionSize, ULONG FreeType);
 
 static BOOLEAN R128IsImacG3(VOID);
 
@@ -1116,6 +1121,108 @@ R128DeviceControl(
 					MmUnmapIoSpace(ext->VramBase, ext->VramMappedLength);
 					ext->VramBase = NULL;
 					ext->VramMappedLength = 0;
+				}
+			}
+		}
+		break;
+
+	case IOCTL_VIDEO_SHARE_VIDEO_MEMORY:
+		if (inLen < sizeof(VIDEO_SHARE_MEMORY) || outLen < sizeof(VIDEO_SHARE_MEMORY_INFORMATION) || buf == NULL) {
+			status = STATUS_BUFFER_TOO_SMALL;
+		} else {
+			PVIDEO_SHARE_MEMORY inShare = (PVIDEO_SHARE_MEMORY)buf;
+			PVIDEO_SHARE_MEMORY_INFORMATION outShare = (PVIDEO_SHARE_MEMORY_INFORMATION)buf;
+			HANDLE procHandle = inShare->ProcessHandle ? inShare->ProcessHandle : NtCurrentProcess();
+			ULONG viewOffset = inShare->ViewOffset;
+			ULONG viewSize = inShare->ViewSize;
+			ULONG maxLen = ext->VramMappedLength ? ext->VramMappedLength : ext->VramApertureSize;
+
+			if (viewSize == 0 || viewOffset >= maxLen) {
+				status = STATUS_INVALID_PARAMETER;
+			} else {
+				if (viewSize > maxLen - viewOffset) {
+					viewSize = maxLen - viewOffset;
+				}
+				viewSize = (viewSize + 0xFFFFu) & ~0xFFFFu;
+				if (viewSize > maxLen - viewOffset) {
+					viewSize = (maxLen - viewOffset) & ~0xFFFFu;
+				}
+				if (viewSize == 0) {
+					status = STATUS_INVALID_PARAMETER;
+				} else if (ext->BusIsLittleEndian) {
+					// True little-endian PCI bridge: map BAR0 directly into user space (write-combined).
+					UNICODE_STRING physName;
+					OBJECT_ATTRIBUTES oa;
+					HANDLE hSection = NULL;
+					PHYSICAL_ADDRESS busAddr, translated;
+					ULONG addrSpace = 0;
+					LARGE_INTEGER secOff;
+					PVOID baseAddr = NULL;
+					SIZE_T mapSize = viewSize;
+					ULONG protect = PAGE_READWRITE | (ext->VramWriteCombined ? PAGE_WRITECOMBINE : PAGE_NOCACHE);
+
+					RtlInitUnicodeString(&physName, L"\\Device\\PhysicalMemory");
+					InitializeObjectAttributes(&oa, &physName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+					status = ZwOpenSection(&hSection, SECTION_ALL_ACCESS, &oa);
+					if (NT_SUCCESS(status)) {
+						busAddr.QuadPart = ext->VramPhys.QuadPart + (LONGLONG)viewOffset;
+						if (!HalTranslateBusAddress(PCIBus, ext->BusNumber, busAddr, &addrSpace, &translated)) {
+							translated = busAddr;
+						}
+						secOff.QuadPart = translated.QuadPart;
+						status = ZwMapViewOfSection(
+							hSection, procHandle, &baseAddr, 0,
+							mapSize, &secOff, &mapSize, ViewUnmap, 0, protect);
+						if (!NT_SUCCESS(status) && (protect & PAGE_WRITECOMBINE)) {
+							baseAddr = NULL;
+							mapSize = viewSize;
+							secOff.QuadPart = translated.QuadPart;
+							status = ZwMapViewOfSection(
+								hSection, procHandle, &baseAddr, 0,
+								mapSize, &secOff, &mapSize, ViewUnmap, 0,
+								PAGE_READWRITE | PAGE_NOCACHE);
+						}
+						ZwClose(hSection);
+						if (NT_SUCCESS(status)) {
+							outShare->SharedViewOffset = viewOffset;
+							outShare->SharedViewSize = (ULONG)mapSize;
+							outShare->VirtualAddress = baseAddr;
+							info = sizeof(VIDEO_SHARE_MEMORY_INFORMATION);
+						}
+					}
+				} else {
+					// Uni-North BE PCI bridge under MSR_LE=1: raw user stores to BAR0 would be
+					// doubleword-munged (^4) and byte-swapped. Give the process a demand-zero LE
+					// virtual staging aperture; DdLock/DdUnlock sync only locked rects with stwbrx.
+					PVOID baseAddr = NULL;
+					SIZE_T allocSize = viewSize;
+					status = ZwAllocateVirtualMemory(
+						procHandle, &baseAddr, 0, &allocSize,
+						MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+					if (NT_SUCCESS(status)) {
+						outShare->SharedViewOffset = viewOffset;
+						outShare->SharedViewSize = (ULONG)allocSize;
+						outShare->VirtualAddress = baseAddr;
+						info = sizeof(VIDEO_SHARE_MEMORY_INFORMATION);
+					}
+				}
+			}
+		}
+		break;
+
+	case IOCTL_VIDEO_UNSHARE_VIDEO_MEMORY:
+		if (inLen < sizeof(VIDEO_SHARE_MEMORY) || buf == NULL) {
+			status = STATUS_BUFFER_TOO_SMALL;
+		} else {
+			PVIDEO_SHARE_MEMORY inShare = (PVIDEO_SHARE_MEMORY)buf;
+			HANDLE procHandle = inShare->ProcessHandle ? inShare->ProcessHandle : NtCurrentProcess();
+			PVOID baseAddr = inShare->RequestedVirtualAddress;
+			if (baseAddr != NULL) {
+				if (ext->BusIsLittleEndian) {
+					status = ZwUnmapViewOfSection(procHandle, baseAddr);
+				} else {
+					SIZE_T zeroSize = 0;
+					status = ZwFreeVirtualMemory(procHandle, &baseAddr, &zeroSize, MEM_RELEASE);
 				}
 			}
 		}

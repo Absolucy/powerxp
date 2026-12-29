@@ -1,0 +1,11 @@
+#pragma once
+#include <stddef.h>
+#include <string.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <windef.h>
+#include <winerror.h>
+#include <wingdi.h>
+#include <winnt.h>
+#include <winbase.h>
+#include <winuser.h>

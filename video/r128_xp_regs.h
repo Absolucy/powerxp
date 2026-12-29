@@ -174,3 +174,12 @@
 // Helper to pack SRC_PITCH_OFFSET / DST_PITCH_OFFSET (offset in 32-byte units, pitch in 8-pixel units).
 #define R128_PACK_PITCH_OFFSET(byteOffset, pitchPixels) \
 	((((ULONG)(byteOffset) >> 5) & 0x1FFFFFu) | ((((ULONG)(pitchPixels) >> 3) & 0x3FFu) << 21))
+
+// CRTC vertical blank, scanline counter, and vsync page-flip bits.
+#define R128_CRTC_STATUS                    0x005Cu
+#define R128_CRTC_VBLANK_CUR                (1u << 0)
+#define R128_CRTC_VBLANK_SAVE               (1u << 1)
+#define R128_CRTC_VLINE_CRNT_VLINE          0x0210u
+#define R128_CRTC_CRNT_VLINE_SHIFT          16u
+#define R128_CRTC_CRNT_VLINE_MASK           0x7FFu
+#define R128_CRTC_OFFSET_FLIP_CNTL          (1u << 16)

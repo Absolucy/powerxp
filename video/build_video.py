@@ -88,6 +88,7 @@ R128DISP_SRCS = [
 	VIDEO_DIR / "r128disp/draw.c",
 	VIDEO_DIR / "r128disp/accel.c",
 	VIDEO_DIR / "r128disp/accel3d.c",
+	VIDEO_DIR / "r128disp/ddraw.c",
 	VIDEO_DIR / "r128disp/pointer.c",
 ]
 

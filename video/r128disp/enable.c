@@ -78,6 +78,9 @@ static DRVFN s_DrvFns[] = {
 	{ INDEX_DrvGradientFill,        (PFN)DrvGradientFill        },
 	{ INDEX_DrvAlphaBlend,          (PFN)DrvAlphaBlend          },
 	{ INDEX_DrvTransparentBlt,      (PFN)DrvTransparentBlt      },
+	{ INDEX_DrvGetDirectDrawInfo,   (PFN)DrvGetDirectDrawInfo   },
+	{ INDEX_DrvEnableDirectDraw,    (PFN)DrvEnableDirectDraw    },
+	{ INDEX_DrvDisableDirectDraw,   (PFN)DrvDisableDirectDraw   },
 };
 
 static const ULONG s_SysColors20[20] = {
@@ -627,6 +630,10 @@ DrvEnableSurface(
 		}
 	}
 
+	// Keep a 64 KB-aligned ceiling below scratch/cursor so DirectDraw MapMemory never exposes them.
+	heapEnd &= ~0xFFFFu;
+	ppdev->ulDdHeapEnd = (heapEnd > heapStart) ? heapEnd : ((fbBytes + 0xFFFFu) & ~0xFFFFu);
+	ppdev->pvmList = NULL;
 	R128HeapInit(ppdev, heapStart, heapEnd);
 
 	ppdev->pvScratchDst = (PBYTE)EngAllocMem(0, R128_SCRATCH_BYTES, R128_ALLOC_TAG);
@@ -671,9 +678,11 @@ DrvDisableSurface(
 	}
 
 	ppdev->bEnabled = FALSE;
+	R128DdResetDisplayOffset(ppdev);
 	R128HidePointer(ppdev);
 	R128EvictAllDfbsToDib(ppdev);
 	R128WaitIdle(ppdev);
+	ppdev->pvmList = NULL;
 	R128HeapDestroy(ppdev);
 
 	if (ppdev->hsurfEng != NULL) {

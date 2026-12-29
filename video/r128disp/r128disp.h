@@ -5,10 +5,13 @@
 #include <stdarg.h>
 #include <string.h>
 #include <windef.h>
+#include <winerror.h>
 #include <wingdi.h>
 #include <winddi.h>
 #include <devioctl.h>
 #include <ntddvdeo.h>
+#include <ddrawint.h>
+#include <dmemmgr.h>
 #include "r128_xp_regs.h"
 
 #define R128_ALLOC_TAG          '821R'
@@ -58,6 +61,7 @@ typedef struct _R128_SURF {
 	HSURF      hsurf;
 	BOOL       bPrimary;
 	BOOL       bInVram;
+	BOOL       bDdHeapAlloc;  // TRUE if allocated from dxg.sys VIDMEM heap
 	ULONG      ulVramOffset;  // 32-byte aligned VRAM byte offset (0 for primary)
 	ULONG      ulVramSize;    // allocated heap block size (0 for primary)
 	ULONG      ulPitchPixels; // multiple of 8 pixels
@@ -85,6 +89,22 @@ typedef struct _R128_PUNT {
 	SURFOBJ   *psoTmp;
 	BOOL       bModified;
 } R128_PUNT, *PR128_PUNT;
+
+// Active Uni-North user-mode staging lock for DirectDraw DdLock/DdUnlock.
+#define R128_MAX_DD_LOCKS 16u
+
+typedef struct _R128_DD_LOCK {
+	BOOL              bInUse;
+	PDD_SURFACE_LOCAL lpSurf;
+	FLATPTR           fpProcess;
+	ULONG             ulVramOffset;
+	ULONG             ulPitchPixels;
+	LONG              lDelta;
+	ULONG             cx;
+	ULONG             cy;
+	RECTL             rcLocked;
+	BOOL              bReadOnly;
+} R128_DD_LOCK, *PR128_DD_LOCK;
 
 struct _R128_PDEV {
 	HANDLE    hDriver;
@@ -126,8 +146,18 @@ struct _R128_PDEV {
 	// Offscreen VRAM heap & live DFB list.
 	ULONG           ulHeapStart;
 	ULONG           ulHeapEnd;
+	ULONG           ulDdHeapEnd;  // 64 KB aligned ceiling exposed to DirectDraw MapMemory/heap
+	VIDEOMEMORY    *pvmList;      // non-NULL while dxg.sys manages the unified VRAM heap
 	PR128_VRAM_NODE pFreeList;
 	PR128_SURF      pDfbHead;
+
+	// DirectDraw hardware flip, vblank, and Uni-North lock staging state.
+	ULONG           ulFlipOffset;
+	LONGLONG        liFlipTime;
+	LONGLONG        liFlipDuration;
+	BOOL            bFlipPending;
+	BOOL            bVBlankWorks;
+	R128_DD_LOCK    aDdLocks[R128_MAX_DD_LOCKS];
 
 	// Dedicated power-of-two VRAM texture scratch buffer for 3D AlphaBlend / StretchBlt.
 	ULONG     ulTexScratchOffset;
@@ -159,8 +189,8 @@ VOID APIENTRY DrvSynchronizeSurface(SURFOBJ *pso, RECTL *prcl, FLONG fl);
 // Offscreen VRAM heap, DFBs, and banded GDI punt helpers (heap.c).
 VOID R128HeapInit(PR128_PDEV ppdev, ULONG startOffset, ULONG endOffset);
 VOID R128HeapDestroy(PR128_PDEV ppdev);
-BOOL R128HeapAlloc(PR128_PDEV ppdev, ULONG size, ULONG *pOffsetOut);
-VOID R128HeapFree(PR128_PDEV ppdev, ULONG offset, ULONG size);
+BOOL R128HeapAlloc(PR128_PDEV ppdev, ULONG size, ULONG *pOffsetOut, BOOL *pbDdHeapOut);
+VOID R128HeapFree(PR128_PDEV ppdev, ULONG offset, ULONG size, BOOL bDdHeap);
 VOID R128EvictAllDfbsToDib(PR128_PDEV ppdev);
 HBITMAP APIENTRY DrvCreateDeviceBitmap(DHPDEV dhpdev, SIZEL sizl, ULONG iFormat);
 VOID APIENTRY DrvDeleteDeviceBitmap(DHSURF dhsurf);
@@ -237,6 +267,16 @@ BOOL R128Hw3dStretchBlt(
 BOOL R128Hw3dAlphaBlend(
 	PR128_SURF pDst, SURFOBJ *psoSrc, PR128_SURF pSrcVram, CLIPOBJ *pco,
 	const RECTL *prclDst, const RECTL *prclSrc, BLENDFUNCTION bf);
+
+// DirectDraw HAL (ddraw.c).
+VOID R128DdResetDisplayOffset(PR128_PDEV ppdev);
+BOOL APIENTRY DrvGetDirectDrawInfo(
+	DHPDEV dhpdev, DD_HALINFO *pHalInfo, DWORD *pdwNumHeaps,
+	VIDEOMEMORY *pvmList, DWORD *pdwNumFourCC, DWORD *pdwFourCC);
+BOOL APIENTRY DrvEnableDirectDraw(
+	DHPDEV dhpdev, DD_CALLBACKS *pCallBacks,
+	DD_SURFACECALLBACKS *pSurfaceCallBacks, DD_PALETTECALLBACKS *pPaletteCallBacks);
+VOID APIENTRY DrvDisableDirectDraw(DHPDEV dhpdev);
 
 // GDI drawing hooks (draw.c).
 BOOL APIENTRY DrvRealizeBrush(

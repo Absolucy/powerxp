@@ -391,7 +391,7 @@ R128Prepare3dTexture(
 	LONG sx0, sy0, sx1, sy1, sw, sh;
 	ULONG texW, texH, l2w, l2h, texFmt;
 
-	if (psoSrc == NULL || prclSrc == NULL) {
+	if ((psoSrc == NULL && pSrcVram == NULL) || prclSrc == NULL) {
 		return FALSE;
 	}
 	sx0 = prclSrc->left;
@@ -415,7 +415,7 @@ R128Prepare3dTexture(
 
 		// Direct in-place sampling when source is already a distinct POT VRAM surface
 		// (for bilinear, require full-surface sampling so neighboring sub-rect pixels never bleed).
-		if (pSrcVram != pDst &&
+		if (pSrcVram != pDst && pSrcVram->ulVramOffset != pDst->ulVramOffset &&
 		    R128IsPow2(pSrcVram->ulPitchPixels) && pSrcVram->ulPitchPixels <= 1024u &&
 		    R128IsPow2(pSrcVram->cy) && pSrcVram->cy <= 1024u &&
 		    (pSrcVram->ulVramOffset & 31u) == 0 &&

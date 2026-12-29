@@ -1037,6 +1037,31 @@ GetLengthSid(
 	return RtlLengthSid(pSid);
 }
 
+DWORD
+WINAPI
+GetSidLengthRequired(
+	UCHAR nSubAuthorityCount
+	)
+{
+	return RtlLengthRequiredSid(nSubAuthorityCount);
+}
+
+BOOL
+WINAPI
+InitializeSid(
+	PSID Sid,
+	PSID_IDENTIFIER_AUTHORITY pIdentifierAuthority,
+	BYTE nSubAuthorityCount
+	)
+{
+	NTSTATUS st = RtlInitializeSid(Sid, pIdentifierAuthority, nSubAuthorityCount);
+	if (!NT_SUCCESS(st)) {
+		SetLastError(RtlNtStatusToDosError(st));
+		return FALSE;
+	}
+	return TRUE;
+}
+
 BOOL
 WINAPI
 CopySid(

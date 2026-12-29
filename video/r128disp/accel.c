@@ -980,7 +980,7 @@ R128HwVramBlitRopClipped(
 	offX = pptlSrc->x - prclDst->left;
 	offY = pptlSrc->y - prclDst->top;
 
-	if (pSrc != pDst) {
+	if (pSrc != pDst && pSrc->ulVramOffset != pDst->ulVramOffset) {
 		// Distinct surfaces cannot overlap; always copy forward for best throughput.
 		dpCntl = R128_DST_X_LEFT_TO_RIGHT | R128_DST_Y_TOP_TO_BOTTOM;
 	} else {
@@ -1034,7 +1034,7 @@ R128HwVramBlitRopClipped(
 	{
 		R128_CLIP_ENUM ce;
 		BOOL more, setupDone = FALSE;
-		ULONG dir = (pSrc != pDst)
+		ULONG dir = (pSrc != pDst && pSrc->ulVramOffset != pDst->ulVramOffset)
 			? CD_ANY
 			: ((offY < 0)
 				? ((offX < 0) ? CD_LEFTUP : CD_RIGHTUP)
@@ -1097,7 +1097,7 @@ R128HwTransparentBlitClipped(
 		return FALSE;
 	}
 
-	if (pSrc != pDst) {
+	if (pSrc != pDst && pSrc->ulVramOffset != pDst->ulVramOffset) {
 		dpCntl = R128_DST_X_LEFT_TO_RIGHT | R128_DST_Y_TOP_TO_BOTTOM;
 	} else {
 		if (offX >= 0) dpCntl |= R128_DST_X_LEFT_TO_RIGHT;
@@ -1152,7 +1152,7 @@ R128HwTransparentBlitClipped(
 	{
 		R128_CLIP_ENUM ce;
 		BOOL more, setupDone = FALSE;
-		ULONG dir = (pSrc != pDst)
+		ULONG dir = (pSrc != pDst && pSrc->ulVramOffset != pDst->ulVramOffset)
 			? CD_ANY
 			: ((offY < 0)
 				? ((offX < 0) ? CD_LEFTUP : CD_RIGHTUP)
