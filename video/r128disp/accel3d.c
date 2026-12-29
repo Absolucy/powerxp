@@ -286,10 +286,11 @@ R128EmitGradientMesh(
 			if (i0 >= nVertex || i1 >= nVertex || i2 >= nVertex) {
 				continue;
 			}
+			// Offset by +0.5 so Rage 128 pixel-center (x+0.5, y+0.5) matches GDI integer (x, y) coverage.
 			R128EmitGouraudTri(ppdev,
-				(float)pVertex[i0].x, (float)pVertex[i0].y, R128TriVertexArgb(&pVertex[i0]),
-				(float)pVertex[i1].x, (float)pVertex[i1].y, R128TriVertexArgb(&pVertex[i1]),
-				(float)pVertex[i2].x, (float)pVertex[i2].y, R128TriVertexArgb(&pVertex[i2]));
+				(float)pVertex[i0].x + 0.5f, (float)pVertex[i0].y + 0.5f, R128TriVertexArgb(&pVertex[i0]),
+				(float)pVertex[i1].x + 0.5f, (float)pVertex[i1].y + 0.5f, R128TriVertexArgb(&pVertex[i1]),
+				(float)pVertex[i2].x + 0.5f, (float)pVertex[i2].y + 0.5f, R128TriVertexArgb(&pVertex[i2]));
 		}
 	}
 }
@@ -644,6 +645,23 @@ R128Hw3dStretchBlt(
 	}
 	if (!R128Prepare3dTexture(ppdev, pDst, psoSrc, pSrcVram, prclSrc, FALSE, bBilinear, &tb)) {
 		return FALSE;
+	}
+
+	// For nearest-neighbor COLORONCOLOR, nudge UVs by a tiny positive epsilon so exact integer
+	// source boundaries (e.g. 17.5*96/140 == 12.0 or 0.5*96/48 == 1.0) do not truncate down.
+	if (!bBilinear) {
+		float sw = (float)(prclSrc->right - prclSrc->left);
+		float sh = (float)(prclSrc->bottom - prclSrc->top);
+		float dw = (float)(prclDst->right - prclDst->left);
+		float dh = (float)(prclDst->bottom - prclDst->top);
+		float maxBiasX = 0.25f * sw / dw;
+		float maxBiasY = 0.25f * sh / dh;
+		float biasX = (maxBiasX < (1.0f / 256.0f)) ? maxBiasX : (1.0f / 256.0f);
+		float biasY = (maxBiasY < (1.0f / 256.0f)) ? maxBiasY : (1.0f / 256.0f);
+		tb.u0 += biasX / (float)tb.ulTexW;
+		tb.u1 += biasX / (float)tb.ulTexW;
+		tb.v0 += biasY / (float)tb.ulTexH;
+		tb.v1 += biasY / (float)tb.ulTexH;
 	}
 
 	R128Ensure3dSetup(ppdev);

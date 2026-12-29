@@ -49,6 +49,7 @@ static ULONG s_FbWidth = 640u;
 static ULONG s_FbHeight = 480u;
 static ULONG s_FbStride = 0u;
 static BOOLEAN s_FbInitialized = FALSE;
+static BOOLEAN s_DisplayOwned = TRUE;
 
 static PUCHAR s_EsccBase = NULL;
 static PUCHAR s_EsccChanA = NULL;
@@ -238,6 +239,7 @@ BOOLEAN VidInitialize(BOOLEAN SetMode)
 		}
 
 		s_FbInitialized = TRUE;
+		s_DisplayOwned = TRUE;
 	}
 
 	if (SetMode) {
@@ -250,6 +252,7 @@ VOID VidResetDisplay(BOOLEAN SetMode)
 {
 	UNREFERENCED_PARAMETER(SetMode);
 
+	s_DisplayOwned = TRUE;
 	ResetPaletteDefaults();
 	s_CurrX = 0u;
 	s_CurrY = 0u;
@@ -267,6 +270,7 @@ VOID VidResetDisplay(BOOLEAN SetMode)
 
 VOID VidCleanUp(VOID)
 {
+	s_DisplayOwned = FALSE;
 }
 
 ULONG VidSetTextColor(ULONG Color)
@@ -291,7 +295,7 @@ VOID VidSolidColorFill(ULONG x1, ULONG y1, ULONG x2, ULONG y2, ULONG color)
 	ULONG x, y;
 	ULONG pixel;
 
-	if (s_FbBase == NULL || s_FbWidth == 0u || s_FbHeight == 0u) {
+	if (!s_DisplayOwned || s_FbBase == NULL || s_FbWidth == 0u || s_FbHeight == 0u) {
 		return;
 	}
 	/* Track full-screen fills as background color for text scrolling (e.g. BSOD color 4). */
@@ -325,7 +329,7 @@ VOID VidDisplayString(PUCHAR str)
 		return;
 	}
 	EsccPutString(str);
-	if (s_FbBase == NULL) {
+	if (!s_DisplayOwned || s_FbBase == NULL) {
 		return;
 	}
 
@@ -362,7 +366,7 @@ VOID VidDisplayStringXY(PUCHAR s, ULONG x, ULONG y, BOOLEAN Transparent)
 	}
 	EsccPutString(s);
 	EsccPutChar('\n');
-	if (s_FbBase == NULL) {
+	if (!s_DisplayOwned || s_FbBase == NULL) {
 		return;
 	}
 	while (*s != '\0') {
@@ -428,7 +432,7 @@ VOID VidBitBlt(PUCHAR Buffer, ULONG x, ULONG y)
 	LONG w, h, row;
 	ULONG scanBytes;
 
-	if (Buffer == NULL || s_FbBase == NULL) {
+	if (Buffer == NULL || !s_DisplayOwned || s_FbBase == NULL) {
 		return;
 	}
 
@@ -524,7 +528,7 @@ VOID VidBufferToScreenBlt(
 {
 	ULONG row, col;
 
-	if (Buffer == NULL || s_FbBase == NULL) {
+	if (Buffer == NULL || !s_DisplayOwned || s_FbBase == NULL) {
 		return;
 	}
 	for (row = 0; row < height; row++) {

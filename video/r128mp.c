@@ -19,7 +19,9 @@
 
 typedef BOOLEAN (*INBV_RESET_DISPLAY_PARAMETERS)(ULONG Columns, ULONG Rows);
 NTSYSAPI VOID NTAPI InbvNotifyDisplayOwnershipLost(INBV_RESET_DISPLAY_PARAMETERS ResetDisplayParameters);
-NTSYSAPI VOID NTAPI HalDisplayString(PUCHAR String);
+NTSYSAPI BOOLEAN NTAPI InbvDisplayString(PUCHAR Str);
+
+static BOOLEAN R128IsImacG3(VOID);
 
 static VOID
 R128Log(
@@ -39,7 +41,7 @@ R128Log(
 	}
 	buf[n] = '\0';
 	DbgPrint("%s", buf);
-	HalDisplayString((PUCHAR)buf);
+	InbvDisplayString((PUCHAR)buf);
 }
 
 #define R128_MMIO_SIZE      0x4000u
@@ -802,9 +804,11 @@ R128SetMode(
 {
 	const R128_TIMING *tm;
 	PVIDEO_MODE_INFORMATION mode;
+	PR128_BOOT_STATE bs = &Ext->BootState;
 	ULONG bpp, pixWidthBits;
 	ULONG hTotalDisp, hSyncStrtWid, vTotalDisp, vSyncStrtWid;
 	ULONG crtcGen, crtcExt, dacCntl;
+	BOOLEAN keepBootTiming = FALSE;
 
 	if (ModeIndex >= Ext->NumModes) {
 		return STATUS_INVALID_PARAMETER;
@@ -821,6 +825,16 @@ R128SetMode(
 		pixWidthBits = R128_CRTC_PIX_WIDTH_8BPP;
 	}
 
+	// Preserve Apple Open Firmware's factory-calibrated CRT timings and PLL on slot-loading
+	// iMac G3 whenever the requested resolution matches the boot mode (typically 1024x768 @ 75 Hz).
+	if (R128IsImacG3() && bs->Valid) {
+		ULONG bootW = (((bs->CrtcHTotalDisp >> 16) & 0xFFu) + 1u) * 8u;
+		ULONG bootH = ((bs->CrtcVTotalDisp >> 16) & 0x7FFu) + 1u;
+		if (tm->Width == bootW && tm->Height == bootH) {
+			keepBootTiming = TRUE;
+		}
+	}
+
 	// Hand display ownership from bootvid to win32k, keeping boot-state restore for bugchecks.
 	InbvNotifyDisplayOwnershipLost(R128InbvResetDisplay);
 
@@ -830,53 +844,119 @@ R128SetMode(
 	R128Write32(Ext, R128_OV0_SCALE_CNTL, 0);
 	R128Write32(Ext, R128_GEN_INT_CNTL, 0);
 
-	crtcExt = R128Read32(Ext, R128_CRTC_EXT_CNTL);
-	R128Write32(Ext, R128_CRTC_EXT_CNTL, crtcExt | R128_CRTC_DISPLAY_DIS);
+	if (keepBootTiming) {
+		if (Ext->ModeWasSet) {
+			ULONG i, ppllCntl;
+			R128Write32(Ext, R128_CRTC_EXT_CNTL, bs->CrtcExtCntl | R128_CRTC_DISPLAY_DIS);
+			R128Write32(Ext, R128_CRTC_H_TOTAL_DISP, bs->CrtcHTotalDisp);
+			R128Write32(Ext, R128_CRTC_H_SYNC_STRT_WID, bs->CrtcHSyncStrtWid);
+			R128Write32(Ext, R128_CRTC_V_TOTAL_DISP, bs->CrtcVTotalDisp);
+			R128Write32(Ext, R128_CRTC_V_SYNC_STRT_WID, bs->CrtcVSyncStrtWid);
 
-	hTotalDisp = (((tm->HTotal / 8u) - 1u) & 0x1FFu) |
-	             ((((tm->Width / 8u) - 1u) & 0xFFu) << 16);
-	hSyncStrtWid = ((tm->HSyncStart - 8u) & 0xFFFu) |
-	               (((tm->HSyncWidth / 8u) & 0x3Fu) << 16) |
-	               (tm->HSyncNeg ? R128_CRTC_H_SYNC_POL : 0u);
-	vTotalDisp = ((tm->VTotal - 1u) & 0x7FFu) |
-	             (((tm->Height - 1u) & 0x7FFu) << 16);
-	vSyncStrtWid = ((tm->VSyncStart - 1u) & 0x7FFu) |
-	               ((tm->VSyncWidth & 0x1Fu) << 16) |
-	               (tm->VSyncNeg ? R128_CRTC_V_SYNC_POL : 0u);
+			ppllCntl = bs->PpllCntl | R128_PPLL_RESET | R128_PPLL_ATOMIC_UPDATE_EN;
+			ppllCntl &= ~R128_PPLL_SLEEP;
+			R128WritePll(Ext, R128_PLL_PPLL_CNTL, ppllCntl);
 
-	crtcGen = pixWidthBits | R128_CRTC_EXT_DISP_EN | R128_CRTC_EN;
-	R128Write32(Ext, R128_CRTC_GEN_CNTL, crtcGen);
-	R128Write32(Ext, R128_CRTC_H_TOTAL_DISP, hTotalDisp);
-	R128Write32(Ext, R128_CRTC_H_SYNC_STRT_WID, hSyncStrtWid);
-	R128Write32(Ext, R128_CRTC_V_TOTAL_DISP, vTotalDisp);
-	R128Write32(Ext, R128_CRTC_V_SYNC_STRT_WID, vSyncStrtWid);
-	R128Write32(Ext, R128_CRTC_PITCH, tm->Width >> 3);
-	R128Write32(Ext, R128_CRTC_OFFSET, 0);
-	R128Write32(Ext, R128_CRTC_OFFSET_CNTL, 0x00010000u);
+			R128PllWaitUpdate(Ext);
+			R128WritePll(Ext, R128_PLL_PPLL_REF_DIV, bs->PpllRefDiv & ~R128_PPLL_ATOMIC_UPDATE_R);
+			R128PllLatchUpdate(Ext);
 
-	R128ProgramPll(Ext, tm->PixelClock10k);
-	R128ProgramDda(Ext, tm->PixelClock10k, bpp);
+			for (i = 0; i < 4u; i++) {
+				R128PllWaitUpdate(Ext);
+				R128WritePll(Ext, (UCHAR)(R128_PLL_PPLL_DIV_0 + i), bs->PpllDiv[i]);
+				R128PllLatchUpdate(Ext);
+			}
 
-	// Disable host-aperture byte swapping so VRAM holds native LE pixels for CRTC and 2D engine.
-	R128Write32(Ext, R128_CONFIG_CNTL, R128Read32(Ext, R128_CONFIG_CNTL) & ~0x0Fu);
-	R128Write32(Ext, R128_SURFACE_CNTL, 0);
+			R128PllWaitUpdate(Ext);
+			R128WritePll(Ext, R128_PLL_HTOTAL_CNTL, bs->HTotalCntl);
+			R128PllLatchUpdate(Ext);
 
-	dacCntl = R128Read32(Ext, R128_DAC_CNTL);
-	dacCntl = (dacCntl & ~(R128_DAC_PDWN | R128_DAC_BLANKING)) |
-	          R128_DAC_8BIT_EN | R128_DAC_MASK_ALL | R128_DAC_PALETTE2_SNOOP_EN;
-	R128Write32(Ext, R128_DAC_CNTL, dacCntl);
-	R128LoadGammaLut(Ext, bpp);
+			R128PllWaitUpdate(Ext);
+			R128Write32(Ext, R128_CLOCK_CNTL_INDEX, bs->ClockCntlIndex);
+			R128WritePll(Ext, R128_PLL_PPLL_CNTL,
+				bs->PpllCntl & ~(R128_PPLL_RESET | R128_PPLL_SLEEP |
+				                 R128_PPLL_ATOMIC_UPDATE_EN | R128_PPLL_VGA_ATOMIC_UPDATE_EN));
+			R128WritePll(Ext, R128_PLL_VCLK_ECP_CNTL, bs->VclkEcpCntl);
+			R128Write32(Ext, R128_CLOCK_CNTL_INDEX, bs->ClockCntlIndex);
+		}
 
-	crtcExt = (crtcExt & ~(R128_CRTC_DISPLAY_DIS | R128_CRTC_HSYNC_DIS | R128_CRTC_VSYNC_DIS)) |
-	          R128_VGA_ATI_LINEAR | R128_XCRT_CNT_EN | R128_CRTC_CRT_ON;
-	R128Write32(Ext, R128_CRTC_EXT_CNTL, crtcExt);
+		crtcGen = (bs->CrtcGenCntl & ~((7u << 8) | R128_CRTC_CUR_EN)) |
+		          pixWidthBits | R128_CRTC_EXT_DISP_EN | R128_CRTC_EN;
+		R128Write32(Ext, R128_CRTC_GEN_CNTL, crtcGen);
+		R128Write32(Ext, R128_CRTC_PITCH, tm->Width >> 3);
+		R128Write32(Ext, R128_CRTC_OFFSET, 0);
+		R128Write32(Ext, R128_CRTC_OFFSET_CNTL, bs->CrtcOffsetCntl & ~(1u << 15));
+
+		if ((bs->CrtcGenCntl & (7u << 8)) == pixWidthBits) {
+			R128Write32(Ext, R128_DDA_CONFIG, bs->DdaConfig);
+			R128Write32(Ext, R128_DDA_ON_OFF, bs->DdaOnOff);
+		} else {
+			R128ProgramDda(Ext, tm->PixelClock10k, bpp);
+		}
+
+		// Disable host-aperture byte swapping so VRAM holds native LE pixels for CRTC and 2D engine.
+		R128Write32(Ext, R128_CONFIG_CNTL, R128Read32(Ext, R128_CONFIG_CNTL) & ~0x0Fu);
+		R128Write32(Ext, R128_SURFACE_CNTL, 0);
+
+		dacCntl = R128Read32(Ext, R128_DAC_CNTL);
+		dacCntl = (dacCntl & ~(R128_DAC_PDWN | R128_DAC_BLANKING)) |
+		          R128_DAC_8BIT_EN | R128_DAC_MASK_ALL | R128_DAC_PALETTE2_SNOOP_EN;
+		R128Write32(Ext, R128_DAC_CNTL, dacCntl);
+		R128LoadGammaLut(Ext, bpp);
+
+		if (Ext->ModeWasSet) {
+			R128Write32(Ext, R128_CRTC_EXT_CNTL, bs->CrtcExtCntl);
+		}
+	} else {
+		crtcExt = R128Read32(Ext, R128_CRTC_EXT_CNTL);
+		R128Write32(Ext, R128_CRTC_EXT_CNTL, crtcExt | R128_CRTC_DISPLAY_DIS);
+
+		hTotalDisp = (((tm->HTotal / 8u) - 1u) & 0x1FFu) |
+		             ((((tm->Width / 8u) - 1u) & 0xFFu) << 16);
+		hSyncStrtWid = ((tm->HSyncStart - 8u) & 0xFFFu) |
+		               (((tm->HSyncWidth / 8u) & 0x3Fu) << 16) |
+		               (tm->HSyncNeg ? R128_CRTC_H_SYNC_POL : 0u);
+		vTotalDisp = ((tm->VTotal - 1u) & 0x7FFu) |
+		             (((tm->Height - 1u) & 0x7FFu) << 16);
+		vSyncStrtWid = ((tm->VSyncStart - 1u) & 0x7FFu) |
+		               ((tm->VSyncWidth & 0x1Fu) << 16) |
+		               (tm->VSyncNeg ? R128_CRTC_V_SYNC_POL : 0u);
+
+		crtcGen = pixWidthBits | R128_CRTC_EXT_DISP_EN | R128_CRTC_EN;
+		R128Write32(Ext, R128_CRTC_GEN_CNTL, crtcGen);
+		R128Write32(Ext, R128_CRTC_H_TOTAL_DISP, hTotalDisp);
+		R128Write32(Ext, R128_CRTC_H_SYNC_STRT_WID, hSyncStrtWid);
+		R128Write32(Ext, R128_CRTC_V_TOTAL_DISP, vTotalDisp);
+		R128Write32(Ext, R128_CRTC_V_SYNC_STRT_WID, vSyncStrtWid);
+		R128Write32(Ext, R128_CRTC_PITCH, tm->Width >> 3);
+		R128Write32(Ext, R128_CRTC_OFFSET, 0);
+		R128Write32(Ext, R128_CRTC_OFFSET_CNTL, 0x00010000u);
+
+		R128ProgramPll(Ext, tm->PixelClock10k);
+		R128ProgramDda(Ext, tm->PixelClock10k, bpp);
+
+		// Disable host-aperture byte swapping so VRAM holds native LE pixels for CRTC and 2D engine.
+		R128Write32(Ext, R128_CONFIG_CNTL, R128Read32(Ext, R128_CONFIG_CNTL) & ~0x0Fu);
+		R128Write32(Ext, R128_SURFACE_CNTL, 0);
+
+		dacCntl = R128Read32(Ext, R128_DAC_CNTL);
+		dacCntl = (dacCntl & ~(R128_DAC_PDWN | R128_DAC_BLANKING)) |
+		          R128_DAC_8BIT_EN | R128_DAC_MASK_ALL | R128_DAC_PALETTE2_SNOOP_EN;
+		R128Write32(Ext, R128_DAC_CNTL, dacCntl);
+		R128LoadGammaLut(Ext, bpp);
+
+		crtcExt = (crtcExt & ~(R128_CRTC_DISPLAY_DIS | R128_CRTC_HSYNC_DIS | R128_CRTC_VSYNC_DIS)) |
+		          R128_VGA_ATI_LINEAR | R128_XCRT_CNT_EN | R128_CRTC_CRT_ON;
+		R128Write32(Ext, R128_CRTC_EXT_CNTL, crtcExt);
+	}
 
 	R128Init2DEngine(Ext, tm->Width);
 
 	Ext->CurrentMode = ModeIndex;
 	Ext->ModeWasSet = TRUE;
-	R128Log("[r128mp] mode %lu set: %lux%lux%lu @ %luHz\n",
-		ModeIndex, tm->Width, tm->Height, bpp, tm->RefreshHz);
+	R128Log("[r128mp] mode %lu set: %lux%lux%lu @ %luHz (%s)\n",
+		ModeIndex, tm->Width, tm->Height, bpp, tm->RefreshHz,
+		keepBootTiming ? "of-timing" : "prog");
 	return STATUS_SUCCESS;
 }
 

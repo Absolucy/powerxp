@@ -75,8 +75,8 @@
 
 #define R128_DP_CNTL_BRES_SIGN              (1u << 8)
 #define R128_DP_CNTL_LINE_YMAJOR            (1u << 2)
-#define R128_DP_CNTL_LINE_XDIR              (1u << 15)
-#define R128_DP_CNTL_LINE_YDIR              (1u << 31)
+#define R128_DP_CNTL_LINE_XDIR              (1u << 31)
+#define R128_DP_CNTL_LINE_YDIR              (1u << 15)
 
 // Extra DP_GUI_MASTER_CNTL / pixel cache flags.
 #define R128_GMC_3D_FCN_EN                  (1u << 27)

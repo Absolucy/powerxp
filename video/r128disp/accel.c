@@ -1205,7 +1205,8 @@ R128HwLineClipped(
 {
 	PR128_PDEV ppdev = pDst->ppdev;
 	LONG dx, dy, adx, ady, large, small;
-	ULONG dirFlags, gmc, bresErr, bresInc, bresDec;
+	BOOL yMajor, bresSign;
+	ULONG dpCntl, gmc, bresErr, bresInc, bresDec;
 	RECTL surfRc;
 
 	if (!ppdev->bAccelFull) {
@@ -1236,9 +1237,14 @@ R128HwLineClipped(
 		color = 0xFFFFFFFFu;
 	}
 
-	dirFlags = ((dx >= 0) ? R128_DP_CNTL_LINE_XDIR : 0u) |
-	           ((dy >= 0) ? R128_DP_CNTL_LINE_YDIR : 0u) |
-	           ((adx < ady) ? R128_DP_CNTL_LINE_YMAJOR : 0u);
+	yMajor = (adx < ady);
+	// Match GDI's diamond rule tie-breaking (upper/left pel on exact half-step):
+	// BRES_SIGN=1 treats err==0 as negative (skip minor step), so set it when stepping down or right.
+	bresSign = yMajor ? (dx > 0) : (dy > 0);
+	dpCntl = ((dx >= 0) ? R128_DST_X_LEFT_TO_RIGHT : 0u) |
+	         ((dy >= 0) ? R128_DST_Y_TOP_TO_BOTTOM : 0u) |
+	         (yMajor ? R128_DP_CNTL_LINE_YMAJOR : 0u) |
+	         (bresSign ? R128_DP_CNTL_BRES_SIGN : 0u);
 	bresErr = (ULONG)(-large) & 0xFFFFFu;
 	bresInc = (ULONG)(2 * small) & 0xFFFFFu;
 	bresDec = (ULONG)(-2 * large) & 0xFFFFFu;
@@ -1270,7 +1276,7 @@ R128HwLineClipped(
 		R128RegWrite(ppdev, R128_SC_BOTTOM_RIGHT,
 			((ULONG)(sc.bottom - 1) << 16) | ((ULONG)(sc.right - 1) & 0x3FFFu));
 		R128RegWrite(ppdev, R128_DP_BRUSH_FRGD_CLR, color);
-		R128RegWrite(ppdev, R128_DP_CNTL_XDIR_YDIR_YMAJOR, dirFlags);
+		R128RegWrite(ppdev, R128_DP_CNTL, dpCntl);
 		R128RegWrite(ppdev, R128_DST_Y_X, ((ULONG)y1 << 16) | ((ULONG)x1 & 0x3FFFu));
 		R128RegWrite(ppdev, R128_DST_BRES_ERR, bresErr);
 		R128RegWrite(ppdev, R128_DST_BRES_INC, bresInc);
@@ -1303,7 +1309,7 @@ R128HwLineClipped(
 					R128RegWrite(ppdev, R128_DP_GUI_MASTER_CNTL, gmc);
 					R128RegWrite(ppdev, R128_DST_PITCH_OFFSET, pDst->ulPitchOffset);
 					R128RegWrite(ppdev, R128_DP_BRUSH_FRGD_CLR, color);
-					R128RegWrite(ppdev, R128_DP_CNTL_XDIR_YDIR_YMAJOR, dirFlags);
+					R128RegWrite(ppdev, R128_DP_CNTL, dpCntl);
 					setupDone = TRUE;
 				}
 				R128WaitFifo(ppdev, 7u);
