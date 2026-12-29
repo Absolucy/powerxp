@@ -15,10 +15,113 @@ index 4d4f79e1c8e9e5ec6c660c0ed70e41e2eb397a2d..3ecbe9cd344244c4ddd6f66cd167d1c9
  PLDR_MANIFEST_PROBER_ROUTINE LdrpManifestProberRoutine = NULL;
  
 diff --git a/base/ntdll/ldrinit.c b/base/ntdll/ldrinit.c
-index f4fc37c78959672281330ead1ef4b1e1d3ce3af8..461d50507a97480292ff4cbbd58ca48f23049a3b 100644
+index f4fc37c78959672281330ead1ef4b1e1d3ce3af8..713278b69bff429e6547729201bba7252c85dd5a 100644
 --- a/base/ntdll/ldrinit.c
 +++ b/base/ntdll/ldrinit.c
-@@ -3266,7 +3266,7 @@ Return Value:
+@@ -48,6 +48,11 @@ PVOID Wow64PrepareForException;
+ PVOID Wow64ApcRoutine;
+ INVERTED_FUNCTION_TABLE LdrpInvertedFunctionTable = {
+     0, MAXIMUM_INVERTED_FUNCTION_TABLE_SIZE, FALSE};
++#elif defined(_PPC_)
++extern ULONG UseWowPpc;
++typedef VOID (*tWOWPPCLdrpInitialize)(IN PCONTEXT Context);
++extern tWOWPPCLdrpInitialize WowPpcLdrpInitialize;
++extern NTSTATUS LdrpLoadWowPpc(VOID);
+ #endif
+ 
+ typedef NTSTATUS (*PCOR_VALIDATE_IMAGE)(PVOID *pImageBase, LPWSTR ImageName);
+@@ -372,6 +377,9 @@ Return Value:
+ #if defined(_WIN64)
+     PIMAGE_NT_HEADERS NtHeader;
+ #else
++#if defined(_PPC_)
++    PIMAGE_NT_HEADERS NtHeader;
++#endif
+     IMAGE_COR20_HEADER *Cor20Header;
+     ULONG Cor20HeaderSize;
+ #endif
+@@ -452,6 +460,12 @@ Return Value:
+             }
+         }
+ #else
++#if defined(_PPC_)
++        NtHeader = RtlImageNtHeader(Peb->ImageBaseAddress);
++        if (NtHeader && (NtHeader->FileHeader.Machine == IMAGE_FILE_MACHINE_I386)) {
++            UseWowPpc = TRUE;
++        }
++#endif
+         Cor20Header = RtlImageDirectoryEntryToData(Peb->ImageBaseAddress,
+                                                    TRUE,
+                                                    IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR,
+@@ -636,6 +650,13 @@ Return Value:
+                     (*Wow64LdrpInitialize)(Context);
+                     // This never returns.  It will destroy the process.
+                 }
++#elif defined(_PPC_)
++                if (UseWowPpc) {
++
++                    RtlLeaveCriticalSection(&LdrpLoaderLock);
++                    (*WowPpcLdrpInitialize)(Context);
++                    // This never returns.
++                }
+ #endif
+                 LdrpInitializeThread(Context);
+             }
+@@ -976,6 +997,8 @@ Return Value:
+     //
+ 
+     if (UseWOW64 == FALSE)
++#elif defined(_PPC_)
++    if (UseWowPpc == FALSE)
+ #endif
+     {
+         pAppCompatExeData = Peb->pShimData;
+@@ -1050,6 +1073,10 @@ Return Value:
+         //
+         ImageConfigData = NULL;
+     } else
++#elif defined(_PPC_)
++    if (UseWowPpc || UseCOR) {
++        ImageConfigData = NULL;
++    } else
+ #endif
+     {
+ 
+@@ -1316,6 +1343,16 @@ Return Value:
+                                           &HeapParameters
+                                         );
+     } else
++#elif defined(_PPC_)
++    if (UseWowPpc) {
++        Peb->ProcessHeap = RtlCreateHeap( ProcessHeapFlags,
++                                          NULL,
++                                          0,
++                                          0,
++                                          NULL,
++                                          &HeapParameters
++                                        );
++    } else
+ #endif
+     {
+ 
+@@ -1836,6 +1873,16 @@ Return Value:
+         (*Wow64LdrpInitialize)(Context);
+         // This never returns.  It will destroy the process.
+     }
++#elif defined(_PPC_)
++    if (UseWowPpc) {
++        st = LdrpLoadWowPpc();
++        if (!NT_SUCCESS(st)) {
++            return st;
++        }
++        RtlLeaveCriticalSection(&LdrpLoaderLock);
++        (*WowPpcLdrpInitialize)(Context);
++        // This never returns.
++    }
+ #endif
+ 
+     LDRP_CHECKPOINT();
+@@ -3266,7 +3313,7 @@ Return Value:
                      // Wasn't a match for some reason or another, goto next entry
                      //
                      TotalGooLength -= AppCompatEntry->dwEntryTotalSize;

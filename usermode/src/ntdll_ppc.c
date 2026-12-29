@@ -9,6 +9,77 @@
  * PowerPC user-mode support glue for real Windows XP SP1 ntdll.dll.
  */
 
+/*
+ * WOWPPC hooks for running 32-bit x86 Windows XP binaries via wowppc.dll.
+ */
+ULONG UseWowPpc = 0;
+PVOID WowPpcHandle = NULL;
+VOID (*WowPpcLdrpInitialize)(IN PCONTEXT Context) = NULL;
+BOOLEAN (*WowPpcPrepareForException)(IN PEXCEPTION_RECORD ExceptionRecord, IN PCONTEXT ContextRecord) = NULL;
+NTSTATUS (*WowPpcUserCallback)(IN ULONG ApiNumber, IN PVOID InputBuffer, IN ULONG InputLength) = NULL;
+
+NTSTATUS
+LdrpLoadWowPpc(
+	VOID
+	)
+{
+	static UNICODE_STRING WowPpcDllName = RTL_CONSTANT_STRING(L"wowppc.dll");
+	static const ANSI_STRING InitName = RTL_CONSTANT_STRING("WowPpcLdrpInitialize");
+	static const ANSI_STRING ExName = RTL_CONSTANT_STRING("WowPpcPrepareForException");
+	static const ANSI_STRING CbName = RTL_CONSTANT_STRING("WowPpcUserCallback");
+	NTSTATUS st;
+
+	st = LdrLoadDll(NULL, NULL, &WowPpcDllName, &WowPpcHandle);
+	if (!NT_SUCCESS(st)) {
+		DbgPrint("LDR: wowppc.dll not found. Status=%08lx\n", st);
+		return st;
+	}
+
+	st = LdrGetProcedureAddress(WowPpcHandle, (PANSI_STRING)&InitName, 0, (PVOID *)&WowPpcLdrpInitialize);
+	if (!NT_SUCCESS(st)) {
+		DbgPrint("LDR: WowPpcLdrpInitialize not found. Status=%08lx\n", st);
+		return st;
+	}
+
+	/* Optional until Stage 2 wires exception and GUI callback dispatch. */
+	LdrGetProcedureAddress(WowPpcHandle, (PANSI_STRING)&ExName, 0, (PVOID *)&WowPpcPrepareForException);
+	LdrGetProcedureAddress(WowPpcHandle, (PANSI_STRING)&CbName, 0, (PVOID *)&WowPpcUserCallback);
+
+	return STATUS_SUCCESS;
+}
+
+typedef NTSTATUS (*PUSER_CALLBACK_ROUTINE)(PVOID InputBuffer, ULONG InputLength);
+
+NTSTATUS
+LdrpWowPpcUserCallback(
+	IN ULONG ApiNumber,
+	IN PVOID InputBuffer,
+	IN ULONG InputLength
+	)
+{
+	PUSER_CALLBACK_ROUTINE *Table;
+
+	if (UseWowPpc && WowPpcUserCallback != NULL) {
+		return (*WowPpcUserCallback)(ApiNumber, InputBuffer, InputLength);
+	}
+	Table = (PUSER_CALLBACK_ROUTINE *)NtCurrentPeb()->KernelCallbackTable;
+	return (*Table[ApiNumber])(InputBuffer, InputLength);
+}
+
+BOOLEAN
+LdrpWowPpcDispatchException(
+	IN PEXCEPTION_RECORD ExceptionRecord,
+	IN PCONTEXT ContextRecord
+	)
+{
+	if (UseWowPpc && WowPpcPrepareForException != NULL) {
+		if ((*WowPpcPrepareForException)(ExceptionRecord, ContextRecord)) {
+			return TRUE;
+		}
+	}
+	return RtlDispatchException(ExceptionRecord, ContextRecord);
+}
+
 VOID
 LdrpRelocateStartContext(
 	IN PCONTEXT Context,

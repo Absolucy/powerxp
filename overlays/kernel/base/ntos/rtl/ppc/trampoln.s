@@ -32,6 +32,8 @@
                 .extern ..RtlDispatchException
                 .extern ..RtlRaiseException
                 .extern ..RtlRaiseStatus
+                .extern ..LdrpWowPpcUserCallback
+                .extern ..LdrpWowPpcDispatchException
                 .extern ZwCallbackReturn
                 .extern ZwContinue
                 .extern ZwRaiseException
@@ -286,19 +288,12 @@ UserCallbackDispatcherScopeTable:
 
         ALTERNATE_ENTRY(KiUserCallbackDispatcher)
 
-        lwz     r.6, TePeb(r.13)        // get address of PEB
         ori     r.31, r.toc, 0          // save our TOC value in r.31
 
-        lwz     r.5, CkApiNumber(r.1)   // get API number
-        lwz     r.6, PeKernelCallbackTable(r.6) // get address of callback table
-        lwz     r.3, CkBuffer(r.1)      // get input buffer address
-        slwi    r.5, r.5, 2             // compute offset to table entry
-        lwz     r.4, CkLength(r.1)      // get input buffer length
-        lwzx    r.5, r.5, r.6           // get descriptor for callback routine
-        lwz     r.0, 0 (r.5)            // get entry point address
-        mtlr    r.0                     //   into link register
-        lwz     r.toc, 4 (r.5)          // get callee's TOC pointer
-        blrl                            // call specified function
+        lwz     r.3, CkApiNumber(r.1)   // get API number
+        lwz     r.4, CkBuffer(r.1)      // get input buffer address
+        lwz     r.5, CkLength(r.1)      // get input buffer length
+        bl      ..LdrpWowPpcUserCallback
 
 //
 // If a return from the callback function occurs, then the output buffer
@@ -513,7 +508,7 @@ EDFrameLength:
 
         ALTERNATE_ENTRY(KiUserExceptionDispatcher)
 
-        bl      ..RtlDispatchException         // attempt to dispatch the exception
+        bl      ..LdrpWowPpcDispatchException  // attempt to dispatch the exception
 
 //
 // If the return status is TRUE, then the exception was handled and execution

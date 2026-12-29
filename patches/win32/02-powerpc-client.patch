@@ -103,7 +103,7 @@ index 8ccf4c262247e7c40d6c58280b4ce8066314c6ca..2fe0849feb2b557e3a414ceb1bf63626
  
  HANDLE
 diff --git a/base/win32/client/process.c b/base/win32/client/process.c
-index ef3495f5f3ae4b3a708c7a57414b5d6727ed8d4f..0b8292f704f10c37c96982eeb09d83ba54782ab9 100644
+index ef3495f5f3ae4b3a708c7a57414b5d6727ed8d4f..9ce49021e218d08059e3a149c1fd9b7d73dd639a 100644
 --- a/base/win32/client/process.c
 +++ b/base/win32/client/process.c
 @@ -2376,7 +2376,7 @@ Return Value:
@@ -115,6 +115,28 @@ index ef3495f5f3ae4b3a708c7a57414b5d6727ed8d4f..0b8292f704f10c37c96982eeb09d83ba
          Ansi.MaximumLength = Ansi.Length + 1;
          MemoryInformation.RegionSize = Ansi.MaximumLength * sizeof(WCHAR);
          Unicode.Buffer = NULL;
+@@ -3360,7 +3360,7 @@ RetrySepWow:
+ 
+         if ((ImageInformation.Machine < USER_SHARED_DATA->ImageNumberLow) ||
+             (ImageInformation.Machine > USER_SHARED_DATA->ImageNumberHigh)) {
+-#if defined(_WIN64) || defined(BUILD_WOW6432)
++#if defined(_WIN64) || defined(BUILD_WOW6432) || defined(_PPC_)
+             if (ImageInformation.Machine == IMAGE_FILE_MACHINE_I386) {
+                // Fall through since this is a valid machine type.
+                 }
+@@ -3698,6 +3698,12 @@ RetrySepWow:
+             &SxsWin32AssemblyDirectoryBuffer,
+             &a->Sxs
+             );
++#if defined(_PPC_)
++        if (ImageInformation.Machine == IMAGE_FILE_MACHINE_I386) {
++            RtlZeroMemory(&a->Sxs, sizeof(a->Sxs));
++            Status = STATUS_SUCCESS;
++        }
++#endif
+ #if DBG
+         // verify the buffer size calculation
+         for (sxsi = 0 ; sxsi != RTL_NUMBER_OF(SxsStringBuffers) ; ++sxsi)
 @@ -4008,6 +4008,10 @@ RaiseInvalidWin32Error:
              a->ProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;
              break;

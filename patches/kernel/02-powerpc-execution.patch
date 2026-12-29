@@ -25,10 +25,10 @@ index a61cd24c0e30f24145c7360b83992da7f1fa0a52..e82a85fad921d82a2afef2b224819283
  __inline
  VOID
 diff --git a/base/ntos/init/init.c b/base/ntos/init/init.c
-index 6ab94e1dfdc741a44dcace32c94307de7444cb90..ff6744e2b6e7d9e01caf3e496282b36126704d99 100644
+index 6ab94e1dfdc741a44dcace32c94307de7444cb90..e4fe29339b0a4fab7c0093a02fee7e2578ec6274 100644
 --- a/base/ntos/init/init.c
 +++ b/base/ntos/init/init.c
-@@ -1363,6 +1363,11 @@ Return Value:
+@@ -1363,6 +1363,24 @@ Return Value:
          SharedUserData->ImageNumberLow = IMAGE_FILE_MACHINE_IA64;
          SharedUserData->ImageNumberHigh = IMAGE_FILE_MACHINE_IA64;
  
@@ -36,6 +36,19 @@ index 6ab94e1dfdc741a44dcace32c94307de7444cb90..ff6744e2b6e7d9e01caf3e496282b361
 +
 +        SharedUserData->ImageNumberLow = IMAGE_FILE_MACHINE_POWERPC;
 +        SharedUserData->ImageNumberHigh = IMAGE_FILE_MACHINE_POWERPC;
++        {
++            /*
++             * x86 KiIntSystemCall gate at 0x7FFE0300 for WOWPPC:
++             *   [0x7FFE0300] = 0x7FFE0304
++             *   0x7FFE0304: lea edx, [esp+8]; int 0x2e; ret
++             */
++            PUCHAR Gate = (PUCHAR)SharedUserData + 0x300;
++            static const UCHAR Stub[8] = {
++                0x8D, 0x54, 0x24, 0x08, 0xCD, 0x2E, 0xC3, 0x90
++            };
++            *(PULONG)Gate = 0x7FFE0304UL;
++            RtlCopyMemory(Gate + 4, Stub, sizeof(Stub));
++        }
 +
  #else
  
