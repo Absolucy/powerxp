@@ -46,11 +46,13 @@ R128Ensure3dSetup(
 	if (ppdev->b3dSetupDone) {
 		return;
 	}
-	R128CceWait(ppdev, 12u);
+	R128CceWait(ppdev, 16u);
 	R128CceEmitReg(ppdev, R128_SCALE_3D_CNTL,
+		R128_SCALE_DITHER_TABLE |
+		R128_TEX_CACHE_SIZE_FULL |
+		R128_DITHER_INIT_RESET |
 		R128_SCALE_3D_TEXMAP_SHADE |
 		R128_SCALE_PIX_REPLICATE |
-		R128_TEX_CACHE_SPLIT |
 		R128_TEX_MAP_ALPHA_IN_TEXTURE |
 		R128_TEX_CACHE_LINE_SIZE_4QW);
 	R128CceEmitReg(ppdev, R128_SETUP_CNTL,
@@ -74,6 +76,8 @@ R128Ensure3dSetup(
 		R128_FPU_ROUND_TRUNCATE |
 		R128_WM_SEL_8DW);
 	R128CceEmitReg(ppdev, R128_WINDOW_XY_OFFSET, 0u);
+	R128CceEmitReg(ppdev, R128_Z_STEN_CNTL_C, 0u);
+	R128CceEmitReg(ppdev, R128_TEX_CNTL_C, 0u);
 	R128CceEmitReg(ppdev, R128_PLANE_3D_MASK_C, 0xFFFFFFFFu);
 	R128CceEmitReg(ppdev, R128_CONSTANT_COLOR_C, 0xFF000000u);
 	ppdev->b3dSetupDone = TRUE;
@@ -121,6 +125,7 @@ R128Finish3dOp(
 	}
 	R128CcePadEven(ppdev);
 	ppdev->bHwBusy = TRUE;
+	ppdev->ul3dStateGen++;
 }
 
 static VOID
@@ -666,12 +671,13 @@ R128Hw3dStretchBlt(
 
 	R128Ensure3dSetup(ppdev);
 
-	R128CceWait(ppdev, 6u);
+	R128CceWait(ppdev, 8u);
 	R128CceEmitReg(ppdev, R128_MISC_3D_STATE_CNTL_REG,
 		R128_MISC_SCALE_3D_TEXMAP_SHADE | R128_MISC_SCALE_PIX_REPLICATE);
+	R128CceEmitReg(ppdev, R128_PC_GUI_CTLSTAT, R128_PC_RI_GUI | R128_PC_FLUSH_GUI);
+	R128CceEmitReg(ppdev, R128_TEX_CNTL_C, R128_TEXMAP_ENABLE);
 	R128CceEmitReg(ppdev, R128_TEX_CNTL_C,
 		R128_TEXMAP_ENABLE | R128_TEX_CACHE_FLUSH);
-	R128CceEmitReg(ppdev, R128_PC_GUI_CTLSTAT, R128_PC_FLUSH_GUI);
 
 	R128BindPrimaryTex(ppdev, &tb, bBilinear,
 		R128_COMB_COPY | R128_COLOR_FACTOR_TEX | R128_COMB_ALPHA_DIS);
@@ -743,7 +749,7 @@ R128Hw3dAlphaBlend(
 
 	R128Ensure3dSetup(ppdev);
 
-	R128CceWait(ppdev, 8u);
+	R128CceWait(ppdev, 10u);
 	R128CceEmitReg(ppdev, R128_CONSTANT_COLOR_C, (sca << 24) | 0x00FFFFFFu);
 	R128CceEmitReg(ppdev, R128_MISC_3D_STATE_CNTL_REG,
 		R128_MISC_SCALE_3D_TEXMAP_SHADE |
@@ -751,9 +757,11 @@ R128Hw3dAlphaBlend(
 		R128_ALPHA_COMB_ADD_CLAMP |
 		(sblend << R128_ALPHA_BLEND_SRC_SHIFT) |
 		(dblend << R128_ALPHA_BLEND_DST_SHIFT));
+	R128CceEmitReg(ppdev, R128_PC_GUI_CTLSTAT, R128_PC_RI_GUI | R128_PC_FLUSH_GUI);
+	R128CceEmitReg(ppdev, R128_TEX_CNTL_C,
+		R128_TEXMAP_ENABLE | R128_ALPHA_ENABLE);
 	R128CceEmitReg(ppdev, R128_TEX_CNTL_C,
 		R128_TEXMAP_ENABLE | R128_ALPHA_ENABLE | R128_TEX_CACHE_FLUSH);
-	R128CceEmitReg(ppdev, R128_PC_GUI_CTLSTAT, R128_PC_FLUSH_GUI);
 
 	R128BindPrimaryTex(ppdev, &tb, bBilinear, combineCntl);
 

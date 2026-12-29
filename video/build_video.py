@@ -89,6 +89,7 @@ R128DISP_SRCS = [
 	VIDEO_DIR / "r128disp/accel.c",
 	VIDEO_DIR / "r128disp/accel3d.c",
 	VIDEO_DIR / "r128disp/ddraw.c",
+	VIDEO_DIR / "r128disp/d3d.c",
 	VIDEO_DIR / "r128disp/pointer.c",
 ]
 
@@ -171,12 +172,16 @@ def write_ninja(build_display_dlls: bool, build_test_exe: bool, gamma_h: Path, u
 		f"-I{VIDEO_DIR / 'r128disp'}",
 		f"-I{gamma_h.parent}",
 		f"-I{R128DRV_SRC}",
-	] + inc_flags
+	] + inc_flags + [
+		f"-I{XP_ROOT / 'public/oak/inc'}",
+		f"-I{XP_ROOT / 'public/ddk/inc'}",
+		f"-I{XP_ROOT / 'public/sdk/inc'}",
+	]
 
 	macfb_cflags = COMMON_C_FLAGS + ["-D_NTDRIVER_=1"] + inc_flags
 	r128mp_cflags = COMMON_C_FLAGS + ["-D_NTDRIVER_=1"] + r128mp_inc_flags
 	fb_cflags = COMMON_C_FLAGS + ["-D_NTDRIVER_=1"] + inc_flags
-	r128disp_cflags = COMMON_C_FLAGS + ["-D_NTDRIVER_=1"] + r128disp_inc_flags
+	r128disp_cflags = COMMON_C_FLAGS + ["-D_NTDRIVER_=1", "-DDIRECT3D_VERSION=0x0800"] + r128disp_inc_flags
 
 	sys_link = [
 		"/machine:ppc",

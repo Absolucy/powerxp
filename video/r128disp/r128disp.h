@@ -7,11 +7,14 @@
 #include <windef.h>
 #include <winerror.h>
 #include <wingdi.h>
+#include <d3d8types.h>
+#include <d3d8caps.h>
 #include <winddi.h>
 #include <devioctl.h>
 #include <ntddvdeo.h>
 #include <ddrawint.h>
 #include <dmemmgr.h>
+#include <d3dnthal.h>
 #include "r128_xp_regs.h"
 
 #define R128_ALLOC_TAG          '821R'
@@ -99,12 +102,15 @@ typedef struct _R128_DD_LOCK {
 	FLATPTR           fpProcess;
 	ULONG             ulVramOffset;
 	ULONG             ulPitchPixels;
+	ULONG             ulBypp;
 	LONG              lDelta;
 	ULONG             cx;
 	ULONG             cy;
 	RECTL             rcLocked;
 	BOOL              bReadOnly;
 } R128_DD_LOCK, *PR128_DD_LOCK;
+
+typedef struct _R128_D3D_SURF_TABLE R128_D3D_SURF_TABLE, *PR128_D3D_SURF_TABLE;
 
 struct _R128_PDEV {
 	HANDLE    hDriver;
@@ -139,6 +145,8 @@ struct _R128_PDEV {
 	BOOL      bHwBusy;
 	BOOL      bCceOdd;
 	BOOL      b3dSetupDone;
+	BOOL      bTexCacheDirty;
+	ULONG     ul3dStateGen;  // incremented whenever 2D/GDI/CCE2D alters GPU state
 	ULONG     ulFifoSlots;
 	ULONG     ulDstDataType; // R128_GMC_DST_32BPP, _16BPP, or _8BPP_CI
 	ULONG     ulColorMask;   // 0x00FFFFFF / 0x0000FFFF / 0x000000FF
@@ -158,6 +166,11 @@ struct _R128_PDEV {
 	BOOL            bFlipPending;
 	BOOL            bVBlankWorks;
 	R128_DD_LOCK    aDdLocks[R128_MAX_DD_LOCKS];
+
+	// Direct3D 8.1 HAL state.
+	PFND3DNTPARSEUNKNOWNCOMMAND pfnParseUnknownCommand;
+	PR128_D3D_SURF_TABLE        pD3dSurfTables;
+	DWORD                       dwDxVersion;
 
 	// Dedicated power-of-two VRAM texture scratch buffer for 3D AlphaBlend / StretchBlt.
 	ULONG     ulTexScratchOffset;
@@ -224,8 +237,17 @@ VOID R128CceEmitReg(PR128_PDEV ppdev, ULONG Reg, ULONG Value);
 VOID R128CcePadEven(PR128_PDEV ppdev);
 VOID R128WaitIdle(PR128_PDEV ppdev);
 VOID R128FlushPixelCache(PR128_PDEV ppdev);
+VOID R128FlushVramWrites(PR128_PDEV ppdev);
 VOID R128HwInit(PR128_PDEV ppdev);
 
+VOID R128UploadBytesRaw(
+	PR128_PDEV ppdev, ULONG vramOffset, LONG vramStride, ULONG bypp,
+	ULONG surfW, ULONG surfH, const RECTL *rc,
+	const BYTE *srcBase, LONG srcStride, LONG srcOriginX, LONG srcOriginY);
+VOID R128ReadbackBytesRaw(
+	PR128_PDEV ppdev, ULONG vramOffset, LONG vramStride, ULONG bypp,
+	ULONG surfW, ULONG surfH, const RECTL *rc,
+	BYTE *dstBase, LONG dstStride, LONG dstOriginX, LONG dstOriginY);
 VOID R128UploadRectRaw(
 	PR128_SURF pSurf, const RECTL *rc, const BYTE *srcBase, LONG srcStride,
 	LONG srcOriginX, LONG srcOriginY);
@@ -236,6 +258,9 @@ VOID R128ReadbackRectRaw(
 	PR128_SURF pSurf, const RECTL *rc, BYTE *dstBase, LONG dstStride,
 	LONG dstOriginX, LONG dstOriginY);
 
+VOID R128HwSolidFillFormat(
+	PR128_PDEV ppdev, ULONG vramOffset, ULONG pitchPixels, ULONG dstDataType,
+	const RECTL *prcl, ULONG fillValue, ULONG writeMask);
 VOID R128HwSolidFillRopClipped(
 	PR128_SURF pDst, CLIPOBJ *pco, const RECTL *prcl, ULONG color, ULONG rop3);
 VOID R128HwSolidFillRect(PR128_SURF pDst, const RECTL *prcl, ULONG color);
@@ -277,6 +302,13 @@ BOOL APIENTRY DrvEnableDirectDraw(
 	DHPDEV dhpdev, DD_CALLBACKS *pCallBacks,
 	DD_SURFACECALLBACKS *pSurfaceCallBacks, DD_PALETTECALLBACKS *pPaletteCallBacks);
 VOID APIENTRY DrvDisableDirectDraw(DHPDEV dhpdev);
+
+// Direct3D 8.1 HAL (d3d.c).
+VOID R128D3dFillHalInfo(PR128_PDEV ppdev, DD_HALINFO *pHalInfo);
+BOOL R128D3dGetDriverInfo(PR128_PDEV ppdev, PDD_GETDRIVERINFODATA lpInfo);
+VOID R128D3dDisable(PR128_PDEV ppdev);
+DWORD APIENTRY R128DdCreateSurfaceEx(PDD_CREATESURFACEEXDATA lpCreateEx);
+DWORD APIENTRY R128DdDestroyDDLocal(PDD_DESTROYDDLOCALDATA lpDestroyDD);
 
 // GDI drawing hooks (draw.c).
 BOOL APIENTRY DrvRealizeBrush(

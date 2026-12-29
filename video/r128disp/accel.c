@@ -154,6 +154,19 @@ R128FlushPixelCache(
 }
 
 VOID
+R128FlushVramWrites(
+	PR128_PDEV ppdev
+	)
+{
+	// On PPC 750/7400, VRAM is mapped MmWriteCombined (WIMG=0100, unguarded): eieio does not
+	// drain unguarded store-gathering buffers, so issue sync + a PCI read to flush Uni-North.
+	__asm__ __volatile__("sync" ::: "memory");
+	if (ppdev != NULL && ppdev->pvMmio != NULL) {
+		(VOID)R128MmioRead32(ppdev, R128_GUI_STAT);
+	}
+}
+
+VOID
 R128WaitIdle(
 	PR128_PDEV ppdev
 	)
@@ -217,14 +230,19 @@ R128HwInit(
 	if (ppdev->bCce3d) {
 		R128CcePadEven(ppdev);
 	}
+	ppdev->b3dSetupDone = FALSE;
+	ppdev->ul3dStateGen++;
 	ppdev->bHwBusy = TRUE;
 	R128WaitIdle(ppdev);
 }
 
-// Fast CPU -> VRAM upload of a clamped rectangle (write-combined 32-byte burst friendly).
+// Fast CPU -> VRAM upload of a clamped rectangle for any surface byte depth (1, 2, or 4 bypp).
 static VOID
-R128UploadRectNoSync(
-	PR128_SURF   pSurf,
+R128UploadBytesNoSync(
+	PR128_PDEV   ppdev,
+	ULONG        vramOffset,
+	LONG         dstStride,
+	ULONG        bypp,
 	const RECTL *rc,
 	const BYTE  *srcBase,
 	LONG         srcStride,
@@ -232,15 +250,13 @@ R128UploadRectNoSync(
 	LONG         srcOriginY
 	)
 {
-	PR128_PDEV ppdev = pSurf->ppdev;
 	LONG y, h, w;
-	LONG dstStride = pSurf->lDelta;
-	PBYTE vramBase = ppdev->pvVram + pSurf->ulVramOffset;
+	PBYTE vramBase = ppdev->pvVram + vramOffset;
 
 	w = rc->right - rc->left;
 	h = rc->bottom - rc->top;
 
-	if (ppdev->ulBitCount == 32u) {
+	if (bypp == 4u) {
 		ULONG dstRowOff = (ULONG)rc->top * (ULONG)dstStride + (ULONG)rc->left * 4u;
 		const BYTE *srcRow = srcBase + (rc->top - srcOriginY) * srcStride + (rc->left - srcOriginX) * 4;
 		if (ppdev->bBusLittleEndian) {
@@ -302,7 +318,7 @@ R128UploadRectNoSync(
 				srcRow += srcStride;
 			}
 		}
-	} else if (ppdev->ulBitCount == 16u) {
+	} else if (bypp == 2u) {
 		ULONG dstRowOff = (ULONG)rc->top * (ULONG)dstStride + (ULONG)rc->left * 2u;
 		const BYTE *srcRow = srcBase + (rc->top - srcOriginY) * srcStride + (rc->left - srcOriginX) * 2;
 		if (ppdev->bBusLittleEndian) {
@@ -384,6 +400,56 @@ R128UploadRectNoSync(
 	}
 }
 
+static VOID
+R128UploadRectNoSync(
+	PR128_SURF   pSurf,
+	const RECTL *rc,
+	const BYTE  *srcBase,
+	LONG         srcStride,
+	LONG         srcOriginX,
+	LONG         srcOriginY
+	)
+{
+	R128UploadBytesNoSync(
+		pSurf->ppdev, pSurf->ulVramOffset, pSurf->lDelta, pSurf->ppdev->ulBypp,
+		rc, srcBase, srcStride, srcOriginX, srcOriginY);
+}
+
+VOID
+R128UploadBytesRaw(
+	PR128_PDEV   ppdev,
+	ULONG        vramOffset,
+	LONG         vramStride,
+	ULONG        bypp,
+	ULONG        surfW,
+	ULONG        surfH,
+	const RECTL *rc,
+	const BYTE  *srcBase,
+	LONG         srcStride,
+	LONG         srcOriginX,
+	LONG         srcOriginY
+	)
+{
+	RECTL clamped;
+
+	if (ppdev == NULL || ppdev->pvVram == NULL || rc == NULL || srcBase == NULL) {
+		return;
+	}
+	clamped = *rc;
+	if (clamped.left < 0) clamped.left = 0;
+	if (clamped.top < 0) clamped.top = 0;
+	if (clamped.right > (LONG)surfW) clamped.right = (LONG)surfW;
+	if (clamped.bottom > (LONG)surfH) clamped.bottom = (LONG)surfH;
+	if (clamped.left >= clamped.right || clamped.top >= clamped.bottom) {
+		return;
+	}
+	if (ppdev->bHwBusy) {
+		R128WaitIdle(ppdev);
+	}
+	R128UploadBytesNoSync(ppdev, vramOffset, vramStride, bypp, &clamped, srcBase, srcStride, srcOriginX, srcOriginY);
+	R128FlushVramWrites(ppdev);
+}
+
 VOID
 R128UploadRectRaw(
 	PR128_SURF   pSurf,
@@ -408,7 +474,7 @@ R128UploadRectRaw(
 		R128WaitIdle(ppdev);
 	}
 	R128UploadRectNoSync(pSurf, &clamped, srcBase, srcStride, srcOriginX, srcOriginY);
-	__asm__ __volatile__("eieio" ::: "memory");
+	R128FlushVramWrites(ppdev);
 }
 
 typedef struct _R128_CLIP_ENUM {
@@ -442,14 +508,14 @@ R128UploadRectClipped(
 	}
 	if (pco == NULL || pco->iDComplexity == DC_TRIVIAL) {
 		R128UploadRectNoSync(pSurf, &rc, srcBase, srcStride, srcOriginX, srcOriginY);
-		__asm__ __volatile__("eieio" ::: "memory");
+		R128FlushVramWrites(ppdev);
 		return;
 	}
 	if (pco->iDComplexity == DC_RECT) {
 		RECTL clipped;
 		if (R128IntersectRect(&rc, &pco->rclBounds, &clipped)) {
 			R128UploadRectNoSync(pSurf, &clipped, srcBase, srcStride, srcOriginX, srcOriginY);
-			__asm__ __volatile__("eieio" ::: "memory");
+			R128FlushVramWrites(ppdev);
 		}
 		return;
 	}
@@ -467,14 +533,19 @@ R128UploadRectClipped(
 				}
 			}
 		} while (more);
-		__asm__ __volatile__("eieio" ::: "memory");
+		R128FlushVramWrites(ppdev);
 	}
 }
 
-// Un-munged VRAM -> CPU readback of a clamped rectangle.
+// Un-munged VRAM -> CPU readback of a clamped rectangle for any surface byte depth (1, 2, or 4 bypp).
 VOID
-R128ReadbackRectRaw(
-	PR128_SURF   pSurf,
+R128ReadbackBytesRaw(
+	PR128_PDEV   ppdev,
+	ULONG        vramOffset,
+	LONG         srcStride,
+	ULONG        bypp,
+	ULONG        surfW,
+	ULONG        surfH,
 	const RECTL *rc,
 	BYTE        *dstBase,
 	LONG         dstStride,
@@ -482,17 +553,19 @@ R128ReadbackRectRaw(
 	LONG         dstOriginY
 	)
 {
-	PR128_PDEV ppdev;
 	RECTL clamped;
 	LONG y, h, w;
-	LONG srcStride;
 	PBYTE vramBase;
 
-	if (pSurf == NULL || !pSurf->bInVram || rc == NULL || dstBase == NULL) {
+	if (ppdev == NULL || ppdev->pvVram == NULL || rc == NULL || dstBase == NULL) {
 		return;
 	}
-	ppdev = pSurf->ppdev;
-	if (ppdev->pvVram == NULL || !R128ClampToSurf(pSurf, rc, &clamped)) {
+	clamped = *rc;
+	if (clamped.left < 0) clamped.left = 0;
+	if (clamped.top < 0) clamped.top = 0;
+	if (clamped.right > (LONG)surfW) clamped.right = (LONG)surfW;
+	if (clamped.bottom > (LONG)surfH) clamped.bottom = (LONG)surfH;
+	if (clamped.left >= clamped.right || clamped.top >= clamped.bottom) {
 		return;
 	}
 	if (ppdev->bHwBusy) {
@@ -501,10 +574,9 @@ R128ReadbackRectRaw(
 
 	w = clamped.right - clamped.left;
 	h = clamped.bottom - clamped.top;
-	srcStride = pSurf->lDelta;
-	vramBase = ppdev->pvVram + pSurf->ulVramOffset;
+	vramBase = ppdev->pvVram + vramOffset;
 
-	if (ppdev->ulBitCount == 32u) {
+	if (bypp == 4u) {
 		ULONG srcRowOff = (ULONG)clamped.top * (ULONG)srcStride + (ULONG)clamped.left * 4u;
 		BYTE *dstRow = dstBase + (clamped.top - dstOriginY) * dstStride + (clamped.left - dstOriginX) * 4;
 		if (ppdev->bBusLittleEndian) {
@@ -549,7 +621,7 @@ R128ReadbackRectRaw(
 				dstRow += dstStride;
 			}
 		}
-	} else if (ppdev->ulBitCount == 16u) {
+	} else if (bypp == 2u) {
 		ULONG srcRowOff = (ULONG)clamped.top * (ULONG)srcStride + (ULONG)clamped.left * 2u;
 		BYTE *dstRow = dstBase + (clamped.top - dstOriginY) * dstStride + (clamped.left - dstOriginX) * 2;
 		if (ppdev->bBusLittleEndian) {
@@ -637,6 +709,24 @@ R128ReadbackRectRaw(
 	__asm__ __volatile__("sync" ::: "memory");
 }
 
+VOID
+R128ReadbackRectRaw(
+	PR128_SURF   pSurf,
+	const RECTL *rc,
+	BYTE        *dstBase,
+	LONG         dstStride,
+	LONG         dstOriginX,
+	LONG         dstOriginY
+	)
+{
+	if (pSurf == NULL || !pSurf->bInVram) {
+		return;
+	}
+	R128ReadbackBytesRaw(
+		pSurf->ppdev, pSurf->ulVramOffset, pSurf->lDelta, pSurf->ppdev->ulBypp,
+		pSurf->cx, pSurf->cy, rc, dstBase, dstStride, dstOriginX, dstOriginY);
+}
+
 static VOID
 R128EmitRect(
 	PR128_PDEV   ppdev,
@@ -658,12 +748,59 @@ R128Finish2dOp(
 	)
 {
 	PR128_PDEV ppdev = pDst->ppdev;
+	ppdev->ul3dStateGen++;
 	// Only flush pixel cache immediately for the visible framebuffer so CRTC scanout stays coherent.
 	if (pDst->bPrimary) {
 		R128FlushPixelCache(ppdev);
 	} else if (ppdev->bCce3d) {
 		R128CcePadEven(ppdev);
 	}
+}
+
+// Fast 2D solid fill for arbitrary destination format & write mask (used by D3D8 Clear for color/Z/stencil).
+VOID
+R128HwSolidFillFormat(
+	PR128_PDEV   ppdev,
+	ULONG        vramOffset,
+	ULONG        pitchPixels,
+	ULONG        dstDataType,
+	const RECTL *prcl,
+	ULONG        fillValue,
+	ULONG        writeMask
+	)
+{
+	ULONG w, h, gmc;
+
+	if (ppdev == NULL || prcl == NULL || prcl->left >= prcl->right || prcl->top >= prcl->bottom) {
+		return;
+	}
+	w = (ULONG)(prcl->right - prcl->left);
+	h = (ULONG)(prcl->bottom - prcl->top);
+	gmc = R128_GMC_DST_PITCH_OFFSET_CNTL |
+	      R128_GMC_BRUSH_SOLID_COLOR |
+	      dstDataType |
+	      R128_GMC_ROP3_PATCOPY |
+	      R128_GMC_CLR_CMP_CNTL_DIS |
+	      R128_GMC_AUX_CLIP_DIS;
+	if (writeMask == 0xFFFFFFFFu) {
+		gmc |= R128_GMC_WR_MSK_DIS;
+	}
+
+	R128WaitFifo(ppdev, 9u);
+	R128RegWrite(ppdev, R128_DP_GUI_MASTER_CNTL, gmc);
+	R128RegWrite(ppdev, R128_DST_PITCH_OFFSET, R128_PACK_PITCH_OFFSET(vramOffset, pitchPixels));
+	R128RegWrite(ppdev, R128_DP_WRITE_MASK, writeMask);
+	R128RegWrite(ppdev, R128_DP_BRUSH_FRGD_CLR, fillValue);
+	R128RegWrite(ppdev, R128_DP_CNTL, R128_DST_X_LEFT_TO_RIGHT | R128_DST_Y_TOP_TO_BOTTOM);
+	R128RegWrite(ppdev, R128_DST_Y_X, ((ULONG)prcl->top << 16) | ((ULONG)prcl->left & 0x3FFFu));
+	R128RegWrite(ppdev, R128_DST_HEIGHT_WIDTH, (h << 16) | (w & 0x3FFFu));
+	if (writeMask != 0xFFFFFFFFu) {
+		R128RegWrite(ppdev, R128_DP_WRITE_MASK, 0xFFFFFFFFu);
+	}
+	// Always flush pixel cache after 2D color/Z clears so subsequent 3D reads see the cleared values.
+	R128FlushPixelCache(ppdev);
+	ppdev->bHwBusy = TRUE;
+	ppdev->ul3dStateGen++;
 }
 
 VOID

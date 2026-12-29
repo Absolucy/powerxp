@@ -325,6 +325,7 @@ def populate_windows_tree(
 		if profile == "gui":
 			for name in (
 				"win32k.sys", "framebuf.dll", "r128disp.dll", "dciman32.dll", "ddraw.dll",
+				"d3d8thk.dll", "d3d8.dll",
 				"gdi32.dll", "user32.dll", "winsrv.dll", "kbdus.dll",
 				"msvcrt.dll", "msimg32.dll", "comctl32.dll", "comdlg32.dll", "shlwapi.dll",
 				"rpcrt4.dll", "ole32.dll", "oleaut32.dll", "uxtheme.dll", "sxs.dll",
@@ -343,7 +344,7 @@ def populate_windows_tree(
 				"timedate.cpl", "main.cpl", "access.cpl", "intl.cpl",
 				"sysdm.cpl", "mmsys.cpl", "desk.cpl", "powercfg.cpl",
 				"cmd.exe", "calc.exe", "notepad.exe", "wordpad.exe", "mspaint.exe",
-				"taskmgr.exe", "regedit.exe", "sndtest.exe", "r128test.exe", "ddtest.exe",
+				"taskmgr.exe", "regedit.exe", "sndtest.exe", "r128test.exe", "ddtest.exe", "d3d8test.exe",
 				"sol.exe", "freecell.exe", "winmine.exe", "winver.exe", "charmap.exe",
 				"sndvol32.exe", "mplay32.exe", "rundll32.exe", "control.exe",
 				"winlogon.exe", "xpgui_demo.exe", "explorer.exe",

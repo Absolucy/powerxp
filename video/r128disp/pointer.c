@@ -22,7 +22,7 @@ static VOID R128WriteCursorVram(PR128_PDEV ppdev, const BYTE *src) {
             __asm__ __volatile__("stwbrx %0, 0, %1" : : "r"(w), "r"(a));
         }
     }
-    __asm__ __volatile__("eieio" ::: "memory");
+    R128FlushVramWrites(ppdev);
 }
 
 static VOID R128SetCursorEnable(PR128_PDEV ppdev, BOOL enable) {

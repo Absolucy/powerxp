@@ -5,9 +5,9 @@
 
 #include "r128disp.h"
 
-// GUID for DdGetDriverInfo NT callbacks (avoid needing an extra GUID link library).
+// GUID for DdGetDriverInfo NT callbacks (matches ddrawint.h GUID_NTCallbacks).
 static const GUID s_GuidNtCallbacks = {
-	0x6FE9ECDEu, 0xDF89u, 0x11D1u, { 0x9Du, 0xB0u, 0x00u, 0x60u, 0x08u, 0x07u, 0x2Eu, 0x05u }
+	0x6FE9ECDEu, 0xDF89u, 0x11D1u, { 0x9Du, 0xB0u, 0x00u, 0x60u, 0x08u, 0x27u, 0x71u, 0xBAu }
 };
 
 static BOOL
@@ -40,6 +40,82 @@ R128AlignStride(ULONG widthPx, ULONG bypp, ULONG *pPitchPxOut)
 		*pPitchPxOut = pitchPx;
 	}
 	return stride;
+}
+
+static ULONG
+R128SurfByppFromDd(PR128_PDEV ppdev, PDD_SURFACE_LOCAL lpSurf)
+{
+	if (lpSurf != NULL && lpSurf->lpGbl != NULL && (lpSurf->dwFlags & DDRAWISURF_HASPIXELFORMAT)) {
+		const DDPIXELFORMAT *pf = &lpSurf->lpGbl->ddpfSurface;
+		if (pf->dwFlags & DDPF_D3DFORMAT) {
+			switch ((D3DFORMAT)pf->dwFourCC) {
+			case D3DFMT_R5G6B5:
+			case D3DFMT_X1R5G5B5:
+			case D3DFMT_A1R5G5B5:
+			case D3DFMT_A4R4G4B4:
+			case D3DFMT_D16:
+				return 2u;
+			case D3DFMT_X8R8G8B8:
+			case D3DFMT_A8R8G8B8:
+			case D3DFMT_D24S8:
+			case D3DFMT_D24X8:
+				return 4u;
+			default:
+				break;
+			}
+		}
+		if (pf->dwFlags & DDPF_ZBUFFER) {
+			return (pf->dwZBufferBitDepth <= 16u) ? 2u : 4u;
+		}
+		if (pf->dwRGBBitCount == 16u) {
+			return 2u;
+		}
+		if (pf->dwRGBBitCount == 32u) {
+			return 4u;
+		}
+		if (pf->dwRGBBitCount == 8u) {
+			return 1u;
+		}
+	}
+	return ppdev->ulBypp;
+}
+
+static BOOL
+R128IsSupportedD3dPixelFormat(const DDPIXELFORMAT *pf, DWORD caps)
+{
+	if (pf == NULL) {
+		return FALSE;
+	}
+	if (pf->dwFlags & DDPF_D3DFORMAT) {
+		switch ((D3DFORMAT)pf->dwFourCC) {
+		case D3DFMT_X8R8G8B8:
+		case D3DFMT_A8R8G8B8:
+		case D3DFMT_R5G6B5:
+		case D3DFMT_X1R5G5B5:
+		case D3DFMT_A1R5G5B5:
+		case D3DFMT_A4R4G4B4:
+		case D3DFMT_D16:
+		case D3DFMT_D24S8:
+		case D3DFMT_D24X8:
+			return TRUE;
+		default:
+			return FALSE;
+		}
+	}
+	if ((caps & DDSCAPS_ZBUFFER) || (pf->dwFlags & DDPF_ZBUFFER)) {
+		return pf->dwZBufferBitDepth == 16u || pf->dwZBufferBitDepth == 32u;
+	}
+	if (pf->dwFlags & DDPF_RGB) {
+		if (pf->dwRGBBitCount == 32u) {
+			return pf->dwRBitMask == 0x00FF0000u && pf->dwGBitMask == 0x0000FF00u && pf->dwBBitMask == 0x000000FFu;
+		}
+		if (pf->dwRGBBitCount == 16u) {
+			if (pf->dwRBitMask == 0xF800u && pf->dwGBitMask == 0x07E0u && pf->dwBBitMask == 0x001Fu) return TRUE;
+			if (pf->dwRBitMask == 0x7C00u && pf->dwGBitMask == 0x03E0u && pf->dwBBitMask == 0x001Fu) return TRUE;
+			if (pf->dwRBitMask == 0x0F00u && pf->dwGBitMask == 0x00F0u && pf->dwBBitMask == 0x000Fu) return TRUE;
+		}
+	}
+	return FALSE;
 }
 
 static BOOL
@@ -234,18 +310,30 @@ R128DdCanCreateSurface(PDD_CANCREATESURFACEDATA lpCanCreate)
 {
 	PR128_PDEV ppdev = (PR128_PDEV)lpCanCreate->lpDD->dhpdev;
 	PDD_SURFACEDESC desc = lpCanCreate->lpDDSurfaceDesc;
+	DWORD caps;
+	BOOL bAllow3d;
 
 	if (desc == NULL) {
 		lpCanCreate->ddRVal = DDERR_INVALIDPARAMS;
 		return DDHAL_DRIVER_HANDLED;
 	}
-	if (desc->ddsCaps.dwCaps & (DDSCAPS_OVERLAY | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE | DDSCAPS_EXECUTEBUFFER)) {
+	caps = desc->ddsCaps.dwCaps;
+	bAllow3d = (ppdev->bCce3d && ppdev->ulBitCount != 8u);
+
+	if (caps & (DDSCAPS_OVERLAY | DDSCAPS_EXECUTEBUFFER)) {
+		lpCanCreate->ddRVal = DDERR_UNSUPPORTED;
+		return DDHAL_DRIVER_HANDLED;
+	}
+	if (!bAllow3d && (caps & (DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE | DDSCAPS_3DDEVICE))) {
 		lpCanCreate->ddRVal = DDERR_UNSUPPORTED;
 		return DDHAL_DRIVER_HANDLED;
 	}
 	if (lpCanCreate->bIsDifferentPixelFormat) {
-		lpCanCreate->ddRVal = DDERR_INVALIDPIXELFORMAT;
-		return DDHAL_DRIVER_HANDLED;
+		if (!bAllow3d || !(desc->dwFlags & DDSD_PIXELFORMAT) ||
+		    !R128IsSupportedD3dPixelFormat(&desc->ddpfPixelFormat, caps)) {
+			lpCanCreate->ddRVal = DDERR_INVALIDPIXELFORMAT;
+			return DDHAL_DRIVER_HANDLED;
+		}
 	}
 	if ((desc->dwFlags & DDSD_WIDTH) && desc->dwWidth > 2048u) {
 		lpCanCreate->ddRVal = DDERR_INVALIDPARAMS;
@@ -274,7 +362,8 @@ R128DdCreateSurface(PDD_CREATESURFACEDATA lpCreate)
 	for (i = 0; i < lpCreate->dwSCnt; i++) {
 		PDD_SURFACE_LOCAL lcl = lpCreate->lplpSList[i];
 		PDD_SURFACE_GLOBAL gbl = lcl->lpGbl;
-		ULONG stride;
+		ULONG bypp = R128SurfByppFromDd(ppdev, lcl);
+		ULONG stride, blockBytes;
 
 		if (lcl->ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE) {
 			gbl->lPitch = ppdev->lDelta;
@@ -289,14 +378,28 @@ R128DdCreateSurface(PDD_CREATESURFACEDATA lpCreate)
 		// Flipping backbuffers must match CRTC_PITCH (screen lDelta) for scanout.
 		if ((lcl->ddsCaps.dwCaps & (DDSCAPS_FLIP | DDSCAPS_BACKBUFFER)) &&
 		    (ULONG)gbl->wWidth == ppdev->cxScreen &&
-		    (ULONG)gbl->wHeight == ppdev->cyScreen) {
+		    (ULONG)gbl->wHeight == ppdev->cyScreen &&
+		    bypp == ppdev->ulBypp) {
 			stride = (ULONG)ppdev->lDelta;
+		} else if ((lcl->ddsCaps.dwCaps & DDSCAPS_TEXTURE) &&
+		           !(lcl->ddsCaps.dwCaps & DDSCAPS_3DDEVICE)) {
+			// Rage 128 textures require power-of-two pitch in texels (each mip halves pitch down to 1).
+			ULONG w = (ULONG)gbl->wWidth;
+			ULONG pow2 = 1u;
+			while (pow2 < w && pow2 < 2048u) {
+				pow2 <<= 1;
+			}
+			stride = pow2 * bypp;
 		} else {
-			stride = R128AlignStride((ULONG)gbl->wWidth, ppdev->ulBypp, NULL);
+			stride = R128AlignStride((ULONG)gbl->wWidth, bypp, NULL);
 		}
 
+		blockBytes = (stride * (ULONG)gbl->wHeight + 31u) & ~31u;
+		if (blockBytes < 32u) {
+			blockBytes = 32u;
+		}
 		gbl->lPitch = (LONG)stride;
-		gbl->dwBlockSizeX = stride * (ULONG)gbl->wHeight;
+		gbl->dwBlockSizeX = blockBytes;
 		gbl->dwBlockSizeY = 1u;
 		gbl->fpVidMem = DDHAL_PLEASEALLOC_BLOCKSIZE;
 		if (i == 0 && desc != NULL) {
@@ -361,55 +464,66 @@ R128DdLock(PDD_LOCKDATA lpLock)
 	}
 
 	// Uni-North BE bridge: sync locked rectangle from VRAM into the process's LE staging aperture.
-	if (lpLock->fpProcess == 0 || !R128InitSurfFromDd(ppdev, lcl, &surf)) {
-		lpLock->ddRVal = DDERR_GENERIC;
-		return DDHAL_DRIVER_HANDLED;
-	}
+	{
+		ULONG bypp = R128SurfByppFromDd(ppdev, lcl);
+		ULONG stride = (ULONG)gbl->lPitch;
+		ULONG cx = (ULONG)gbl->wWidth;
+		ULONG cy = (ULONG)gbl->wHeight;
 
-	if (lpLock->bHasRect) {
-		rc = lpLock->rArea;
-		if (rc.left < 0) rc.left = 0;
-		if (rc.top < 0) rc.top = 0;
-		if (rc.right > (LONG)surf.cx) rc.right = (LONG)surf.cx;
-		if (rc.bottom > (LONG)surf.cy) rc.bottom = (LONG)surf.cy;
-	} else {
-		rc.left = 0;
-		rc.top = 0;
-		rc.right = (LONG)surf.cx;
-		rc.bottom = (LONG)surf.cy;
-	}
-
-	userSurfBase = (PBYTE)(lpLock->fpProcess + gbl->fpVidMem);
-	// DirectDraw's own ddsblt.c passes DDLOCK_WRITEONLY for partial/colorkey HEL blits that
-	// leave untouched pixels intact, so only skip VRAM readback on DDLOCK_DISCARDCONTENTS.
-	if (!(lpLock->dwFlags & DDLOCK_DISCARDCONTENTS) &&
-	    rc.left < rc.right && rc.top < rc.bottom) {
-		__try {
-			R128ReadbackRectRaw(&surf, &rc, userSurfBase, surf.lDelta, 0, 0);
-		} __except (1) {
-			lpLock->ddRVal = DDERR_SURFACELOST;
+		if (lpLock->fpProcess == 0 || bypp == 0 || stride == 0 ||
+		    gbl->fpVidMem + stride * cy > ppdev->cbVram) {
+			lpLock->ddRVal = DDERR_GENERIC;
 			return DDHAL_DRIVER_HANDLED;
 		}
-	}
 
-	{
-		PR128_DD_LOCK lock = R128AllocDdLock(ppdev, lcl);
-		if (lock != NULL) {
-			lock->fpProcess = lpLock->fpProcess;
-			lock->ulVramOffset = surf.ulVramOffset;
-			lock->ulPitchPixels = surf.ulPitchPixels;
-			lock->lDelta = surf.lDelta;
-			lock->cx = surf.cx;
-			lock->cy = surf.cy;
-			lock->rcLocked = rc;
-			lock->bReadOnly = (lpLock->dwFlags & DDLOCK_READONLY) != 0;
+		if (lpLock->bHasRect) {
+			rc = lpLock->rArea;
+			if (rc.left < 0) rc.left = 0;
+			if (rc.top < 0) rc.top = 0;
+			if (rc.right > (LONG)cx) rc.right = (LONG)cx;
+			if (rc.bottom > (LONG)cy) rc.bottom = (LONG)cy;
+		} else {
+			rc.left = 0;
+			rc.top = 0;
+			rc.right = (LONG)cx;
+			rc.bottom = (LONG)cy;
 		}
-	}
 
-	rectByteOffset = (ULONG)rc.top * (ULONG)surf.lDelta + (ULONG)rc.left * ppdev->ulBypp;
-	lpLock->lpSurfData = (LPVOID)(userSurfBase + rectByteOffset);
-	lpLock->ddRVal = DD_OK;
-	return DDHAL_DRIVER_HANDLED;
+		userSurfBase = (PBYTE)(lpLock->fpProcess + gbl->fpVidMem);
+		// DirectDraw's own ddsblt.c passes DDLOCK_WRITEONLY for partial/colorkey HEL blits that
+		// leave untouched pixels intact, so only skip VRAM readback on DDLOCK_DISCARDCONTENTS.
+		if (!(lpLock->dwFlags & DDLOCK_DISCARDCONTENTS) &&
+		    rc.left < rc.right && rc.top < rc.bottom) {
+			__try {
+				R128ReadbackBytesRaw(
+					ppdev, (ULONG)gbl->fpVidMem, (LONG)stride, bypp,
+					cx, cy, &rc, userSurfBase, (LONG)stride, 0, 0);
+			} __except (1) {
+				lpLock->ddRVal = DDERR_SURFACELOST;
+				return DDHAL_DRIVER_HANDLED;
+			}
+		}
+
+		{
+			PR128_DD_LOCK lock = R128AllocDdLock(ppdev, lcl);
+			if (lock != NULL) {
+				lock->fpProcess = lpLock->fpProcess;
+				lock->ulVramOffset = (ULONG)gbl->fpVidMem;
+				lock->ulPitchPixels = stride / bypp;
+				lock->ulBypp = bypp;
+				lock->lDelta = (LONG)stride;
+				lock->cx = cx;
+				lock->cy = cy;
+				lock->rcLocked = rc;
+				lock->bReadOnly = (lpLock->dwFlags & DDLOCK_READONLY) != 0;
+			}
+		}
+
+		rectByteOffset = (ULONG)rc.top * stride + (ULONG)rc.left * bypp;
+		lpLock->lpSurfData = (LPVOID)(userSurfBase + rectByteOffset);
+		lpLock->ddRVal = DD_OK;
+		return DDHAL_DRIVER_HANDLED;
+	}
 }
 
 static DWORD APIENTRY
@@ -429,21 +543,13 @@ R128DdUnlock(PDD_UNLOCKDATA lpUnlock)
 		if (!lock->bReadOnly && lock->fpProcess != 0 &&
 		    lock->rcLocked.left < lock->rcLocked.right &&
 		    lock->rcLocked.top < lock->rcLocked.bottom) {
-			R128_SURF surf;
 			PBYTE userSurfBase = (PBYTE)(lock->fpProcess + lock->ulVramOffset);
 
-			memset(&surf, 0, sizeof(surf));
-			surf.ppdev = ppdev;
-			surf.bInVram = TRUE;
-			surf.ulVramOffset = lock->ulVramOffset;
-			surf.ulPitchPixels = lock->ulPitchPixels;
-			surf.lDelta = lock->lDelta;
-			surf.ulPitchOffset = R128_PACK_PITCH_OFFSET(lock->ulVramOffset, lock->ulPitchPixels);
-			surf.cx = lock->cx;
-			surf.cy = lock->cy;
-
 			__try {
-				R128UploadRectRaw(&surf, &lock->rcLocked, userSurfBase, surf.lDelta, 0, 0);
+				R128UploadBytesRaw(
+					ppdev, lock->ulVramOffset, lock->lDelta, lock->ulBypp,
+					lock->cx, lock->cy, &lock->rcLocked, userSurfBase, lock->lDelta, 0, 0);
+				ppdev->bTexCacheDirty = TRUE;
 			} __except (1) {
 				// Process unmapped or exited mid-unlock; drop safely.
 			}
@@ -754,10 +860,11 @@ R128DdFlipToGDISurface(PDD_FLIPTOGDISURFACEDATA lpFlipToGdi)
 static DWORD APIENTRY
 R128DdGetDriverInfo(PDD_GETDRIVERINFODATA lpInfo)
 {
+	PR128_PDEV ppdev = (PR128_PDEV)lpInfo->dhpdev;
 	lpInfo->ddRVal = DDERR_CURRENTLYNOTAVAIL;
 
 	// dxg.sys already accounts for our unified pvmList VRAM heap in DxDdGetAvailDriverMemory,
-	// so only expose NT callbacks (FreeDriverMemory + FlipToGDISurface) here.
+	// so only expose NT callbacks (FreeDriverMemory + FlipToGDISurface) and DX8 D3D info here.
 	if (R128GuidsEqual(&lpInfo->guidInfo, &s_GuidNtCallbacks)) {
 		DD_NTCALLBACKS ntcb;
 		DWORD sz = (lpInfo->dwExpectedSize < sizeof(ntcb)) ? lpInfo->dwExpectedSize : (DWORD)sizeof(ntcb);
@@ -769,6 +876,11 @@ R128DdGetDriverInfo(PDD_GETDRIVERINFODATA lpInfo)
 		memcpy(lpInfo->lpvData, &ntcb, sz);
 		lpInfo->dwActualSize = sizeof(ntcb);
 		lpInfo->ddRVal = DD_OK;
+		return DDHAL_DRIVER_HANDLED;
+	}
+
+	if (ppdev != NULL && R128D3dGetDriverInfo(ppdev, lpInfo)) {
+		return DDHAL_DRIVER_HANDLED;
 	}
 
 	return DDHAL_DRIVER_HANDLED;
@@ -856,7 +968,11 @@ DrvGetDirectDrawInfo(
 		}
 
 		pHalInfo->GetDriverInfo = R128DdGetDriverInfo;
-		pHalInfo->dwFlags = DDHALINFO_GETDRIVERINFOSET;
+		pHalInfo->dwFlags = DDHALINFO_GETDRIVERINFOSET | 0x00000001u; // DDHALINFO_ISPRIMARYDISPLAY
+		pHalInfo->ddCaps.dwCaps2 |= DDCAPS2_CANRENDERWINDOWED;
+		if (ppdev->bCce3d && ppdev->ulBitCount != 8u) {
+			R128D3dFillHalInfo(ppdev, pHalInfo);
+		}
 	}
 
 	if (heapBytes >= 64u * 1024u) {
@@ -947,6 +1063,7 @@ DrvDisableDirectDraw(
 		return;
 	}
 	R128DdResetDisplayOffset(ppdev);
+	R128D3dDisable(ppdev);
 	R128EvictAllDfbsToDib(ppdev);
 	R128ClearDdLocks(ppdev);
 	ppdev->pvmList = NULL;
