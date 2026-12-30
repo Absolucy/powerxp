@@ -21,6 +21,7 @@ PowerXP boots directly from a hybrid APM+MBR USB stick image (`out/xp_usb.img`, 
 - **Boot and Kernel:** `osloader.exe`, `ntkrnlmp.exe`, `hal.dll` (Mac99 Uni-North + MPIC), `bootvid.dll`, `kdcom.dll`, `libcntpr.lib`
 - **Storage, Filesystem, Input, and Video Drivers:** `fastfat.sys`, `npfs.sys` (named pipes), `null.sys`, `ramdisk.sys`, `wmilib.sys`, `kbdclass.sys`, `mouclass.sys`, `macusb.sys` (OHCI USB keyboard, mouse, hub, and mass storage), `macide.sys`, `macfb.sys` / `framebuf.dll`, `r128mp.sys` / `r128disp.dll`
 - **Win32 Subsystem and Core DLLs:** `ntdll.dll`, `smss.exe`, `csrsrv.dll`, `csrss.exe`, `basesrv.dll`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll`, `advapi32.dll`, `msvcrt.dll`, `rpcrt4.dll`, `ole32.dll`, `oleaut32.dll` (full Wine/ReactOS OLE Automation + `ITypeLib`/`ITypeInfo` + PowerPC `DispCallFunc` + `stdole2.tlb`), `sxs.dll`, `msimg32.dll`, `winmm.dll`, `macsnd.dll`, `usp10.dll` (Uniscribe), `riched20.dll` (RichEdit 3.0) + `riched32.dll`, `gdiplus.dll` (GDI+ 1.0 + WinSxS `Microsoft.Windows.GdiPlus` 1.0.10.0)
+- **WOWPPC.** The optional maciNTosh runtime runs 32-bit x86 applications with retail XP SP1 DLLs in `C:\WINDOWS\SysWOW32`. Tested in QEMU with x86 Notepad, locale queries, threads and Winsock UDP loopback.
 - **Services and local security.** Native PowerPC `services.exe` runs the XP Service Control Manager (SCM). Winlogon starts `lsass.exe`, which connects to the kernel security reference monitor and hosts `SamSs`. The XP `sc.exe` utility can query, configure, start and stop local services. Tested in QEMU on G4 and G3 (750).
 - **Internet Explorer 6, Scripting, and XML:** `iexplore.exe`, `mshtml.dll`, `mshtmled.dll`, `msls31.dll`, `mlang.dll`, `wininet.dll`, `urlmon.dll`, `version.dll`, `schannel.dll` (TLS 1.2/1.3 via mbedTLS), `wintrust.dll`, `imgutil.dll`, `pngfilt.dll`, `inetcpl.cpl` + `inetcplc.dll`, `jscript.dll`, `vbscript.dll`, `msxml3.dll` (full DOM, XPath, XSLPattern, XSLT via static `libxml2` + `libxslt`, SAX2, MXWriter, XSD schema cache, and `XMLHTTP`)
 - **Shell, Theming, and Common Controls:** `winlogon.exe` (with built-in theme service), `uxtheme.dll`, `luna.msstyles`, `Bliss.bmp`, `comctl32.dll` (v5.82 and WinSxS v6.0), `comdlg32.dll`, `shlwapi.dll`, `shell32.dll` (48x48 XP Luna drive and folder icons), `shdocvw.dll` / `shdoclc.dll`, `browseui.dll` / `browselc.dll`, `shimgvw.dll` (Windows Picture and Fax Viewer), `explorer.exe`
@@ -41,7 +42,8 @@ The build scripts currently reference local paths at the top of each script (`XP
 | Dependency | Purpose |
 | :--- | :--- |
 | Custom LLVM/Clang/LLD for `powerpcle-pc-windows-msvc` | Compiles C, C++, and PowerPC NT assembly, archives native PowerPC long-form COFF import libraries, and links PE/COFF binaries (expected under `/opt/llvm-ppc-nt/bin`) |
-| Windows XP SP1 (`nt5src`) source tree | Upstream NT 5.1 sources compiled out-of-tree (`XP_ROOT`) |
+| Windows XP SP1 (`nt5src`) source tree | NT 5.1 sources, fonts and NLS data under `XP_ROOT` |
+| XP SP1 x86 CD (`en_windows_xp_sp1.iso`), `7z`, `cabextract` | Optional for WOWPPC. The image builders can also use a pre-extracted directory. |
 | Git | Apply source patches and prepare isolated copies for editing. The XP source tree can be a plain directory. |
 | Windows NT 4.0 (`winnt4`) source tree | Reference PowerPC NT4 sources used for PowerPC-specific kernel/user-mode ports (`NT4_ROOT`) |
 | ReactOS sources and Wine development tools | Selected user-mode DLLs and applications use ReactOS sources, headers and `widl`. Set the external source roots in `tools/sources.py` to match the builders. |
@@ -71,7 +73,7 @@ The build scripts currently reference local paths at the top of each script (`XP
 | `winlogon/`, `apps/` | Minimal `winlogon.exe` with embedded theme service and auto-DHCP launch, classic Win32 apps (including `wordpad.exe` and `mspaint.exe`), and Control Panel applets |
 | `net/` | Kernel networking drivers (`ndis`, `tdi`, `tcpip`, `afd`, `gmacdrv`), user-mode WinSock2/IP Helper/DNS DLLs, DHCPv4 client, and CLI tools |
 | `ie/` | Internet Explorer 6 (`iexplore`, `mshtml`, `mshtmled`, `wininet`, `urlmon`, `mlang`, `msls31`, `version`, `schannel`/`wintrust`, `imgutil`/`pngfilt`, `inetcpl`), `jscript.dll`, `vbscript.dll`, `msxml3.dll`, and `usp10.dll` |
-| `assets/`, `qemu_boot/` | Fonts, NLS tables, registry hive generator (`mk_system_hive.py`), disk/USB image builders, and QEMU runner |
+| `qemu_boot/` | Boot font, registry hive generator (`mk_system_hive.py`), disk/USB image builders, and QEMU runner |
 
 ## Patches and Overlays
 
@@ -217,6 +219,20 @@ python3 -P apps/build_mspaint.py
 
 ### 5. Disk and USB Image Assembly
 
+The `win32-base` and `gui` profiles include WOWPPC when the builder finds `wowppc.dll`. For native-only builds, pass `--no-wowppc`. The builders read native fonts and NLS tables from the SP1 source tree in either mode.
+
+For an existing SP3-based build, run the following commands from this repository. Set `MACINTOSH_DIR` to the maciNTosh checkout. The new PowerPC `ntdll.dll` leaves `0x77F50000` free for the x86 loader. The two GUI builds must use the same unpadded SP1 window and system metric structures.
+
+```bash
+python3 -P build.py --link
+python3 -P usermode/build_usermode.py
+python3 -P win32k/build_win32k.py
+python3 -P win32gui/build_win32_gui.py
+make -C "$MACINTOSH_DIR/wx86cpu" wowppc.dll
+```
+
+Both builders accept `--xp-x86-iso PATH`, `--syswow32-dir DIR` and `--wowppc-dll PATH` for newly assembled Windows trees. The default CD is `~/Documents/References/other-crap/en_windows_xp_sp1.iso`. The first run replaces the old `out/syswow32` cache, including the copied Winsock provider, with 45 files from the CD. The builders check the SP1 core DLL versions and the `msafd.dll` forwarder. USB `--ramdisk` packages an existing `out/xp.img`, so rebuild that image first if you use this mode.
+
 ```bash
 # Build the hybrid HFS + FAT16 direct-boot USB stick image (out/xp_usb.img)
 python3 -P qemu_boot/build_usb.py
@@ -254,6 +270,10 @@ qemu-system-ppc-nt \
   -device usb-storage,drive=usbstick
 ```
 
+### WOWPPC smoke test
+
+Boot a GUI image, press Windows+R and run `C:\WINDOWS\SysWOW32\notepad.exe`. Type a line of text to exercise the x86 syscall path, window creation and keyboard callbacks. The desktop shortcut opens the native PowerPC Notepad.
+
 ### Service controller and LSASS
 
 On a normal GUI boot, Winlogon launches both system processes after creating the desktops, waits up to 15 seconds for SCM autostart, and checks that the running `SamSs` PID matches the LSASS process it launched. The serial log reports the result before Explorer starts. Use `sc qc SamSs` and `sc queryex SamSs` from the guest command prompt to inspect the configuration and process ID.
@@ -271,6 +291,7 @@ Write `out/xp_usb.img` to a USB flash drive (`dd if=out/xp_usb.img of=/dev/sdX b
 
 ## Known Limitations
 
+- **WOWPPC.** Use matching XP SP1 x86 core DLLs (5.1.2600.1106). SP2 and SP3 expect an indirect syscall entry point and different shared USER structures.
 - **PowerPC Import Library Pairing:** PowerPC long-form COFF import libraries emit per-library `.idata$5` NULL terminators. Never pass both a private import library (`*p.lib`, such as `shell32p.lib`) and its public counterpart (`shell32.lib`) in the same link invocation; every `*p.lib` is a superset of its public `.lib`.
 - **String Helper Link Order:** Always link `shlwapip.lib` (or `shlwapi.lib`) before `shell32p.lib` / `comdlg32.lib` so `StrCpyNW` resolves to `shlwapi.dll` instead of legacy `shell32` exports.
 - **`lib_shfusion.lib` Targets:** Targets linking `shell32/obj/lib_shfusion.lib` must compile with `-D_COMCTL32_ -D_COMDLG32_` to avoid `LNK4217` dead local import chunks under `lld-link`.

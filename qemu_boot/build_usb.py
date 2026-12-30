@@ -30,7 +30,7 @@ MACINTOSH_DIR = Path("/home/lucy/Code/random-bs/maciNTosh")
 BASE_ISO = Path("/home/lucy/Documents/maciNTosh-releases/local/nt_arcfw_mac99_local.iso")
 
 sys.path.insert(0, str(QEMU_BOOT_DIR))
-from build_disk import populate_windows_tree
+from build_disk import DEFAULT_XP_X86_ISO, add_wowppc_options, populate_windows_tree
 from mk_system_hive import (
 	REG_EXPAND_SZ,
 	REG_MULTI_SZ,
@@ -113,6 +113,9 @@ def build_usb_image(
 	include_wowppc: bool = True,
 	use_zstd: bool = False,
 	zstd_level: int = 19,
+	wowppc_dll: Path | None = None,
+	syswow32_dir: Path | None = None,
+	xp_x86_iso: Path | None = DEFAULT_XP_X86_ISO,
 ) -> None:
 	stage1 = MACINTOSH_DIR / "arcloader_unin/stage1.elf"
 	stage2 = MACINTOSH_DIR / "arcunin/stage2.elf"
@@ -181,7 +184,10 @@ def build_usb_image(
 		else:
 			hive_dir = td_path / "hives"
 			build_gui_hives(hive_dir)
-			populate_windows_tree(str(fat_img), hive_dir, profile="gui", include_wowppc=include_wowppc)
+			populate_windows_tree(
+				str(fat_img), hive_dir, profile="gui", include_wowppc=include_wowppc,
+				wowppc_dll=wowppc_dll, syswow32_dir=syswow32_dir, xp_x86_iso=xp_x86_iso,
+			)
 			if use_zstd:
 				zst_img = td_path / "xp.zst"
 				run(["zstd", f"-{zstd_level}", "-T0", "-f", "-o", str(zst_img), str(fat_img)])
@@ -247,13 +253,16 @@ def main() -> int:
 	ap.add_argument("--ramdisk", action="store_true", help="Pack xp.img RAM disk instead of direct \\WINDOWS layout")
 	ap.add_argument("--zstd", action="store_true", help="Compress RAM disk image with zstd (::/xp.zst)")
 	ap.add_argument("--zstd-level", type=int, default=19, help="zstd compression level when --zstd is set (default 19)")
-	ap.add_argument("--no-wowppc", action="store_true", help="Skip staging wowppc.dll and SysWOW32")
+	add_wowppc_options(ap)
 	args = ap.parse_args()
 	build_usb_image(
 		args.output,
 		args.fat_mb,
 		use_ramdisk=args.ramdisk,
 		include_wowppc=not args.no_wowppc,
+		wowppc_dll=args.wowppc_dll,
+		syswow32_dir=args.syswow32_dir,
+		xp_x86_iso=args.xp_x86_iso,
 		use_zstd=args.zstd,
 		zstd_level=args.zstd_level,
 	)

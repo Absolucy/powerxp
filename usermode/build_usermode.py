@@ -37,6 +37,8 @@ LLVM_NM = LLVM_BIN / "llvm-nm"
 LLVM_READOBJ = LLVM_BIN / "llvm-readobj"
 LLVM_OBJDUMP = LLVM_BIN / "llvm-objdump"
 
+# WOWPPC maps the SP1 x86 ntdll at 0x77F50000 before the x86 loader can relocate images.
+NTDLL_BASE = 0x7C900000
 OUT_NTDLL = OUT_DIR / "ntdll.dll"
 OUT_NTDLL_LIB = LIB_DIR / "ntdll.lib"
 OUT_PPCPROBE = OUT_DIR / "ppcprobe.exe"
@@ -555,8 +557,8 @@ def verify_outputs(syscall_names: list[str]) -> None:
 		str(OUT_NTDLL),
 	]).stdout
 
-	if "ImageBase: 0x77F50000" not in ntdll_info:
-		raise RuntimeError("ntdll.dll ImageBase is not 0x77F50000")
+	if f"ImageBase: 0x{NTDLL_BASE:X}" not in ntdll_info:
+		raise RuntimeError(f"ntdll.dll ImageBase is not 0x{NTDLL_BASE:X}")
 	if "ImportTableSize: 0x0" not in ntdll_info:
 		raise RuntimeError("ntdll.dll must have zero external imports (ImportTableSize != 0x0)")
 
@@ -744,7 +746,7 @@ def main() -> int:
 		"/noentry",
 		"/subsystem:native,5.01",
 		"/version:5.01",
-		"/base:0x77F50000",
+		f"/base:0x{NTDLL_BASE:X}",
 		"/dynamicbase:no",
 		"/nxcompat:no",
 		"/tsaware:no",

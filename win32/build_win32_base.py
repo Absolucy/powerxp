@@ -876,7 +876,7 @@ def verify_outputs() -> None:
 			f"imports=[{imp_summary}]"
 		)
 
-	# Verify kernel32.dll does not overlap ntdll.dll at 0x77F50000.
+	# Verify kernel32.dll does not overlap the native ntdll.dll.
 	k32_end = kernel32_info["image_base"] + kernel32_info["size_of_image"]
 	ntdll_base = ntdll_info["image_base"]
 	if k32_end > ntdll_base:

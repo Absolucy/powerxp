@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a tiny (96 MiB) Mac99 ARC+MBR disk image for booting XP SP1 PowerPC in QEMU."""
+"""Build a Mac99 ARC+MBR disk image for booting XP SP1 PowerPC in QEMU."""
 
 from __future__ import annotations
 
@@ -17,56 +17,18 @@ OUT_DIR = HARNESS_DIR / "out"
 QEMU_BOOT_DIR = Path(__file__).resolve().parent
 XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
 DEFAULT_WOWPPC_DLL = Path("/home/lucy/Code/random-bs/maciNTosh/wx86cpu/wowppc.dll")
-DEFAULT_XP_X86_ISO = Path(
-	"/home/lucy/Documents/References/other-crap/en_windows_xp_professional_with_service_pack_3_x86_cd_vl_x14-73974.iso"
-)
+DEFAULT_XP_X86_ISO = Path("/home/lucy/Documents/References/other-crap/en_windows_xp_sp1.iso")
 SYSWOW32_CACHE_DIR = OUT_DIR / "syswow32"
-
-SYSWOW32_ISO_MEMBERS = (
-	"I386/NTDLL.DLL",
-	"I386/IMAGEHLP.DLL",
-	"I386/KERNEL32.DL_",
-	"I386/USER32.DL_",
-	"I386/GDI32.DL_",
-	"I386/MSVCRT.DL_",
-	"I386/ADVAPI32.DL_",
-	"I386/RPCRT4.DL_",
-	"I386/SECUR32.DL_",
-	"I386/SHLWAPI.DL_",
-	"I386/SHELL32.DL_",
-	"I386/COMCTL32.DL_",
-	"I386/COMDLG32.DL_",
-	"I386/OLE32.DL_",
-	"I386/OLEAUT32.DL_",
-	"I386/UXTHEME.DL_",
-	"I386/IMM32.DL_",
-	"I386/VERSION.DL_",
-	"I386/MSIMG32.DL_",
-	"I386/WINMM.DL_",
-	"I386/WINSPOOL.DR_",
-	"I386/WS2_32.DL_",
-	"I386/WS2HELP.DL_",
-	"I386/WSOCK32.DL_",
-	"I386/MSWSOCK.DL_",
-	"I386/WSHTCPIP.DL_",
-	"I386/IPHLPAPI.DL_",
-	"I386/DNSAPI.DL_",
-	"I386/RICHED20.DL_",
-	"I386/RICHED32.DL_",
-	"I386/PSAPI.DL_",
-	"I386/NETAPI32.DL_",
-	"I386/CRYPT32.DL_",
-	"I386/MSASN1.DL_",
-	"I386/RSAENH.DL_",
-	"I386/MFC42.DL_",
-	"I386/MSVCP60.DL_",
-	"I386/MPR.DL_",
-	"I386/SHFOLDER.DL_",
-	"I386/WININET.DL_",
-	"I386/URLMON.DL_",
-	"I386/CALC.EX_",
-	"I386/WINMINE.EX_",
-	"I386/NOTEPAD.EX_",
+SYSWOW32_UNCOMPRESSED = ("ntdll.dll", "imagehlp.dll")
+SYSWOW32_FILES = (
+	*SYSWOW32_UNCOMPRESSED, "kernel32.dll", "user32.dll", "gdi32.dll", "msvcrt.dll",
+	"advapi32.dll", "rpcrt4.dll", "secur32.dll", "shlwapi.dll", "shell32.dll", "comctl32.dll",
+	"comdlg32.dll", "ole32.dll", "oleaut32.dll", "uxtheme.dll", "imm32.dll", "version.dll",
+	"msimg32.dll", "winmm.dll", "winspool.drv", "ws2_32.dll", "ws2help.dll", "wsock32.dll",
+	"msafd.dll", "mswsock.dll", "wshtcpip.dll", "iphlpapi.dll", "dnsapi.dll", "riched20.dll",
+	"riched32.dll", "psapi.dll", "netapi32.dll", "crypt32.dll", "msasn1.dll", "rsaenh.dll",
+	"mfc42.dll", "msvcp60.dll", "mpr.dll", "shfolder.dll", "wininet.dll", "urlmon.dll",
+	"calc.exe", "winmine.exe", "notepad.exe",
 )
 
 sys.path.insert(0, str(QEMU_BOOT_DIR))
@@ -92,6 +54,13 @@ def mcopy(img: str, src: Path, dst: str) -> None:
 	run(["mcopy", "-o", "-i", img, str(src), dst])
 
 
+def add_wowppc_options(ap: argparse.ArgumentParser) -> None:
+	ap.add_argument("--no-wowppc", action="store_true", help="Skip staging wowppc.dll and SysWOW32")
+	ap.add_argument("--wowppc-dll", type=Path, default=None, help="Path to wowppc.dll")
+	ap.add_argument("--syswow32-dir", type=Path, default=None, help="Pre-extracted XP SP1 x86 SysWOW32 directory")
+	ap.add_argument("--xp-x86-iso", type=Path, default=DEFAULT_XP_X86_ISO, help="XP SP1 x86 ISO for SysWOW32 extraction")
+
+
 def resolve_wowppc_dll(wowppc_dll: Path | None) -> Path | None:
 	for cand in (wowppc_dll, OUT_DIR / "wowppc.dll", DEFAULT_WOWPPC_DLL):
 		if cand is not None and cand.is_file():
@@ -99,42 +68,73 @@ def resolve_wowppc_dll(wowppc_dll: Path | None) -> Path | None:
 	return None
 
 
-def ensure_syswow32(cache_dir: Path, iso_path: Path | None) -> Path | None:
-	if (
-		cache_dir.is_dir()
-		and (cache_dir / "ntdll.dll").is_file()
-		and sum(1 for p in cache_dir.iterdir() if p.is_file()) >= len(SYSWOW32_ISO_MEMBERS)
-	):
-		mswsock = cache_dir / "mswsock.dll"
-		msafd = cache_dir / "msafd.dll"
-		if mswsock.is_file() and not msafd.is_file():
-			shutil.copy2(mswsock, msafd)
-		return cache_dir
+def check_syswow32(directory: Path, *, complete: bool = False) -> list[Path]:
+	core = ("ntdll.dll", "kernel32.dll", "user32.dll", "gdi32.dll")
+	if complete:
+		# Only stage the requested CD members, even if the cache has extra files.
+		files = {name: directory / name for name in SYSWOW32_FILES}
+		required = SYSWOW32_FILES
+	else:
+		# Pre-extracted trees may have uppercase CD names and additional apps.
+		files = {p.name.lower(): p for p in directory.iterdir() if p.is_file()}
+		required = (*core, "msafd.dll", "mswsock.dll")
+	missing = [name for name in required if name not in files or not files[name].is_file()]
+	if missing:
+		raise FileNotFoundError(f"{directory} missing SysWOW32 files: {', '.join(missing)}")
+
+	# The SP1 syscall gate and USER structures must match the PPC builds.
+	# VS_FIXEDFILEINFO starts with its signature, format version and file version.
+	sp1 = struct.pack("<4I", 0xFEEF04BD, 0x10000, 0x00050001, (2600 << 16) | 1106)
+	for name in core:
+		if sp1 not in files[name].read_bytes():
+			raise ValueError(f"{files[name]}: WOWPPC requires XP SP1 x86 (5.1.2600.1106)")
+	if b"MSWSOCK.WSPStartup" not in files["msafd.dll"].read_bytes():
+		raise ValueError("SysWOW32 needs the XP SP1 msafd.dll forwarder")
+	return sorted(files.values())
+
+
+def ensure_syswow32(cache_dir: Path, iso_path: Path | None) -> Path:
+	stamp = cache_dir.with_name(cache_dir.name + ".source")
+	previous = stamp.read_text().splitlines() if stamp.is_file() else []
 	if iso_path is None or not iso_path.is_file():
-		return None
+		if not previous or (iso_path is not None and previous[0] != str(iso_path.resolve())):
+			raise FileNotFoundError(f"Missing XP SP1 x86 ISO: {iso_path}. Supply --syswow32-dir or use --no-wowppc.")
+		check_syswow32(cache_dir, complete=True)
+		return cache_dir
+
+	info = iso_path.stat()
+	source = [str(iso_path.resolve()), str(info.st_size), str(info.st_mtime_ns)]
+	if previous == source:
+		try:
+			check_syswow32(cache_dir, complete=True)
+			return cache_dir
+		except (FileNotFoundError, ValueError):
+			pass  # Repair a missing or incompatible file from the original CD.
+
+	# 7z can succeed with missing members. Expand into an empty directory so
+	# an old SP3 cache cannot supply missing files or the old msafd.dll alias.
 	cache_dir.mkdir(parents=True, exist_ok=True)
-	with tempfile.TemporaryDirectory() as td:
-		td_path = Path(td)
+	with tempfile.TemporaryDirectory(dir=cache_dir.parent) as td:
+		stage = Path(td)
+		members = [
+			"I386/" + (name if name in SYSWOW32_UNCOMPRESSED else name[:-1] + "_").upper()
+			for name in SYSWOW32_FILES
+		]
 		subprocess.run(
-			["7z", "e", "-y", f"-o{td_path}", str(iso_path), *SYSWOW32_ISO_MEMBERS],
-			check=True,
-			stdout=subprocess.DEVNULL,
+			["7z", "e", "-y", f"-o{stage}", str(iso_path), *members],
+			check=True, stdout=subprocess.DEVNULL,
 		)
-		for f in sorted(td_path.iterdir()):
-			if not f.is_file():
-				continue
-			if f.name.endswith("_"):
-				subprocess.run(
-					["cabextract", "-q", "-L", "-d", str(cache_dir), str(f)],
-					check=True,
-				)
-			else:
-				shutil.copy2(f, cache_dir / f.name.lower())
-	# XP SP1 Protocol_Catalog9 loads msafd.dll, which XP SP3 merged into mswsock.dll.
-	mswsock = cache_dir / "mswsock.dll"
-	msafd = cache_dir / "msafd.dll"
-	if mswsock.is_file() and not msafd.is_file():
-		shutil.copy2(mswsock, msafd)
+		missing = [member for member in members if not (stage / Path(member).name).is_file()]
+		if missing:
+			raise FileNotFoundError(f"{iso_path} missing SysWOW32 files: {', '.join(missing)}")
+		for name in SYSWOW32_UNCOMPRESSED:
+			(stage / name.upper()).rename(stage / name)
+		run(["cabextract", "-q", "-L", "-d", str(stage), *map(str, sorted(stage.glob("*_")))])
+		check_syswow32(stage, complete=True)
+		stamp.unlink(missing_ok=True)
+		for name in SYSWOW32_FILES:
+			(stage / name).replace(cache_dir / name)
+		stamp.write_text("\n".join(source) + "\n")
 	return cache_dir
 
 
@@ -254,30 +254,32 @@ def populate_windows_tree(
 	mcopy(part_img, OUT_DIR / "bootvid.dll", "::/WINDOWS/system32/bootvid.dll")
 	mcopy(part_img, OUT_DIR / "kdcom.dll", "::/WINDOWS/system32/kdcom.dll")
 
-	# NLS + OEM font (osloader checks FONTS\ and SYSTEM\)
-	mcopy(part_img, XP_ROOT / "base/win32/winnls/data/codepage/ansi/c_1252.nls", "::/WINDOWS/system32/c_1252.nls")
-	mcopy(part_img, XP_ROOT / "base/win32/winnls/data/codepage/oem/c_437.nls", "::/WINDOWS/system32/c_437.nls")
-	mcopy(part_img, XP_ROOT / "base/win32/winnls/data/other/l_intl.nls", "::/WINDOWS/system32/l_intl.nls")
-	if (XP_ROOT / "base/win32/winnls/data/other/geo.nls").exists():
-		mcopy(part_img, XP_ROOT / "base/win32/winnls/data/other/geo.nls", "::/WINDOWS/system32/geo.nls")
-	nls_dir = HARNESS_DIR / "assets/nls"
-	if profile in ("win32-base", "gui") and nls_dir.exists():
-		for nls in sorted(nls_dir.glob("*.nls")):
-			mcopy(part_img, nls, f"::/WINDOWS/system32/{nls.name}")
+	# Use the SP1 tables from the same tree as kernel32 and basesrv.
+	nls_dir = XP_ROOT / "base/win32/winnls/data"
+	tables = ["codepage/ansi/c_1252.nls", "codepage/oem/c_437.nls", "other/l_intl.nls", "other/geo.nls"]
+	if profile in ("win32-base", "gui"):
+		tables.extend([
+			"other/ctype.nls", "other/locale.nls", "other/unicode.nls",
+			"sorting/sortkey.nls", "sorting/sorttbls.nls",
+		])
+	for table in tables:
+		mcopy(part_img, nls_dir / table, f"::/WINDOWS/system32/{Path(table).name}")
 
+	# osloader also checks SYSTEM for the boot font.
 	fon = QEMU_BOOT_DIR / "vgaoem.fon"
-	if fon.exists() and fon.stat().st_size > 0:
+	mcopy(part_img, fon, "::/WINDOWS/SYSTEM/vgaoem.fon")
+	if profile == "gui":
+		fonts_dir = XP_ROOT / "windows/core/ntgdi/fonts"
+		for name in (
+			"cour.ttf", "lucon.ttf", "marlett.ttf", "micross.ttf", "tahoma.ttf", "tahomabd.ttf",
+			"sserife.fon", "vgafix.fon", "vgaoem.fon", "vgasys.fon",
+		):
+			mcopy(part_img, fonts_dir / name, f"::/WINDOWS/FONTS/{name}")
+			if name.endswith(".fon"):
+				mcopy(part_img, fonts_dir / name, f"::/WINDOWS/system32/{name}")
+	else:
 		mcopy(part_img, fon, "::/WINDOWS/system32/vgaoem.fon")
 		mcopy(part_img, fon, "::/WINDOWS/FONTS/vgaoem.fon")
-		mcopy(part_img, fon, "::/WINDOWS/SYSTEM/vgaoem.fon")
-
-	fonts_dir = HARNESS_DIR / "assets/fonts"
-	if profile == "gui" and fonts_dir.exists():
-		for fp in sorted(fonts_dir.iterdir()):
-			if fp.is_file():
-				mcopy(part_img, fp, f"::/WINDOWS/FONTS/{fp.name}")
-				if fp.suffix.lower() == ".fon":
-					mcopy(part_img, fp, f"::/WINDOWS/system32/{fp.name}")
 
 	# Minimal empty valid XP driver compat database (drvmain.sdb: major=2, minor=1, 'sdbf')
 	sdb_tmp = hive_dir / "_drvmain.sdb"
@@ -328,15 +330,15 @@ def populate_windows_tree(
 			if include_wowppc:
 				wp_dll = resolve_wowppc_dll(wowppc_dll)
 				if wp_dll is not None:
+					if syswow32_dir is None:
+						sw_dir = ensure_syswow32(SYSWOW32_CACHE_DIR, xp_x86_iso)
+						files = [sw_dir / name for name in SYSWOW32_FILES]
+					else:
+						files = check_syswow32(syswow32_dir)
 					mcopy(part_img, wp_dll, "::/WINDOWS/system32/wowppc.dll")
-					sw_dir = syswow32_dir if syswow32_dir is not None else ensure_syswow32(SYSWOW32_CACHE_DIR, xp_x86_iso)
-					if sw_dir is not None and sw_dir.is_dir():
-						mmd(part_img, "::/WINDOWS/SysWOW32")
-						for swf in sorted(sw_dir.iterdir()):
-							if swf.is_file():
-								mcopy(part_img, swf, f"::/WINDOWS/SysWOW32/{swf.name}")
-						if not (sw_dir / "msafd.dll").is_file() and (sw_dir / "mswsock.dll").is_file():
-							mcopy(part_img, sw_dir / "mswsock.dll", "::/WINDOWS/SysWOW32/msafd.dll")
+					mmd(part_img, "::/WINDOWS/SysWOW32")
+					for swf in files:
+						mcopy(part_img, swf, f"::/WINDOWS/SysWOW32/{swf.name}")
 
 		if profile == "gui":
 			required = ["services.exe", "scclient.dll", "lsass.exe", "sc.exe"]
@@ -1054,11 +1056,8 @@ def main() -> int:
 	ap.add_argument("--options", default="")
 	ap.add_argument("--profile", choices=("probe", "smss", "win32-base", "gui"), default="probe")
 	ap.add_argument("--ram-mb", type=int, default=12)
-	ap.add_argument("--no-wowppc", action="store_true", help="Skip staging wowppc.dll and SysWOW32")
+	add_wowppc_options(ap)
 	ap.add_argument("--service-test", action="store_true", help="Run the SCM and LSA smoke test on GUI boot")
-	ap.add_argument("--wowppc-dll", type=Path, default=None, help="Path to wowppc.dll")
-	ap.add_argument("--syswow32-dir", type=Path, default=None, help="Pre-extracted x86 SysWOW32 directory")
-	ap.add_argument("--xp-x86-iso", type=Path, default=DEFAULT_XP_X86_ISO, help="XP SP3 x86 ISO for SysWOW32 extraction")
 	args = ap.parse_args()
 	build_disk(
 		args.output,
