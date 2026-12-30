@@ -330,7 +330,7 @@ def populate_windows_tree(
 
 	# Boot / system drivers
 	if include_drivers:
-		drv_list = ["ramdisk.sys", "macide.sys", "fastfat.sys", "null.sys", "npfs.sys"]
+		drv_list = ["ramdisk.sys", "macide.sys", "fastfat.sys", "ksecdd.sys", "null.sys", "npfs.sys"]
 		if profile == "gui":
 			drv_list.extend([
 				"r128mp.sys", "macfb.sys", "wmilib.sys", "macusb.sys", "mouclass.sys", "kbdclass.sys", "macsnd.sys",
@@ -378,7 +378,11 @@ def populate_windows_tree(
 						mcopy(part_img, swf, f"::/WINDOWS/SysWOW32/{swf.name}")
 
 		if profile == "gui":
-			required = ["services.exe", "scclient.dll", "lsass.exe", "sc.exe"]
+			required = [
+				"services.exe", "scclient.dll", "lsass.exe", "lsasrv.dll",
+				"samsrv.dll", "samlib.dll",
+				"lsaclient.dll", "secur32.dll", "msasn1.dll", "cryptdll.dll", "msprivs.dll", "sc.exe",
+			]
 			if service_test:
 				required.append("svctest.exe")
 			for name in required:
@@ -896,6 +900,8 @@ def build_disk(
 		boot_drivers.append(("macide", "Primary Disk", "system32\\drivers\\macide.sys", 1))
 	if (OUT_DIR / "fastfat.sys").exists():
 		boot_drivers.append(("Fastfat", "Boot File System", "system32\\drivers\\fastfat.sys", 2))
+	if (OUT_DIR / "ksecdd.sys").exists():
+		boot_drivers.append(("KSecDD", "Base", "system32\\drivers\\ksecdd.sys", 1))
 	if (OUT_DIR / "null.sys").exists():
 		boot_drivers.append(("Null", "Base", "system32\\drivers\\null.sys", 1))
 	if (OUT_DIR / "npfs.sys").exists():

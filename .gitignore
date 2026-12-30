@@ -3,6 +3,11 @@
 **/obj/
 /net/um_obj/
 /net/tool_obj/
+/lsass/obj_deps/
+/lsass/obj_lsasrv/
+/lsass/obj_lsaclient/
+/lsass/obj_samlib/
+/lsass/obj_samsrv/
 **/gen/
 **/overlay/
 **/lib/

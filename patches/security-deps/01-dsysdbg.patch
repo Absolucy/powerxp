@@ -1,0 +1,15 @@
+diff --git a/ds/security/common/debug/debuglib/except.c b/ds/security/common/debug/debuglib/except.c
+index a696d538b93e33487f8514d2afde2ca1fc14d73d..54a7a717b3ba5ccb84f7d98b59103d6e4705fa94 100644
+--- a/ds/security/common/debug/debuglib/except.c
++++ b/ds/security/common/debug/debuglib/except.c
+@@ -217,8 +217,9 @@ DbgpDumpContextRecord(
+ 
+ VOID
+ DbgpDumpException(
+-    PEXCEPTION_POINTERS pExceptInfo)
++    PVOID p)
+ {
++    PEXCEPTION_POINTERS pExceptInfo = (PEXCEPTION_POINTERS)p;
+     BOOL StopOnException;
+ 
+     StopOnException = DbgpDumpExceptionRecord(pExceptInfo->ExceptionRecord);

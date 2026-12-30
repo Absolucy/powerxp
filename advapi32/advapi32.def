@@ -44,6 +44,36 @@ EXPORTS
     GetUserNameW
     GetUserNameA
     CreateProcessAsUserW
+    SystemFunction001
+    SystemFunction002
+    SystemFunction003
+    SystemFunction004
+    SystemFunction005
+    SystemFunction006
+    SystemFunction007
+    SystemFunction008
+    SystemFunction009
+    SystemFunction012
+    SystemFunction013
+    SystemFunction014
+    SystemFunction015
+    SystemFunction016
+    SystemFunction017
+    SystemFunction018
+    SystemFunction019
+    SystemFunction020
+    SystemFunction021
+    SystemFunction022
+    SystemFunction023
+    SystemFunction024
+    SystemFunction025
+    SystemFunction026
+    SystemFunction027
+    SystemFunction030
+    SystemFunction031
+    SystemFunction032
+    SystemFunction033
+    SystemFunction035
     SystemFunction036
     RegisterEventSourceW
     DeregisterEventSource
@@ -101,10 +131,55 @@ EXPORTS
     DuplicateEncryptionInfoFile
     DuplicateToken
     InstallApplication
-    LsaClose
-    LsaFreeMemory
-    LsaOpenPolicy
-    LsaQueryInformationPolicy
+    LsaAddAccountRights=lsaclient.LsaAddAccountRights
+    LsaAddPrivilegesToAccount=lsaclient.LsaAddPrivilegesToAccount
+    LsaClose=lsaclient.LsaClose
+    LsaCreateAccount=lsaclient.LsaCreateAccount
+    LsaCreateSecret=lsaclient.LsaCreateSecret
+    LsaCreateTrustedDomain=lsaclient.LsaCreateTrustedDomain
+    LsaCreateTrustedDomainEx=lsaclient.LsaCreateTrustedDomainEx
+    LsaDelete=lsaclient.LsaDelete
+    LsaDeleteTrustedDomain=lsaclient.LsaDeleteTrustedDomain
+    LsaEnumerateAccountRights=lsaclient.LsaEnumerateAccountRights
+    LsaEnumerateAccounts=lsaclient.LsaEnumerateAccounts
+    LsaEnumerateAccountsWithUserRight=lsaclient.LsaEnumerateAccountsWithUserRight
+    LsaEnumeratePrivileges=lsaclient.LsaEnumeratePrivileges
+    LsaEnumeratePrivilegesAccount=lsaclient.LsaEnumeratePrivilegesAccount
+    LsaEnumerateTrustedDomains=lsaclient.LsaEnumerateTrustedDomains
+    LsaEnumerateTrustedDomainsEx=lsaclient.LsaEnumerateTrustedDomainsEx
+    LsaFreeMemory=lsaclient.LsaFreeMemory
+    LsaGetQuotasForAccount=lsaclient.LsaGetQuotasForAccount
+    LsaGetSystemAccessAccount=lsaclient.LsaGetSystemAccessAccount
+    LsaLookupNames=lsaclient.LsaLookupNames
+    LsaLookupNames2=lsaclient.LsaLookupNames2
+    LsaLookupPrivilegeDisplayName=lsaclient.LsaLookupPrivilegeDisplayName
+    LsaLookupPrivilegeName=lsaclient.LsaLookupPrivilegeName
+    LsaLookupPrivilegeValue=lsaclient.LsaLookupPrivilegeValue
+    LsaLookupSids=lsaclient.LsaLookupSids
+    LsaNtStatusToWinError=lsaclient.LsaNtStatusToWinError
+    LsaOpenAccount=lsaclient.LsaOpenAccount
+    LsaOpenPolicy=lsaclient.LsaOpenPolicy
+    LsaOpenSecret=lsaclient.LsaOpenSecret
+    LsaOpenTrustedDomain=lsaclient.LsaOpenTrustedDomain
+    LsaOpenTrustedDomainByName=lsaclient.LsaOpenTrustedDomainByName
+    LsaQueryDomainInformationPolicy=lsaclient.LsaQueryDomainInformationPolicy
+    LsaQueryInformationPolicy=lsaclient.LsaQueryInformationPolicy
+    LsaQuerySecret=lsaclient.LsaQuerySecret
+    LsaQuerySecurityObject=lsaclient.LsaQuerySecurityObject
+    LsaQueryTrustedDomainInfo=lsaclient.LsaQueryTrustedDomainInfo
+    LsaQueryTrustedDomainInfoByName=lsaclient.LsaQueryTrustedDomainInfoByName
+    LsaRemoveAccountRights=lsaclient.LsaRemoveAccountRights
+    LsaRemovePrivilegesFromAccount=lsaclient.LsaRemovePrivilegesFromAccount
+    LsaRetrievePrivateData=lsaclient.LsaRetrievePrivateData
+    LsaSetDomainInformationPolicy=lsaclient.LsaSetDomainInformationPolicy
+    LsaSetInformationPolicy=lsaclient.LsaSetInformationPolicy
+    LsaSetQuotasForAccount=lsaclient.LsaSetQuotasForAccount
+    LsaSetSecret=lsaclient.LsaSetSecret
+    LsaSetSecurityObject=lsaclient.LsaSetSecurityObject
+    LsaSetSystemAccessAccount=lsaclient.LsaSetSystemAccessAccount
+    LsaSetTrustedDomainInfoByName=lsaclient.LsaSetTrustedDomainInfoByName
+    LsaSetTrustedDomainInformation=lsaclient.LsaSetTrustedDomainInformation
+    LsaStorePrivateData=lsaclient.LsaStorePrivateData
     RegNotifyChangeKeyValue
     RegQueryValueA
     RegSetValueA
@@ -129,6 +204,15 @@ EXPORTS
     GetKernelObjectSecurity
     LookupAccountNameA
     LookupPrivilegeValueA
+    EqualDomainSid
+    GetWindowsAccountDomainSid
+    IsTokenRestricted
+    RegisterTraceGuidsW
+    GetTraceLoggerHandle
+    TraceEvent
+    ReportEventA
+    ElfRegisterEventSourceW
+    ElfReportEventW
     ChangeServiceConfig2W=scclient.ChangeServiceConfig2W
     ChangeServiceConfigW=scclient.ChangeServiceConfigW
     CloseServiceHandle=scclient.CloseServiceHandle
@@ -157,3 +241,13 @@ EXPORTS
     StartServiceCtrlDispatcherW=scclient.StartServiceCtrlDispatcherW
     StartServiceW=scclient.StartServiceW
     UnlockServiceDatabase=scclient.UnlockServiceDatabase
+
+    GetSidIdentifierAuthority
+    FindFirstFreeAce
+    AddAccessAllowedObjectAce
+    AddAccessDeniedObjectAce
+    AddAuditAccessAce
+    ConvertSidToStringSidA
+    GetTraceEnableLevel
+    ElfDeregisterEventSource
+    RegReplaceKeyW

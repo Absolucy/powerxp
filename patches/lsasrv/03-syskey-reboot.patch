@@ -1,0 +1,200 @@
+diff --git a/ds/security/base/lsa/server/dspolicy/dbinit.c b/ds/security/base/lsa/server/dspolicy/dbinit.c
+index ad1f4596c9dc4faf735b6e6cd9370533b6455bcb..f631cb890e0c4229c31eb1c57eb508a8d33b8b3a 100644
+--- a/ds/security/base/lsa/server/dspolicy/dbinit.c
++++ b/ds/security/base/lsa/server/dspolicy/dbinit.c
+@@ -4707,98 +4707,111 @@ LsapDbGetSyskeyFromWinlogon()
+ 
+         if (!NT_SUCCESS(Status))
+         {
+-            //
+-            // Winlogon may fail if secret encryption is not enabled. In those
+-            // cases continue. Else Fail the boot
+-            //
+-            if (WxNone==StoredEncryptionKeyData.BootType)
++            if (WxStored == StoredEncryptionKeyData.BootType)
++            {
++                /* Minimal winlogon does not host wxlpc; read registry SysKey directly on reboot. */
++                SyskeyLen = LSAP_SYSKEY_SIZE;
++                Status = WxReadSysKey(&SyskeyLen, SyskeyBuffer);
++                if (NT_SUCCESS(Status))
++                {
++                    Status = LsapDbDecryptKeyWithSyskey(
++                                 &StoredEncryptionKeyData,
++                                 SyskeyBuffer,
++                                 LSAP_SYSKEY_SIZE
++                                 );
++                }
++            }
++            else if (WxNone == StoredEncryptionKeyData.BootType)
+             {
+                 Status = STATUS_SUCCESS;
+             }
+-
+-            goto Cleanup;
++            else
++            {
++                goto Cleanup;
++            }
+         }
+-
+-
+-        for (Tries = 0; Tries < LSAP_BOOT_KEY_RETRY_COUNT ; Tries++ )
++        else
+         {
+-
+-            //
+-            // restore the data which need to be decrypted.
+-            //
+-
+-            StoredEncryptionKeyData = TempStoredEncryptionKeyData;
+-
+-            //
+-            // Retry this RETRY_COUNT_TIMES, this allows the user a chance
+-            // to correct himself, in case he entered a wrong boot password
+-            //
+-
+-            if (WxNone!=StoredEncryptionKeyData.BootType)
++            for (Tries = 0; Tries < LSAP_BOOT_KEY_RETRY_COUNT ; Tries++ )
+             {
+-                //
+-                // Get the key to be used to decrypt the PEK list
+-                //
+-
+-                Status = WxGetKeyData(
+-                            WinlogonHandle,
+-                            StoredEncryptionKeyData.BootType,
+-                            LSAP_SYSKEY_SIZE,
+-                            SyskeyBuffer,
+-                            &SyskeyLen
+-                            );
+-
+-                if (!NT_SUCCESS(Status)) {
+-                    goto Cleanup;
+-                }
+-
+-                ASSERT(SyskeyLen==LSAP_SYSKEY_SIZE);
+-
+ 
+                 //
+-                // Decrypt the Blob passed in with the key supplied by winlogon
++                // restore the data which need to be decrypted.
+                 //
+ 
+-                Status =    LsapDbDecryptKeyWithSyskey(
+-                                    &StoredEncryptionKeyData ,
+-                                    SyskeyBuffer,
+-                                    LSAP_SYSKEY_SIZE
+-                                    );
++                StoredEncryptionKeyData = TempStoredEncryptionKeyData;
+ 
+-                if (!NT_SUCCESS(Status))
++                //
++                // Retry this RETRY_COUNT_TIMES, this allows the user a chance
++                // to correct himself, in case he entered a wrong boot password
++                //
++
++                if (WxNone!=StoredEncryptionKeyData.BootType)
+                 {
+-                    DecryptStatus = STATUS_WRONG_PASSWORD;
++                    //
++                    // Get the key to be used to decrypt the PEK list
++                    //
++
++                    Status = WxGetKeyData(
++                                WinlogonHandle,
++                                StoredEncryptionKeyData.BootType,
++                                LSAP_SYSKEY_SIZE,
++                                SyskeyBuffer,
++                                &SyskeyLen
++                                );
++
++                    if (!NT_SUCCESS(Status)) {
++                        goto Cleanup;
++                    }
++
++                    ASSERT(SyskeyLen==LSAP_SYSKEY_SIZE);
++
++
++                    //
++                    // Decrypt the Blob passed in with the key supplied by winlogon
++                    //
++
++                    Status =    LsapDbDecryptKeyWithSyskey(
++                                        &StoredEncryptionKeyData ,
++                                        SyskeyBuffer,
++                                        LSAP_SYSKEY_SIZE
++                                        );
++
++                    if (!NT_SUCCESS(Status))
++                    {
++                        DecryptStatus = STATUS_WRONG_PASSWORD;
++                    }
++                    else
++                    {
++                        //
++                        // We successfully decrypted, break out of the loop
++                        //
++
++                        DecryptStatus = STATUS_SUCCESS;
++                        break;
++                    }
+                 }
+                 else
+                 {
+-                    //
+-                    // We successfully decrypted, break out of the loop
+-                    //
+-
+-                    DecryptStatus = STATUS_SUCCESS;
+                     break;
+                 }
+             }
+-            else
+-            {
+-                break;
++
++            //
++            // Tell winlogon regarding success or failure of the scheme
++            //
++
++            Status = WxReportResults(
++                        WinlogonHandle,
++                        DecryptStatus
++                        );
++
++            if (!NT_SUCCESS(Status)) {
++                goto Cleanup;
+             }
++
++            Status = DecryptStatus;
+         }
+-
+-        //
+-        // Tell winlogon regarding success or failure of the scheme
+-        //
+-
+-        Status = WxReportResults(
+-                    WinlogonHandle,
+-                    DecryptStatus
+-                    );
+-
+-        if (!NT_SUCCESS(Status)) {
+-            goto Cleanup;
+-        }
+-
+-        Status = DecryptStatus;
+     }
+ 
+     if (NT_SUCCESS(Status))
+diff --git a/ds/security/common/wxlpc/client/wxcli.c b/ds/security/common/wxlpc/client/wxcli.c
+--- a/ds/security/common/wxlpc/client/wxcli.c
++++ b/ds/security/common/wxlpc/client/wxcli.c
+@@ -385,7 +385,8 @@ WxpObfuscateKey(
+         FailCount++;
+     }
+ 
++    RegFlushKey(LsaKey);
+     RegCloseKey(LsaKey);
+     return TRUE ;
+ 
+ }

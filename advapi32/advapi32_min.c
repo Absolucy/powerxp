@@ -9,6 +9,46 @@
 #include <ntrtl.h>
 #include <nturtl.h>
 #include <windows.h>
+#include <ntddksec.h>
+
+#ifndef RTL_ENCRYPT_OPTION_CROSS_PROCESS
+#define RTL_ENCRYPT_OPTION_CROSS_PROCESS 0x01
+#define RTL_ENCRYPT_OPTION_SAME_LOGON    0x02
+#endif
+
+static HANDLE g_KsecDevice = NULL;
+
+static HANDLE
+AdvGetKsecDevice(VOID)
+{
+	UNICODE_STRING name;
+	OBJECT_ATTRIBUTES oa;
+	IO_STATUS_BLOCK iosb;
+	HANDLE hFile = g_KsecDevice;
+	NTSTATUS st;
+
+	if (hFile)
+		return hFile;
+
+	RtlInitUnicodeString(&name, DD_KSEC_DEVICE_NAME_U);
+	InitializeObjectAttributes(&oa, &name, 0, NULL, NULL);
+	st = NtOpenFile(
+		&hFile,
+		SYNCHRONIZE | FILE_READ_DATA,
+		&oa,
+		&iosb,
+		FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+		FILE_SYNCHRONOUS_IO_ALERT
+	);
+	if (!NT_SUCCESS(st))
+		return NULL;
+
+	if (InterlockedCompareExchange((LONG *)&g_KsecDevice, (LONG)hFile, 0) != 0) {
+		NtClose(hFile);
+		return g_KsecDevice;
+	}
+	return hFile;
+}
 
 BOOL
 WINAPI
@@ -19,8 +59,11 @@ DllMain(
 	)
 {
 	UNREFERENCED_PARAMETER(Instance);
-	UNREFERENCED_PARAMETER(Reason);
-	UNREFERENCED_PARAMETER(Reserved);
+	if (Reason == DLL_PROCESS_DETACH && !Reserved && g_KsecDevice) {
+		HANDLE h = (HANDLE)InterlockedExchange((LONG *)&g_KsecDevice, 0);
+		if (h)
+			NtClose(h);
+	}
 	return TRUE;
 }
 
@@ -814,22 +857,48 @@ RegQueryInfoKeyW(
 	BOOLEAN closeKey = FALSE;
 	UCHAR stackBuf[256];
 	PKEY_FULL_INFORMATION info = (PKEY_FULL_INFORMATION)stackBuf;
+	ULONG bufLen = sizeof(stackBuf);
 	ULONG resLen = 0;
+	LONG ret = ERROR_SUCCESS;
 	NTSTATUS st;
 
 	UNREFERENCED_PARAMETER(lpReserved);
+	if (lpClass != NULL && lpcchClass == NULL) {
+		return ERROR_INVALID_PARAMETER;
+	}
 	st = AdvOpenPredefinedKey(hKey, KEY_QUERY_VALUE, &key, &closeKey);
 	if (!NT_SUCCESS(st)) {
 		return (LONG)RtlNtStatusToDosError(st);
 	}
-	st = NtQueryKey(key, KeyFullInformation, info, sizeof(stackBuf), &resLen);
+	st = NtQueryKey(key, KeyFullInformation, info, bufLen, &resLen);
+	if (st == STATUS_BUFFER_OVERFLOW && resLen > bufLen) {
+		info = (PKEY_FULL_INFORMATION)RtlAllocateHeap(RtlProcessHeap(), 0, resLen);
+		if (info == NULL) {
+			if (closeKey) NtClose(key);
+			return ERROR_NOT_ENOUGH_MEMORY;
+		}
+		bufLen = resLen;
+		st = NtQueryKey(key, KeyFullInformation, info, bufLen, &resLen);
+	}
 	if (closeKey) NtClose(key);
 	if (!NT_SUCCESS(st)) {
+		if ((PVOID)info != (PVOID)stackBuf) RtlFreeHeap(RtlProcessHeap(), 0, info);
 		return (LONG)RtlNtStatusToDosError(st);
 	}
-	if (lpClass != NULL && lpcchClass != NULL && *lpcchClass > 0) {
-		lpClass[0] = L'\0';
-		*lpcchClass = 0;
+	if (lpClass != NULL) {
+		DWORD cch = info->ClassLength / sizeof(WCHAR);
+		if (cch + 1 > *lpcchClass) {
+			*lpcchClass = cch;
+			ret = ERROR_MORE_DATA;
+		} else {
+			if (cch > 0) {
+				RtlCopyMemory(lpClass, (const BYTE *)info + info->ClassOffset, cch * sizeof(WCHAR));
+			}
+			lpClass[cch] = L'\0';
+			*lpcchClass = cch;
+		}
+	} else if (lpcchClass != NULL) {
+		*lpcchClass = info->ClassLength / sizeof(WCHAR);
 	}
 	if (lpcSubKeys) *lpcSubKeys = info->SubKeys;
 	if (lpcbMaxSubKeyLen) *lpcbMaxSubKeyLen = info->MaxNameLen / sizeof(WCHAR);
@@ -842,7 +911,8 @@ RegQueryInfoKeyW(
 		lpftLastWriteTime->dwLowDateTime = info->LastWriteTime.LowPart;
 		lpftLastWriteTime->dwHighDateTime = (DWORD)info->LastWriteTime.HighPart;
 	}
-	return ERROR_SUCCESS;
+	if ((PVOID)info != (PVOID)stackBuf) RtlFreeHeap(RtlProcessHeap(), 0, info);
+	return ret;
 }
 
 /*
@@ -1269,13 +1339,38 @@ SystemFunction036(
 	ULONG RandomBufferLength
 	)
 {
-	static ULONG seed = 0x12345678UL;
+	HANDLE hKsec;
 	PUCHAR p = (PUCHAR)RandomBuffer;
-	ULONG i;
+	ULONG remaining = RandomBufferLength;
 
-	for (i = 0; i < RandomBufferLength; i++) {
-		seed = RtlRandom(&seed);
-		p[i] = (UCHAR)(seed >> 16);
+	if (remaining == 0)
+		return TRUE;
+	if (!p)
+		return FALSE;
+
+	hKsec = AdvGetKsecDevice();
+	if (!hKsec)
+		return FALSE;
+
+	while (remaining > 0) {
+		IO_STATUS_BLOCK iosb;
+		ULONG chunk = remaining > 65536UL ? 65536UL : remaining;
+		NTSTATUS st = NtDeviceIoControlFile(
+			hKsec,
+			NULL,
+			NULL,
+			NULL,
+			&iosb,
+			IOCTL_KSEC_RNG,
+			NULL,
+			0,
+			p,
+			chunk
+		);
+		if (!NT_SUCCESS(st))
+			return FALSE;
+		p += chunk;
+		remaining -= chunk;
 	}
 	return TRUE;
 }
@@ -1793,10 +1888,22 @@ RegQueryInfoKeyA(
 	PFILETIME lpftLastWriteTime
 	)
 {
-	LONG err = RegQueryInfoKeyW(
+	WCHAR stackCls[256];
+	LPWSTR wCls = NULL;
+	DWORD wCap = 0;
+	LONG err;
+
+	if (lpClass != NULL) {
+		if (lpcchClass == NULL) {
+			return ERROR_INVALID_PARAMETER;
+		}
+		wCls = stackCls;
+		wCap = RTL_NUMBER_OF(stackCls);
+	}
+	err = RegQueryInfoKeyW(
 		hKey,
-		NULL,
-		NULL,
+		wCls,
+		lpClass != NULL ? &wCap : lpcchClass,
 		lpReserved,
 		lpcSubKeys,
 		lpcbMaxSubKeyLen,
@@ -1807,9 +1914,44 @@ RegQueryInfoKeyA(
 		lpcbSecurityDescriptor,
 		lpftLastWriteTime
 	);
-	if (err == ERROR_SUCCESS && lpClass != NULL && lpcchClass != NULL && *lpcchClass > 0) {
-		lpClass[0] = '\0';
-		*lpcchClass = 0;
+	if (err == ERROR_MORE_DATA && lpClass != NULL) {
+		wCap += 1;
+		wCls = (LPWSTR)RtlAllocateHeap(RtlProcessHeap(), 0, wCap * sizeof(WCHAR));
+		if (wCls == NULL) {
+			return ERROR_NOT_ENOUGH_MEMORY;
+		}
+		err = RegQueryInfoKeyW(
+			hKey,
+			wCls,
+			&wCap,
+			lpReserved,
+			lpcSubKeys,
+			lpcbMaxSubKeyLen,
+			lpcbMaxClassLen,
+			lpcValues,
+			lpcbMaxValueNameLen,
+			lpcbMaxValueLen,
+			lpcbSecurityDescriptor,
+			lpftLastWriteTime
+		);
+	}
+	if (err == ERROR_SUCCESS && lpClass != NULL) {
+		ULONG ansiLen = 0;
+		ULONG written = 0;
+		RtlUnicodeToMultiByteSize(&ansiLen, wCls, wCap * sizeof(WCHAR));
+		if (ansiLen + 1 > *lpcchClass) {
+			*lpcchClass = ansiLen;
+			err = ERROR_MORE_DATA;
+		} else {
+			if (ansiLen > 0) {
+				RtlUnicodeToMultiByteN(lpClass, ansiLen, &written, wCls, wCap * sizeof(WCHAR));
+			}
+			lpClass[written] = '\0';
+			*lpcchClass = written;
+		}
+	}
+	if (wCls != NULL && wCls != stackCls) {
+		RtlFreeHeap(RtlProcessHeap(), 0, wCls);
 	}
 	return err;
 }
@@ -2237,6 +2379,61 @@ ImpersonateNamedPipeClient(
 	return AdvSetLastErrorFromStatus(st);
 }
 
+static NTSTATUS
+AdvKsecCryptMemory(
+	PVOID Memory,
+	ULONG MemoryLength,
+	ULONG OptionFlags,
+	BOOLEAN Decrypt
+	)
+{
+	HANDLE hKsec;
+	IO_STATUS_BLOCK iosb;
+	ULONG ioctl;
+
+	switch (OptionFlags) {
+	case 0:
+		ioctl = Decrypt ? IOCTL_KSEC_DECRYPT_MEMORY : IOCTL_KSEC_ENCRYPT_MEMORY;
+		break;
+	case RTL_ENCRYPT_OPTION_CROSS_PROCESS:
+		ioctl = Decrypt ? IOCTL_KSEC_DECRYPT_MEMORY_CROSS_PROC : IOCTL_KSEC_ENCRYPT_MEMORY_CROSS_PROC;
+		break;
+	case RTL_ENCRYPT_OPTION_SAME_LOGON:
+		ioctl = Decrypt ? IOCTL_KSEC_DECRYPT_MEMORY_SAME_LOGON : IOCTL_KSEC_ENCRYPT_MEMORY_SAME_LOGON;
+		break;
+	default:
+		return STATUS_INVALID_PARAMETER;
+	}
+
+	hKsec = AdvGetKsecDevice();
+	if (!hKsec)
+		return STATUS_UNSUCCESSFUL;
+
+	return NtDeviceIoControlFile(
+		hKsec,
+		NULL,
+		NULL,
+		NULL,
+		&iosb,
+		ioctl,
+		Memory,
+		MemoryLength,
+		Memory,
+		MemoryLength
+	);
+}
+
+BOOL
+WINAPI
+SystemFunction035(
+	LPCSTR lpszDllFilePath
+	)
+{
+	/* PowerXP builds do not ship Microsoft Authenticode .sig sidecars for SSPI DLLs. */
+	(void)lpszDllFilePath;
+	return TRUE;
+}
+
 NTSTATUS
 WINAPI
 SystemFunction040(
@@ -2245,10 +2442,7 @@ SystemFunction040(
 	ULONG OptionFlags
 	)
 {
-	(void)Memory;
-	(void)MemoryLength;
-	(void)OptionFlags;
-	return STATUS_SUCCESS;
+	return AdvKsecCryptMemory(Memory, MemoryLength, OptionFlags, FALSE);
 }
 
 NTSTATUS
@@ -2259,10 +2453,7 @@ SystemFunction041(
 	ULONG OptionFlags
 	)
 {
-	(void)Memory;
-	(void)MemoryLength;
-	(void)OptionFlags;
-	return STATUS_SUCCESS;
+	return AdvKsecCryptMemory(Memory, MemoryLength, OptionFlags, TRUE);
 }
 
 ULONG
@@ -2380,8 +2571,6 @@ DuplicateToken(
 	return AdvSetLastErrorFromStatus(st);
 }
 
-static ULONG g_AdvRandState = 0x5A17C3E9UL;
-
 BOOL
 WINAPI
 CryptAcquireContextA(
@@ -2434,22 +2623,15 @@ CryptGenRandom(
 	BYTE *pbBuffer
 	)
 {
-	DWORD i;
-	ULONG s;
 	(void)hProv;
 	if (!pbBuffer && dwLen) {
 		SetLastError(ERROR_INVALID_PARAMETER);
 		return FALSE;
 	}
-	s = g_AdvRandState ^ GetTickCount() ^ (GetCurrentThreadId() * 0x9E3779B9UL);
-	if (!s) s = 0x12345678UL;
-	for (i = 0; i < dwLen; i++) {
-		s ^= s << 13;
-		s ^= s >> 17;
-		s ^= s << 5;
-		pbBuffer[i] = (BYTE)(s & 0xFF);
+	if (!SystemFunction036(pbBuffer, dwLen)) {
+		SetLastError(NTE_FAIL);
+		return FALSE;
 	}
-	g_AdvRandState = s;
 	return TRUE;
 }
 
@@ -2995,4 +3177,354 @@ LookupPrivilegeValueA(
 	if (!lpName || !MultiByteToWideChar(CP_ACP, 0, lpName, -1, wName, 128))
 		return FALSE;
 	return LookupPrivilegeValueW(pSys, wName, lpLuid);
+}
+
+static BOOL
+AdvExtractDomainSid(PSID pSid, SID *outDom)
+{
+	static const SID_IDENTIFIER_AUTHORITY ntAuth = SECURITY_NT_AUTHORITY;
+	UCHAR count;
+	ULONG i;
+	if (!pSid || !RtlValidSid(pSid))
+		return FALSE;
+	count = *RtlSubAuthorityCountSid(pSid);
+	if (RtlEqualMemory(RtlIdentifierAuthoritySid(pSid), &ntAuth, sizeof(ntAuth)) &&
+		count >= 1 && *RtlSubAuthoritySid(pSid, 0) == SECURITY_NT_NON_UNIQUE) {
+		if (count < 4)
+			return FALSE;
+		RtlInitializeSid(outDom, (PSID_IDENTIFIER_AUTHORITY)&ntAuth, 4);
+		for (i = 0; i < 4; i++)
+			*RtlSubAuthoritySid(outDom, i) = *RtlSubAuthoritySid(pSid, i);
+		return TRUE;
+	}
+	return FALSE;
+}
+
+BOOL
+WINAPI
+EqualDomainSid(
+	PSID pSid1,
+	PSID pSid2,
+	BOOL *pfEqual
+	)
+{
+	UCHAR dom1[SECURITY_MAX_SID_SIZE], dom2[SECURITY_MAX_SID_SIZE];
+	if (!pfEqual || !pSid1 || !pSid2 || !RtlValidSid(pSid1) || !RtlValidSid(pSid2)) {
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return FALSE;
+	}
+	if (!AdvExtractDomainSid(pSid1, (SID *)dom1) || !AdvExtractDomainSid(pSid2, (SID *)dom2)) {
+		SetLastError(ERROR_NON_DOMAIN_SID);
+		return FALSE;
+	}
+	*pfEqual = RtlEqualSid((PSID)dom1, (PSID)dom2) ? TRUE : FALSE;
+	return TRUE;
+}
+
+BOOL
+WINAPI
+GetWindowsAccountDomainSid(
+	PSID pSid,
+	PSID pDomainSid,
+	DWORD *cbDomainSid
+	)
+{
+	UCHAR dom[SECURITY_MAX_SID_SIZE];
+	ULONG len;
+	if (!cbDomainSid || !pSid || !RtlValidSid(pSid)) {
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return FALSE;
+	}
+	if (!AdvExtractDomainSid(pSid, (SID *)dom)) {
+		SetLastError(ERROR_NON_DOMAIN_SID);
+		return FALSE;
+	}
+	len = RtlLengthSid((PSID)dom);
+	if (*cbDomainSid < len || !pDomainSid) {
+		*cbDomainSid = len;
+		SetLastError(ERROR_INSUFFICIENT_BUFFER);
+		return FALSE;
+	}
+	RtlCopySid(*cbDomainSid, pDomainSid, (PSID)dom);
+	*cbDomainSid = len;
+	return TRUE;
+}
+
+BOOL
+WINAPI
+IsTokenRestricted(
+	HANDLE TokenHandle
+	)
+{
+	ULONG needed = 0;
+	NTSTATUS st = NtQueryInformationToken(
+		TokenHandle, TokenRestrictedSids, NULL, 0, &needed);
+	if (st == STATUS_BUFFER_TOO_SMALL && needed > sizeof(TOKEN_GROUPS)) {
+		PTOKEN_GROUPS groups = (PTOKEN_GROUPS)HeapAlloc(GetProcessHeap(), 0, needed);
+		if (groups) {
+			BOOL restricted = FALSE;
+			if (NT_SUCCESS(NtQueryInformationToken(
+					TokenHandle, TokenRestrictedSids, groups, needed, &needed))) {
+				restricted = groups->GroupCount > 0;
+			}
+			HeapFree(GetProcessHeap(), 0, groups);
+			return restricted;
+		}
+	}
+	return FALSE;
+}
+
+ULONG
+WINAPI
+RegisterTraceGuidsW(
+	PVOID RequestAddress,
+	PVOID RequestContext,
+	LPCGUID ControlGuid,
+	ULONG GuidCount,
+	PVOID TraceGuidReg,
+	LPCWSTR MofImagePath,
+	LPCWSTR MofResourceName,
+	PULONG64 RegistrationHandle
+	)
+{
+	(void)RequestAddress; (void)RequestContext; (void)ControlGuid;
+	(void)GuidCount; (void)TraceGuidReg; (void)MofImagePath; (void)MofResourceName;
+	if (RegistrationHandle)
+		*RegistrationHandle = 1;
+	return ERROR_SUCCESS;
+}
+
+ULONG64
+WINAPI
+GetTraceLoggerHandle(
+	PVOID Buffer
+	)
+{
+	(void)Buffer;
+	return 0;
+}
+
+ULONG
+WINAPI
+TraceEvent(
+	ULONG64 TraceHandle,
+	PVOID EventTrace
+	)
+{
+	(void)TraceHandle; (void)EventTrace;
+	return ERROR_SUCCESS;
+}
+
+BOOL
+WINAPI
+ReportEventA(
+	HANDLE hEventLog,
+	WORD wType,
+	WORD wCategory,
+	DWORD dwEventID,
+	PSID lpUserSid,
+	WORD wNumStrings,
+	DWORD dwDataSize,
+	LPCSTR *lpStrings,
+	LPVOID lpRawData
+	)
+{
+	(void)hEventLog; (void)wType; (void)wCategory; (void)dwEventID;
+	(void)lpUserSid; (void)wNumStrings; (void)dwDataSize;
+	(void)lpStrings; (void)lpRawData;
+	return TRUE;
+}
+
+NTSTATUS
+NTAPI
+ElfRegisterEventSourceW(
+	PUNICODE_STRING UNCServerName,
+	PUNICODE_STRING ModuleName,
+	PHANDLE LogHandle
+	)
+{
+	(void)UNCServerName; (void)ModuleName;
+	if (LogHandle)
+		*LogHandle = (HANDLE)(ULONG_PTR)0x454C4601;
+	return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+ElfReportEventW(
+	HANDLE LogHandle,
+	USHORT EventType,
+	USHORT EventCategory,
+	ULONG EventID,
+	PSID UserSID,
+	USHORT NumStrings,
+	ULONG DataSize,
+	PUNICODE_STRING *Strings,
+	PVOID Data,
+	USHORT Flags,
+	PULONG RecordNumber,
+	PULONG TimeWritten
+	)
+{
+	(void)LogHandle; (void)EventType; (void)EventCategory; (void)EventID;
+	(void)UserSID; (void)NumStrings; (void)DataSize; (void)Strings;
+	(void)Data; (void)Flags;
+	if (RecordNumber) *RecordNumber = 0;
+	if (TimeWritten) *TimeWritten = 0;
+	return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+ElfDeregisterEventSource(
+	HANDLE LogHandle
+	)
+{
+	(void)LogHandle;
+	return STATUS_SUCCESS;
+}
+
+UCHAR
+WINAPI
+GetTraceEnableLevel(
+	ULONG64 TraceHandle
+	)
+{
+	(void)TraceHandle;
+	return 0;
+}
+
+PSID_IDENTIFIER_AUTHORITY
+WINAPI
+GetSidIdentifierAuthority(
+	PSID pSid
+	)
+{
+	return RtlIdentifierAuthoritySid(pSid);
+}
+
+BOOL
+WINAPI
+FindFirstFreeAce(
+	PACL pAcl,
+	LPVOID *pAce
+	)
+{
+	return RtlFirstFreeAce(pAcl, pAce) ? TRUE : FALSE;
+}
+
+BOOL
+WINAPI
+AddAccessAllowedObjectAce(
+	PACL pAcl,
+	DWORD dwAceRevision,
+	DWORD AceFlags,
+	DWORD AccessMask,
+	GUID *ObjectTypeGuid,
+	GUID *InheritedObjectTypeGuid,
+	PSID pSid
+	)
+{
+	NTSTATUS st = RtlAddAccessAllowedObjectAce(
+		pAcl, dwAceRevision, AceFlags, AccessMask,
+		ObjectTypeGuid, InheritedObjectTypeGuid, pSid);
+	if (!NT_SUCCESS(st)) {
+		SetLastError(RtlNtStatusToDosError(st));
+		return FALSE;
+	}
+	return TRUE;
+}
+
+BOOL
+WINAPI
+AddAccessDeniedObjectAce(
+	PACL pAcl,
+	DWORD dwAceRevision,
+	DWORD AceFlags,
+	DWORD AccessMask,
+	GUID *ObjectTypeGuid,
+	GUID *InheritedObjectTypeGuid,
+	PSID pSid
+	)
+{
+	NTSTATUS st = RtlAddAccessDeniedObjectAce(
+		pAcl, dwAceRevision, AceFlags, AccessMask,
+		ObjectTypeGuid, InheritedObjectTypeGuid, pSid);
+	if (!NT_SUCCESS(st)) {
+		SetLastError(RtlNtStatusToDosError(st));
+		return FALSE;
+	}
+	return TRUE;
+}
+
+BOOL
+WINAPI
+AddAuditAccessAce(
+	PACL pAcl,
+	DWORD dwAceRevision,
+	DWORD dwAccessMask,
+	PSID pSid,
+	BOOL bAuditSuccess,
+	BOOL bAuditFailure
+	)
+{
+	NTSTATUS st = RtlAddAuditAccessAce(
+		pAcl, dwAceRevision, dwAccessMask, pSid,
+		(BOOLEAN)(bAuditSuccess != FALSE),
+		(BOOLEAN)(bAuditFailure != FALSE));
+	if (!NT_SUCCESS(st)) {
+		SetLastError(RtlNtStatusToDosError(st));
+		return FALSE;
+	}
+	return TRUE;
+}
+
+BOOL
+WINAPI
+ConvertSidToStringSidA(
+	PSID Sid,
+	LPSTR *StringSid
+	)
+{
+	UNICODE_STRING u;
+	NTSTATUS st;
+	ULONG len, i;
+	LPSTR out;
+
+	if (!Sid || !StringSid) {
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return FALSE;
+	}
+	*StringSid = NULL;
+	st = RtlConvertSidToUnicodeString(&u, Sid, TRUE);
+	if (!NT_SUCCESS(st)) {
+		SetLastError(RtlNtStatusToDosError(st));
+		return FALSE;
+	}
+	len = u.Length / sizeof(WCHAR);
+	out = (LPSTR)LocalAlloc(LMEM_FIXED, len + 1);
+	if (!out) {
+		RtlFreeUnicodeString(&u);
+		SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+		return FALSE;
+	}
+	for (i = 0; i < len; i++)
+		out[i] = (CHAR)(u.Buffer[i] & 0xFF);
+	out[len] = '\0';
+	RtlFreeUnicodeString(&u);
+	*StringSid = out;
+	return TRUE;
+}
+
+LONG
+WINAPI
+RegReplaceKeyW(
+	HKEY hKey,
+	LPCWSTR lpSubKey,
+	LPCWSTR lpNewFile,
+	LPCWSTR lpOldFile
+	)
+{
+	(void)hKey; (void)lpSubKey; (void)lpNewFile; (void)lpOldFile;
+	return ERROR_CALL_NOT_IMPLEMENTED;
 }

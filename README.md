@@ -19,10 +19,10 @@ PowerXP boots directly from a hybrid APM+MBR USB stick image (`out/xp_usb.img`, 
 ### Working
 
 - **Boot and Kernel:** `osloader.exe`, `ntkrnlmp.exe`, `hal.dll` (Mac99 Uni-North + MPIC), `bootvid.dll`, `kdcom.dll`, `libcntpr.lib`
-- **Storage, Filesystem, Input, and Video Drivers:** `fastfat.sys`, `npfs.sys` (named pipes), `null.sys`, `ramdisk.sys`, `wmilib.sys`, `kbdclass.sys`, `mouclass.sys`, `macusb.sys` (OHCI USB keyboard, mouse, hub, and mass storage), `macide.sys`, `macfb.sys` / `framebuf.dll`, `r128mp.sys` / `r128disp.dll`
+- **Storage, Filesystem, Input, Security, and Video Drivers:** `fastfat.sys`, `ksecdd.sys` (XP kernel security provider with PowerPC `rsa32k` crypto, Time Base RNG entropy, `\Device\KsecDD` RNG and DES-X memory encryption IOCTLs, and 38 kernel exports), `npfs.sys` (named pipes), `null.sys`, `ramdisk.sys`, `wmilib.sys`, `kbdclass.sys`, `mouclass.sys`, `macusb.sys` (OHCI USB keyboard, mouse, hub, and mass storage), `macide.sys`, `macfb.sys` / `framebuf.dll`, `r128mp.sys` / `r128disp.dll`
 - **Win32 Subsystem and Core DLLs:** `ntdll.dll`, `smss.exe`, `csrsrv.dll`, `csrss.exe`, `basesrv.dll`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll`, `advapi32.dll`, `msvcrt.dll`, `rpcrt4.dll`, `ole32.dll`, `oleaut32.dll` (full Wine/ReactOS OLE Automation + `ITypeLib`/`ITypeInfo` + PowerPC `DispCallFunc` + `stdole2.tlb`), `sxs.dll`, `msimg32.dll`, `winmm.dll`, `macsnd.dll`, `usp10.dll` (Uniscribe), `riched20.dll` (RichEdit 3.0) + `riched32.dll`, `gdiplus.dll` (GDI+ 1.0 + WinSxS `Microsoft.Windows.GdiPlus` 1.0.10.0)
 - **WOWPPC.** The optional maciNTosh runtime runs 32-bit x86 applications with retail XP SP1 DLLs in `C:\WINDOWS\SysWOW32`. It links precompiled PowerPC blocks from `wx86-aot --wowppc` sidecars to JIT code at runtime. Tested in QEMU with x86 Notepad, locale queries, threads, Winsock UDP loopback and BYOND 334 single-player movement.
-- **Services and local security.** Native PowerPC `services.exe` runs the XP Service Control Manager (SCM). Winlogon starts `lsass.exe`, which connects to the kernel security reference monitor and hosts `SamSs`. The XP `sc.exe` utility can query, configure, start and stop local services. Tested in QEMU on G4 and G3 (750).
+- **Services and local security.** Native PowerPC `services.exe` runs the XP Service Control Manager (SCM). Winlogon starts `lsass.exe`, which hosts full XP `lsasrv.dll` (SRM command ports, `SECURITY` hive with `RtlInitializeRXact` and SysKey, `msprivs.dll`, `ncacn_np` `lsarpc`/`efsrpc` RPC server, `\LsaAuthenticationPort` LPC with built-in `Negotiate`, `\Device\KsecDD` `IOCTL_KSEC_CONNECT_LSA`, and `SamSs`) and full XP `samsrv.dll` (registry-backed `SAM` hive with `Builtin` and Account domains, built-in `Administrator`/`Guest`/`Administrators` accounts, and `ncacn_np` `samr` RPC server), alongside `samlib.dll`, `secur32.dll`, `msasn1.dll`, `cryptdll.dll`, and the real XP `lsaclient.dll` RPC client forwarded from `advapi32.dll`. The XP `sc.exe` utility can query, configure, start and stop local services. Tested in QEMU on G4.
 - **Internet Explorer 6, Scripting, and XML:** `iexplore.exe`, `mshtml.dll`, `mshtmled.dll`, `msls31.dll`, `mlang.dll`, `wininet.dll`, `urlmon.dll`, `version.dll`, `schannel.dll` (TLS 1.2/1.3 via mbedTLS), `wintrust.dll`, `imgutil.dll`, `pngfilt.dll`, `inetcpl.cpl` + `inetcplc.dll`, `jscript.dll`, `vbscript.dll`, `msxml3.dll` (full DOM, XPath, XSLPattern, XSLT via static `libxml2` + `libxslt`, SAX2, MXWriter, XSD schema cache, and `XMLHTTP`)
 - **Shell, Theming, and Common Controls:** `winlogon.exe` (with built-in theme service), `uxtheme.dll`, `luna.msstyles`, `Bliss.bmp`, `comctl32.dll` (v5.82 and WinSxS v6.0), `comdlg32.dll`, `shlwapi.dll`, `shell32.dll` (48x48 XP Luna drive and folder icons), `shdocvw.dll` / `shdoclc.dll`, `browseui.dll` / `browselc.dll`, `shimgvw.dll` (Windows Picture and Fax Viewer), `explorer.exe`
 - **Networking Stack:** `ndis.sys`, `tdi.sys`, `tcpip.sys`, `afd.sys`, `gmacdrv.sys` (Apple GMAC / SunGEM Ethernet), `ws2help.dll`, `ws2_32.dll`, `wshtcpip.dll`, `msafd.dll`, `mswsock.dll`, `wsock32.dll`, `iphlpapi.dll`, `icmp.dll`, `dnsapi.dll`, plus `dhcpc.exe` (auto-launched by `winlogon.exe`), `ipconfig.exe`, `ping.exe`, `tracert.exe`, `netstat.exe`, and `nettest.exe`
@@ -63,10 +63,10 @@ The build scripts currently reference local paths at the top of each script (`XP
 | `overlays/<layer>/` | New sources, headers, resources and templates for the kernel and individual components |
 | `patches/<layer>/` | Ordered Git diffs against the original source trees or prepared SDK headers |
 | `hal_mac99/`, `bootvid/`, `kdcom/` | Mac99 HAL, linear framebuffer boot video driver, and serial kernel debugger transport |
-| `crt/`, `osloader/`, `drivers/`, `video/` | Kernel CRT (`libcntpr.lib`), ARC `osloader.exe`, boot/USB/IDE drivers, and display drivers |
+| `crt/`, `osloader/`, `drivers/`, `ksecdd/`, `video/` | Kernel CRT (`libcntpr.lib`), ARC `osloader.exe`, boot/USB/IDE drivers, `ksecdd.sys` + `ksecdd.lib` (`rsa32k`, `randlibk`, `cryptk`, `kerbkrnl`, `ntlmkrnl`), and display drivers |
 | `usermode/`, `win32/`, `win32k/`, `win32gui/` | `ntdll.dll`, `smss.exe`, `csrsrv`/`csrss`/`basesrv`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll` |
 | `advapi32/`, `msvcrt/`, `rpcrt4/`, `ole32/`, `oleaut32/`, `sxs/` | Security/registry, user-mode CRT, RPC runtime, COM/OLE automation, and WinSxS |
-| `services/`, `scclient/`, `lsass/` | XP service controller, local RPC client and dispatcher, `sc.exe`, XP LSASS host, and PowerXP account-domain policy server |
+| `services/`, `scclient/`, `lsass/` | XP service controller, local RPC client and dispatcher, `sc.exe`, full XP `lsasrv.dll` + `samsrv.dll` + `lsass.exe`, `lsaclient.dll`, `samlib.dll`, and security dependencies (`secur32`, `msasn1`, `cryptdll`, `msprivs`) |
 | `msimg32/`, `winmm/`, `uxtheme/`, `luna/` | Alpha blending, multimedia audio, visual styles engine, and Luna theme + Bliss wallpaper |
 | `comctl32/`, `comctl32_v6/`, `comdlg32/`, `shlwapi/`, `shell32/`, `shdocvw/`, `browseui/`, `shimgvw/`, `explorer/` | Common controls, common dialogs, shell libraries, Picture and Fax Viewer (`shimgvw.dll`), and Explorer shell |
 | `richedit/`, `gdiplus/` | RichEdit 3.0 (`riched20.dll`, `riched32.dll`) and GDI+ 1.0 (`gdiplus.dll` + `gdiplus.lib`) |
@@ -139,6 +139,7 @@ python3 -P crt/build_crt.py
 python3 -P build.py --link
 python3 -P osloader/build_osloader.py
 python3 -P drivers/build_drivers.py
+python3 -P ksecdd/build_ksecdd.py
 python3 -P video/build_video.py
 ```
 
@@ -162,7 +163,7 @@ python3 -P oleaut32/build_oleaut32.py
 python3 -P sxs/build_sxs.py
 ```
 
-The Advapi32 build compiles the local LSA client and forwards the Unicode service APIs to `scclient.dll`. The two SCM builders use [services/idl.py](services/idl.py) to generate both sides of XP's `svcctl` interface with MIDL under Wine. Build the GUI image with the new SYSTEM and SAM hives. Copying the executables to an old image leaves the account-domain SID and service configuration missing.
+The Advapi32 build provides registry/crypto primitives (`SystemFunction001`..`041`) and forwards Unicode service APIs to `scclient.dll` and LSA policy/secret/lookup APIs to `lsaclient.dll`. The SCM builders use [services/idl.py](services/idl.py) for `svcctl`, and `lsass/build_lsass.py` runs `lsass/idl.py` (`lsarpc`, `efsrpc`, `pacndr`, `samrpc`, `drs.h` via MIDL under Wine) to build `msasn1.dll`, `cryptdll.dll`, `secur32.dll`, `msprivs.dll`, `samlib.dll`, `lsasrv.dll`, `lsass.exe`, `samsrv.dll`, and `lsaclient.dll`. Build the GUI image with fresh hives (`SYSTEM` plus empty `SAM` and `SECURITY` hives that `lsasrv.dll` and `samsrv.dll` initialize on first boot).
 
 ### 3. Common Controls, Shell and Browser Dependencies
 
@@ -299,11 +300,18 @@ For a callback regression check on a 750, start Dream Seeker 334 with the late-2
 
 On a normal GUI boot, Winlogon launches both system processes after creating the desktops, waits up to 15 seconds for SCM autostart, and checks that the running `SamSs` PID matches the LSASS process it launched. The serial log reports the result before Explorer starts. Use `sc qc SamSs` and `sc queryex SamSs` from the guest command prompt to inspect the configuration and process ID.
 
-The Winlogon builder also produces [svctest.exe](tests/svctest.c). The following test image registers an automatic controller service and a demand-start worker. The controller checks the local account-domain name and SID, denied policy writes, unsupported queries and missing-service errors. It then starts and stops the worker. The QEMU runner checks the process IDs, service states, test result and shell startup. The two test services are absent from normal images.
+The Winlogon builder also produces [svctest.exe](tests/svctest.c). The following test image registers an automatic controller service and a demand-start worker. The controller checks `\Device\KsecDD` RNG and rekey IOCTLs, `advapi32` `SystemFunction036` (`RtlGenRandom`), `CryptGenRandom`, and `SystemFunction040`/`SystemFunction041` (`RtlEncryptMemory`/`RtlDecryptMemory` across all three IV modes), then exercises full `lsasrv.dll` over `ncacn_np` `\PIPE\lsarpc` (`PolicyAccountDomainInformation`, `PolicyPrimaryDomainInformation`, `PolicyAuditEventsInformation`, encrypted `LsaStorePrivateData`/`LsaRetrievePrivateData` roundtrip, `LsaLookupSids` for `SYSTEM` and `Everyone`, and `LsaLookupNames` for `Administrator`), `secur32.dll` (`LsaConnectUntrusted` and `LsaLookupAuthenticationPackage("Negotiate")` over `\LsaAuthenticationPort`), full `samsrv.dll` + `samlib.dll` over `ncacn_np` `\PIPE\samr` (domain enumeration, built-in `Administrators` and `Administrator`, and creating, populating, querying, and deleting a local user and alias), and starting and stopping the worker service. The QEMU runner checks `tcpip.sys` initialization over `\Device\KsecDD`, `lsasrv.dll` and `samsrv.dll` initialization milestones, process IDs, service states, test results and shell startup. The two test services are absent from normal images.
 
 ```bash
 python3 -P qemu_boot/build_disk.py --profile gui --no-wowppc --service-test out/services-test.img
 python3 -P qemu_boot/boot_qemu.py out/services-test.img --arc-setup 7 --no-net --seconds 50 --case-dir /tmp/powerxp-services --check-services
+```
+
+To verify full disk-backed `SYSTEM`/`SECURITY`/`SAM` hive persistence across a clean reboot (boot 1 seeds an encrypted LSA secret plus a SAM user and alias and shuts down via `NtShutdownSystem`; boot 2 boots the same disk image, decrypts SysKey from `SYSTEM`, verifies the identical Account Domain SID, decrypted LSA secret, and SAM user/alias membership, and accepts the boot against the saved LastKnownGood control set), pass `--check-persistence` on a fresh `--service-test` disk image:
+
+```bash
+python3 -P qemu_boot/build_disk.py --profile gui --no-wowppc --service-test /tmp/powerxp-persist.img
+python3 -P qemu_boot/boot_qemu.py /tmp/powerxp-persist.img --no-net --seconds 45 --case-dir /tmp/powerxp-persist --check-persistence
 ```
 
 ### Real Mac99 Hardware (USB Boot)
@@ -317,7 +325,7 @@ Write `out/xp_usb.img` to a USB flash drive (`dd if=out/xp_usb.img of=/dev/sdX b
 - **String Helper Link Order:** Always link `shlwapip.lib` (or `shlwapi.lib`) before `shell32p.lib` / `comdlg32.lib` so `StrCpyNW` resolves to `shlwapi.dll` instead of legacy `shell32` exports.
 - **`lib_shfusion.lib` Targets:** Targets linking `shell32/obj/lib_shfusion.lib` must compile with `-D_COMCTL32_ -D_COMDLG32_` to avoid `LNK4217` dead local import chunks under `lld-link`.
 - **Single-user logon.** Winlogon still opens `WinSta0\Default` as SYSTEM, hosts the theme server and launches DHCP directly. It logs SCM or LSASS failures and continues to the desktop for diagnosis. There is no interactive authentication, session isolation or automatic restart of failed system processes.
-- **Local policy.** The XP LSASS startup code, service dispatcher and kernel command ports run with a small PowerXP policy server. It answers `PolicyAccountDomainInformation` over LPC using the computer name and an installation SID generated in `SAM\SAM\Domains\Account\PowerXpDomainSid` at image build time. Rebuilding the image creates a new SID. Full LSASRV, SAM user databases, password logon, audit logging and domain services are unavailable.
+- **LSA/SAM peer subsystems.** Full XP `lsasrv.dll`, `samsrv.dll`, `samlib.dll`, `lsass.exe`, `lsaclient.dll`, and `secur32.dll` run on PowerXP for local policy, encrypted private secrets, local SAM user/group/alias databases, SID/name lookup, and `\LsaAuthenticationPort` (`Negotiate`), with `SYSTEM`, `SECURITY`, and `SAM` (including SysKey and local accounts) persisted to disk across reboots. Unported peer and DC subsystems (`msv1_0`, `dpapisvc`, `dsrolsrv`, `kdcsvc`, and delay-loaded `ntdsa`/`crypt32`/`wldap32`/`userenv`/`netapi32`/`setupapi`) remain stubbed, so NTLM password logon, audit event logging, and domain/AD features are unavailable.
 - **Local SCM.** Services use LocalSystem. Remote SCM, service credentials, `sc sdshow`, `sc sdset`, user-mode PnP notifications, event logging and WMI integration are unavailable. GUI images disable unported services, including `RpcSs`. The local SCM has a fixed RPC endpoint and needs no endpoint mapper. Hardware LastKnownGood recovery is untested.
 - **GDI+ TIFF Codec Omitted:** `nt5src` omits the proprietary Office `libtiff` tree under `gdiplus/engine/imaging/off_tiff/libtiff`, so `gdiplus.dll` builds with native XP BMP, JPEG, GIF, PNG, ICO, EMF, and WMF codecs without TIFF support.
 - **Hardcoded Host Paths:** Most `build_*.py` scripts hardcode `XP_ROOT`, `NT4_ROOT`, `LLVM_BIN`, and `MACINTOSH_DIR` rather than reading environment variables.

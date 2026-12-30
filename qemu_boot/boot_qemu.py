@@ -89,9 +89,26 @@ def check_services(log: str) -> None:
 	if pid("[svctest] received stop in pid ") != worker:
 		raise ValueError("the worker did not receive the stop request")
 	for marker in (
-		"[lsass] SRM command ports connected 0x00000000",
+		"[tcpip] ready",
+		"[lsasrv] SRM 0x00000001",
+		"[lsasrv] DbInit1 0x00000000",
+		"[lsasrv] RPCInit 0x00000000",
+		"[lsasrv] LpcThread 0x00000000",
+		"[lsasrv] RpcListen 0x00000000",
+		"[lsasrv] DbInit2 0x00000000",
+		"[lsass] LsapInitLsa 0x00000000",
+		"[samsrv] SampInitialize 0x00000000",
+		"[lsass] SamIInitialize 0x00000000",
 		"[services] SamSs state=4 error=0",
+		"[winlogon] NotifyBootConfigStatus OK",
+		"[svctest] KSecDD RNG+EncMem OK 0",
 		"[svctest] local policy SID last component ",
+		"[svctest] LSA private secret roundtrip OK 0",
+		"[svctest] LsaLookupSids OK 2",
+		"[svctest] secur32 Negotiate package id ",
+		"[svctest] SAM domains ",
+		"[svctest] LsaLookupNames Administrator rid 500",
+		"[svctest] SAM user+alias lifecycle OK ",
 		"[services] PowerXpWorker state=4 error=0",
 		"[services] PowerXpWorker state=1 error=0",
 		"[svctest] PASS 0",
@@ -105,26 +122,34 @@ def check_services(log: str) -> None:
 			raise ValueError(f"unexpected {marker!r}")
 
 
-def main() -> int:
-	ap = argparse.ArgumentParser()
-	ap.add_argument("disk", type=Path, nargs="?", default=None, help="Optional IDE disk image (index=0)")
-	ap.add_argument("--usb-disk", type=Path, default=None, help="Optional USB mass storage disk image")
-	ap.add_argument("--arc-setup", type=int, default=0, help="If >0, select 'Start Windows NT Setup' in ARC menu at this second")
-	ap.add_argument("--case-dir", type=Path, default=Path("/tmp/nt5_qemu"))
-	ap.add_argument("--seconds", type=int, default=35)
-	ap.add_argument("--mem", type=int, default=512)
-	ap.add_argument("--boot-iso", type=Path, default=BOOT_ISO)
-	ap.add_argument("--cpu", default="", help="Optional QEMU -cpu model (e.g. 750 for G3)")
-	ap.add_argument("--shots", default="10,16,22,30", help="Comma-separated screenshot timestamps")
-	ap.add_argument("--gdb", type=int, default=0, help="Optional GDB TCP port (0 = disabled)")
-	ap.add_argument("--test-input", type=int, default=0, help="If >0, send USB mouse/kbd events at this second")
-	ap.add_argument("--ati", action="store_true", help="Attach QEMU ati-vga Rage 128 Pro instead of default VGA")
-	ap.add_argument("--net", action="store_true", help="Attach QEMU user-mode SLIRP networking on Mac99 SunGEM NIC")
-	ap.add_argument("--no-net", action="store_true", help="Disable QEMU's default Mac99 SunGEM NIC (-nic none)")
-	ap.add_argument("--check-services", action="store_true", help="Require the GUI --service-test image to pass")
-	args = ap.parse_args()
+def check_persistence(boot1_log: str, boot2_log: str) -> None:
+	"""Verify that Boot 1 seeded LSA/SAM state, shut down cleanly, and Boot 2 loaded it from disk."""
+	check_services(boot1_log)
+	check_services(boot2_log)
 
-	case = args.case_dir
+	def extract_num(log: str, prefix: str) -> int:
+		matches = re.findall(re.escape(prefix) + r"([0-9]+)\b", log)
+		if len(matches) != 1:
+			raise ValueError(f"expected one number after {prefix!r}, got {matches}")
+		return int(matches[0])
+
+	if "[svctest] clean shutdown 0" not in boot1_log:
+		raise ValueError("boot 1 did not run clean NtShutdownSystem(ShutdownPowerOff)")
+	if "[winlogon] NotifyBootConfigStatus OK\n" not in boot2_log:
+		raise ValueError("boot 2 did not accept boot against persisted LKG control set")
+
+	sid1 = extract_num(boot1_log, "[svctest] local policy SID last component ")
+	sid2 = extract_num(boot2_log, "[svctest] local policy SID last component ")
+	if sid1 != sid2:
+		raise ValueError(f"account domain SID changed across reboot: {sid1} != {sid2}")
+
+	rid1 = extract_num(boot1_log, "[svctest] persist seeded user rid ")
+	rid2 = extract_num(boot2_log, "[svctest] persist verified user rid ")
+	if rid1 != rid2 or rid1 < 1000:
+		raise ValueError(f"persisted SAM user RID mismatch across reboot: {rid1} != {rid2}")
+
+
+def run_qemu(args: argparse.Namespace, case: Path) -> str:
 	case.mkdir(parents=True, exist_ok=True)
 	qmp_path = case / "qmp.sock"
 	qmp_path.unlink(missing_ok=True)
@@ -228,23 +253,24 @@ def main() -> int:
 			if sec % 5 == 0 and serial_path.exists():
 				sz = serial_path.stat().st_size
 				print(f"[qemu] t={sec}s serial.log = {sz} bytes")
-		try:
-			regs = qmp.cmd("human-monitor-command", **{"command-line": "info registers"})
-			reg_txt = regs.get("return", "")
-			print("\n=== QEMU info registers ===")
-			print(reg_txt)
-			for line in reg_txt.splitlines():
-				if line.startswith("GPR00 "):
-					parts = line.split()
-					if len(parts) >= 3:
-						sp = int(parts[2], 16)
-						if 0x80000000 <= sp < 0x90000000:
-							phys_sp = sp & 0x1FFFFFFF
-							stk = qmp.cmd("human-monitor-command", **{"command-line": f"xp /64wx 0x{phys_sp:x}"})
-							print(f"\n=== Stack dump @ VA 0x{sp:08x} (PA 0x{phys_sp:08x}) ===")
-							print(stk.get("return", ""))
-		except Exception as e:
-			print(f"[qemu] info registers failed: {e}")
+		if proc.poll() is None:
+			try:
+				regs = qmp.cmd("human-monitor-command", **{"command-line": "info registers"})
+				reg_txt = regs.get("return", "")
+				print("\n=== QEMU info registers ===")
+				print(reg_txt)
+				for line in reg_txt.splitlines():
+					if line.startswith("GPR00 "):
+						parts = line.split()
+						if len(parts) >= 3:
+							sp = int(parts[2], 16)
+							if 0x80000000 <= sp < 0x90000000:
+								phys_sp = sp & 0x1FFFFFFF
+								stk = qmp.cmd("human-monitor-command", **{"command-line": f"xp /64wx 0x{phys_sp:x}"})
+								print(f"\n=== Stack dump @ VA 0x{sp:08x} (PA 0x{phys_sp:08x}) ===")
+								print(stk.get("return", ""))
+			except Exception as e:
+				print(f"[qemu] info registers failed: {e}")
 	finally:
 		if qmp is not None:
 			qmp.quit()
@@ -260,6 +286,54 @@ def main() -> int:
 		print(log)
 	else:
 		print("\n[qemu] no serial.log created")
+	return log
+
+
+def main() -> int:
+	ap = argparse.ArgumentParser()
+	ap.add_argument("disk", type=Path, nargs="?", default=None, help="Optional IDE disk image (index=0)")
+	ap.add_argument("--usb-disk", type=Path, default=None, help="Optional USB mass storage disk image")
+	ap.add_argument("--arc-setup", type=int, default=0, help="If >0, select 'Start Windows NT Setup' in ARC menu at this second")
+	ap.add_argument("--case-dir", type=Path, default=Path("/tmp/nt5_qemu"))
+	ap.add_argument("--seconds", type=int, default=35)
+	ap.add_argument("--mem", type=int, default=512)
+	ap.add_argument("--boot-iso", type=Path, default=BOOT_ISO)
+	ap.add_argument("--cpu", default="", help="Optional QEMU -cpu model (e.g. 750 for G3)")
+	ap.add_argument("--shots", default="10,16,22,30", help="Comma-separated screenshot timestamps")
+	ap.add_argument("--gdb", type=int, default=0, help="Optional GDB TCP port (0 = disabled)")
+	ap.add_argument("--test-input", type=int, default=0, help="If >0, send USB mouse/kbd events at this second")
+	ap.add_argument("--ati", action="store_true", help="Attach QEMU ati-vga Rage 128 Pro instead of default VGA")
+	ap.add_argument("--net", action="store_true", help="Attach QEMU user-mode SLIRP networking on Mac99 SunGEM NIC")
+	ap.add_argument("--no-net", action="store_true", help="Disable QEMU's default Mac99 SunGEM NIC (-nic none)")
+	ap.add_argument("--check-services", action="store_true", help="Require the GUI --service-test image to pass")
+	ap.add_argument("--check-persistence", action="store_true", help="Run a two-boot SAM/SECURITY/SYSTEM hive persistence check on a fresh --service-test disk")
+	args = ap.parse_args()
+
+	if args.check_persistence:
+		if args.disk is None:
+			print("[qemu] --check-persistence requires a disk image path", file=sys.stderr)
+			return 1
+		flag = args.case_dir / "poweroff.flg"
+		args.case_dir.mkdir(parents=True, exist_ok=True)
+		flag.write_bytes(b"")
+		subprocess.run(
+			["mcopy", "-o", "-i", f"{args.disk}@@1048576", str(flag), "::/WINDOWS/TEMP/poweroff.flg"],
+			check=True,
+		)
+		flag.unlink(missing_ok=True)
+		print("[qemu] persistence boot 1 (seed + clean shutdown)...")
+		log1 = run_qemu(args, args.case_dir / "boot1")
+		print("[qemu] persistence boot 2 (verify persisted hives)...")
+		log2 = run_qemu(args, args.case_dir / "boot2")
+		try:
+			check_persistence(log1, log2)
+		except ValueError as e:
+			print(f"[qemu] persistence test failed: {e}", file=sys.stderr)
+			return 1
+		print("[qemu] SAM/SECURITY/SYSTEM hive persistence test passed")
+		return 0
+
+	log = run_qemu(args, args.case_dir)
 	if args.check_services:
 		try:
 			check_services(log)

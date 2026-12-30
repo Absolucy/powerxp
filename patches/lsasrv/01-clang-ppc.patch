@@ -1,0 +1,189 @@
+diff --git a/ds/security/base/lsa/server/cfiles/aufilter.c b/ds/security/base/lsa/server/cfiles/aufilter.c
+index f49fc594ae864be8f5bf96959a87049139585f8d..2cb78527b41b8beee1503e22b53c0b81960b8712 100644
+--- a/ds/security/base/lsa/server/cfiles/aufilter.c
++++ b/ds/security/base/lsa/server/cfiles/aufilter.c
+@@ -541,28 +541,28 @@ Return Value:
+         PointerOffset = ((INT_PTR)NewTokenInfo) - (INT_PTR)TokenInfo;
+ 
+         // Fix up the pointers
+-        (PBYTE)(NewTokenInfo->Groups) +=  PointerOffset;
+-        (PBYTE)(NewTokenInfo->User.User.Sid)  +=  PointerOffset;
++        NewTokenInfo->Groups = (PTOKEN_GROUPS)((PBYTE)(NewTokenInfo->Groups) + PointerOffset);
++        NewTokenInfo->User.User.Sid = (PSID)((PBYTE)(NewTokenInfo->User.User.Sid) + PointerOffset);
+         for(i=0; i < NewTokenInfo->Groups->GroupCount; i ++)
+         {
+-            (PBYTE)(NewTokenInfo->Groups->Groups[i].Sid) += PointerOffset;
++            NewTokenInfo->Groups->Groups[i].Sid = (PSID)((PBYTE)(NewTokenInfo->Groups->Groups[i].Sid) + PointerOffset);
+         }
+ 
+         if(TokenInfo->PrimaryGroup.PrimaryGroup)
+         {
+-            (PBYTE)NewTokenInfo->PrimaryGroup.PrimaryGroup += PointerOffset;
++            NewTokenInfo->PrimaryGroup.PrimaryGroup = (PSID)((PBYTE)NewTokenInfo->PrimaryGroup.PrimaryGroup + PointerOffset);
+         }
+ 
+-        (PBYTE)(NewTokenInfo->Privileges) += PointerOffset;
++        NewTokenInfo->Privileges = (PTOKEN_PRIVILEGES)((PBYTE)(NewTokenInfo->Privileges) + PointerOffset);
+ 
+         if(TokenInfo->Owner.Owner)
+         {
+-            (PBYTE)NewTokenInfo->Owner.Owner += PointerOffset;
++            NewTokenInfo->Owner.Owner = (PSID)((PBYTE)NewTokenInfo->Owner.Owner + PointerOffset);
+         }
+ 
+         if(TokenInfo->DefaultDacl.DefaultDacl)
+         {
+-            (PBYTE)(NewTokenInfo->DefaultDacl.DefaultDacl) += PointerOffset;
++            NewTokenInfo->DefaultDacl.DefaultDacl = (PACL)((PBYTE)(NewTokenInfo->DefaultDacl.DefaultDacl) + PointerOffset);
+         }
+ 
+         LocalFree(TokenInfo);
+diff --git a/ds/security/base/lsa/server/cfiles/lsarm.c b/ds/security/base/lsa/server/cfiles/lsarm.c
+index d3e4d123e9218d0b86b67df1a5147a3d43d0bcaa..94c73a08557ae8b4e833bc1b9925423c43d404d6 100644
+--- a/ds/security/base/lsa/server/cfiles/lsarm.c
++++ b/ds/security/base/lsa/server/cfiles/lsarm.c
+@@ -422,6 +422,7 @@ Return Value:
+     // rather than static tracking.
+     //
+ 
++    DynamicQos.Length = sizeof(DynamicQos);
+     DynamicQos.ImpersonationLevel = SecurityImpersonation;
+     DynamicQos.ContextTrackingMode = SECURITY_DYNAMIC_TRACKING;
+     DynamicQos.EffectiveOnly = TRUE;
+diff --git a/ds/security/base/lsa/server/dblookup.h b/ds/security/base/lsa/server/dblookup.h
+index 8c15bddb0fe8024ce6182cfee016e9f6c34361b4..a57dbed03244d19b56ffda98f26ab3251515efad 100644
+--- a/ds/security/base/lsa/server/dblookup.h
++++ b/ds/security/base/lsa/server/dblookup.h
+@@ -215,7 +215,7 @@ typedef struct _LSAP_DB_LOOKUP_WORK_QUEUE {
+ 
+ } LSAP_DB_LOOKUP_WORK_QUEUE, *PLSAP_DB_LOOKUP_WORK_QUEUE;
+ 
+-static LSAP_DB_LOOKUP_WORK_QUEUE LookupWorkQueue;
++extern LSAP_DB_LOOKUP_WORK_QUEUE LookupWorkQueue;
+ 
+ 
+ //
+diff --git a/ds/security/base/lsa/server/dspolicy/dbsecret.c b/ds/security/base/lsa/server/dspolicy/dbsecret.c
+index c5caac8b3c1071ad8b6dcc8d34fa7b12f91d4936..f9b645e0181c9007a75b1043da88d88fb0f691b0 100644
+--- a/ds/security/base/lsa/server/dspolicy/dbsecret.c
++++ b/ds/security/base/lsa/server/dspolicy/dbsecret.c
+@@ -1554,7 +1554,7 @@ Return Value:
+         Handle->Trusted = TRUE;
+ 
+         Status = LsarQuerySecret( SecretHandle,
+-                                  &(PLSAPR_CR_CIPHER_VALUE)ClearOldValue,
++                                  (PLSAPR_CR_CIPHER_VALUE *)&ClearOldValue,
+                                   &CurrentSecretTime,
+                                   NULL,
+                                   NULL );
+@@ -2215,12 +2215,12 @@ QuerySecretFinish:
+ 
+     if (ARGUMENT_PRESENT(CipherCurrentValue)) {
+ 
+-         (PLSAP_CR_CIPHER_VALUE) *CipherCurrentValue = OutputCipherCurrentValue;
++         *CipherCurrentValue = (PLSAPR_CR_CIPHER_VALUE) OutputCipherCurrentValue;
+     }
+ 
+     if (ARGUMENT_PRESENT(CipherOldValue)) {
+ 
+-         (PLSAP_CR_CIPHER_VALUE) *CipherOldValue = OutputCipherOldValue;
++         *CipherOldValue = (PLSAPR_CR_CIPHER_VALUE) OutputCipherOldValue;
+     }
+ 
+     //
+diff --git a/ds/security/base/lsa/server/dspolicy/dstrust.c b/ds/security/base/lsa/server/dspolicy/dstrust.c
+index e976bd4df0bb4f2393caf0dbf64bbeff961db84a..59fa1ed28f42647729dca1788c7d8b2bb9196605 100644
+--- a/ds/security/base/lsa/server/dspolicy/dstrust.c
++++ b/ds/security/base/lsa/server/dspolicy/dstrust.c
+@@ -1910,7 +1910,7 @@ Returns:
+ 
+                     Status = LsarQuerySecret(
+                                  TrustedDomainHandle,
+-                                 &(PLSAPR_CR_CIPHER_VALUE)ClearOld,
++                                 (PLSAPR_CR_CIPHER_VALUE *)&ClearOld,
+                                  NULL,
+                                  NULL,
+                                  NULL);
+diff --git a/ds/security/base/lsa/server/efssrv.cxx b/ds/security/base/lsa/server/efssrv.cxx
+index c490f3f6d1f42032ec9986be97d0e1fac53a6dbe..191644e382ea3af3fddb09540d8cf6f9d08b8981 100644
+--- a/ds/security/base/lsa/server/efssrv.cxx
++++ b/ds/security/base/lsa/server/efssrv.cxx
+@@ -91,11 +91,11 @@ extern HANDLE EfsWaitHandle;
+ // of bits of entropy in the key.
+ //
+ 
+-const EXPORT_KEY_STRENGTH = 56;
+-const DOMESTIC_KEY_STRENGTH = 128;
+-const EXPORT_DESX_SALT_LENGTH = 9;
+-const DES3_KEY_STRENGTH = 168;
+-const AES_KEY_STRENGTH_256 = 256;
++const DWORD EXPORT_KEY_STRENGTH = 56;
++const DWORD DOMESTIC_KEY_STRENGTH = 128;
++const DWORD EXPORT_DESX_SALT_LENGTH = 9;
++const DWORD DES3_KEY_STRENGTH = 168;
++const DWORD AES_KEY_STRENGTH_256 = 256;
+ 
+ const DWORD WAITFORCERTVALIDATE = 10000;
+ 
+@@ -4816,7 +4816,7 @@ Return Value:
+                     Base = (PBYTE)(&pNewDRF->EncryptedKey[0]);
+                     Source = (PBYTE)(&pDRF->EncryptedKey[0]);
+     
+-                    for (i=0; i<KeyCount ; i++) {
++                    for (DWORD i=0; i<KeyCount ; i++) {
+     
+                         DWORD KeyLength = * (DWORD UNALIGNED *) &(((PENCRYPTED_KEY)Source)->Length);
+     
+diff --git a/ds/security/base/lsa/server/klpcstub.cxx b/ds/security/base/lsa/server/klpcstub.cxx
+index 604e63e2cc5a3b75d22b59837e675ade4d764bde..3c802d7c027e39e1b638907588da486545619d43 100644
+--- a/ds/security/base/lsa/server/klpcstub.cxx
++++ b/ds/security/base/lsa/server/klpcstub.cxx
+@@ -42,7 +42,7 @@ PLSAP_API_LOG   InternalApiLog ;
+ 
+ //#define LSAP_CATCH_BAD_VM
+ 
+-static  EfsSessionKeySent = FALSE;
++static BOOLEAN EfsSessionKeySent = FALSE;
+ 
+ extern  "C" BOOLEAN EfsPersonalVer;
+ 
+diff --git a/ds/security/base/lsa/server/neglsa.cxx b/ds/security/base/lsa/server/neglsa.cxx
+index 48b7ca455a7d73a564a900affd119a45c4085a15..b3c65d9ab57e7564fee6f9d80cde2e3ac9789524 100644
+--- a/ds/security/base/lsa/server/neglsa.cxx
++++ b/ds/security/base/lsa/server/neglsa.cxx
+@@ -38,7 +38,7 @@ extern "C"
+ #include <stdio.h>
+ 
+ 
+-GUID         GUID_NULL = {0L, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
++const GUID   GUID_NULL = {0L, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+ TOKEN_SOURCE LsapTokenSource = {"LSA", 0};
+ 
+ //
+diff --git a/ds/security/base/lsa/server/samhooks.cxx b/ds/security/base/lsa/server/samhooks.cxx
+index d750a8788016117ccd88c0a7c5e325cd6e30d7fc..efb4f27ca01cf7ae13f9261bbb9c3d9e46dcb2c0 100644
+--- a/ds/security/base/lsa/server/samhooks.cxx
++++ b/ds/security/base/lsa/server/samhooks.cxx
+@@ -557,7 +557,8 @@ LsaCloseSamUser(
+     PVOID UserHandle
+     )
+ {
+-     return SamrCloseHandle( &((SAMPR_HANDLE) UserHandle) );
++     SAMPR_HANDLE SamHandle = (SAMPR_HANDLE) UserHandle;
++     return SamrCloseHandle( &SamHandle );
+ }
+ 
+ 
+diff --git a/ds/security/common/wxlpc/client/wxcli.c b/ds/security/common/wxlpc/client/wxcli.c
+index b91f3f7bd2cfc2d682542a87fd1e6f96c543d102..cbca9011f479f7be43e026a3e09f8da8e0340a73 100644
+--- a/ds/security/common/wxlpc/client/wxcli.c
++++ b/ds/security/common/wxlpc/client/wxcli.c
+@@ -722,7 +722,7 @@ WxReadSysKey(
+ 
+ NTSTATUS
+ WxReadSysKeyEx(
+-    IN HKEY Handle,
++    IN HANDLE Handle,
+     IN OUT PULONG BufferLength,
+     OUT PVOID  Key 
+     )

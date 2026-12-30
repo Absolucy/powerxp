@@ -1603,12 +1603,8 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 
 
 def make_xp_sam_hive(out_path: Path) -> None:
-	"""Give each installation a persistent local account domain, S-1-5-21-x-y-z."""
-	root: dict = {}
-	account = _ensure_key(root, r"SAM\Domains\Account")
-	sid = struct.pack("<BB6sI", 1, 4, b"\0\0\0\0\0\5", 21) + os.urandom(12)
-	_set_val(account, "PowerXpDomainSid", REG_BINARY, sid)
-	write_hive_from_tree(out_path, root, hive_name="SAM")
+	"""Create an empty SAM hive so samsrv.dll populates Builtin and Account domains on first boot."""
+	write_hive_from_tree(out_path, {}, hive_name="SAM")
 
 
 def make_xp_empty_hive(out_path: Path, hive_name: str) -> None:
@@ -1789,6 +1785,9 @@ def make_xp_system_hive(
 			}
 		elif svc_name.lower() == "macsnd":
 			entry["ErrorControl"] = (REG_DWORD, struct.pack("<I", 0))  # Ignore on machines without AWACS/Screamer
+		elif svc_name.lower() == "ksecdd":
+			entry["Start"] = (REG_DWORD, struct.pack("<I", 0))  # SERVICE_BOOT_START
+			entry["Tag"] = (REG_DWORD, struct.pack("<I", 1))
 		elif svc_name.lower() == "null":
 			entry["Start"] = (REG_DWORD, struct.pack("<I", 1))  # SERVICE_SYSTEM_START
 			entry["Tag"] = (REG_DWORD, struct.pack("<I", 1))

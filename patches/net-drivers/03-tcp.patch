@@ -148,23 +148,6 @@ index bb3d0cbe7aef3c177902aa87dbece3a13d1ebd17..c58f2fd7466eb2c4b072d14f7ce6cbae
          if (!FoundTCB) {
              CTEFreeLock(&pTWTCBTableLock[Partition], TwHandle);
              return STATUS_NOT_FOUND;
-diff --git a/net/tcpip/driver/tcp/tcpconn.c b/net/tcpip/driver/tcp/tcpconn.c
-index 44e6814d9204f8d721641a5d47a3fc514c9b73c8..d8f599e7483b9cbb11feb18b943f117f1789d4c7 100644
---- a/net/tcpip/driver/tcp/tcpconn.c
-+++ b/net/tcpip/driver/tcp/tcpconn.c
-@@ -192,7 +192,11 @@ Called at PASSIVE level.
-     } while (FALSE);
- 
-     if (!NT_SUCCESS(NtStatus)) {
--        return FALSE;
-+        LARGE_INTEGER pc = KeQueryPerformanceCounter(NULL);
-+        ULONG seed = pc.LowPart ^ pc.HighPart ^ CTESystemUpTime();
-+        for (i = 0; i < ISN_KEY_SIZE; i++) {
-+            pBuf[i] = (unsigned char)(RtlRandom(&seed) & 0xFF);
-+        }
-     }
- 
-     // Generate the key control structure.
 diff --git a/net/tcpip/driver/tcp/tcprcv.c b/net/tcpip/driver/tcp/tcprcv.c
 index a327bff21dd885ebb09e7fadfdf238e08dc6048c..5cbdae74185754b6faeec0820957ccef99291934 100644
 --- a/net/tcpip/driver/tcp/tcprcv.c

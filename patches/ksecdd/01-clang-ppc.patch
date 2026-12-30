@@ -1,0 +1,68 @@
+diff --git a/ds/security/protocols/kerberos/kernel/krnlapi.cxx b/ds/security/protocols/kerberos/kernel/krnlapi.cxx
+index 59e3edb47a4c78e27f6f37b48dda167802b2c3c4..f9a8d438c17621e5747b3da13c46a6dfc34906df 100644
+--- a/ds/security/protocols/kerberos/kernel/krnlapi.cxx
++++ b/ds/security/protocols/kerberos/kernel/krnlapi.cxx
+@@ -155,11 +155,11 @@ int LibAttach(HANDLE, PVOID);
+ //
+ 
+ gss_OID_desc oids[] = {
+-    {5, "\053\005\001\005\002"},                      // original mech id
+-    {9, "\052\206\110\206\367\022\001\002\002"},      // standard mech id
+-    {10, "\052\206\110\206\367\022\001\002\002\001"}, // krb5_name type
+-    {10, "\052\206\110\206\367\022\001\002\002\002"}, // krb5_principal type
+-    {10, "\052\206\110\206\367\022\001\002\002\003"}, // user2user mech id
++    {5, (void *)"\053\005\001\005\002"},                      // original mech id
++    {9, (void *)"\052\206\110\206\367\022\001\002\002"},      // standard mech id
++    {10, (void *)"\052\206\110\206\367\022\001\002\002\001"}, // krb5_name type
++    {10, (void *)"\052\206\110\206\367\022\001\002\002\002"}, // krb5_principal type
++    {10, (void *)"\052\206\110\206\367\022\001\002\002\003"}, // user2user mech id
+ };
+ 
+ gss_OID_desc * gss_mech_krb5 = oids;
+diff --git a/ds/win32/ntcrypto/randlib/cpu.c b/ds/win32/ntcrypto/randlib/cpu.c
+index c5b94936cef4672160158c46d5fb93582aa3b5cf..a85af23207c3cb93e4bae2b8bde775a7c9557e32 100644
+--- a/ds/win32/ntcrypto/randlib/cpu.c
++++ b/ds/win32/ntcrypto/randlib/cpu.c
+@@ -231,6 +231,42 @@ GatherCPUSpecificCountersPrivileged(
+     *pcbCounterState = cbCounters;
+     return TRUE;
+ 
++#elif defined(_PPC_)
++
++    {
++        ULONG tbHi, tbLo, tbHi2;
++        ULONG cbNeed = sizeof(LARGE_INTEGER)
++#ifdef KMODE_RNG
++            + sizeof(ULONG)
++#endif
++            ;
++
++        if (*pcbCounterState < cbNeed) {
++            *pcbCounterState = cbNeed;
++            return FALSE;
++        }
++
++        do {
++            __asm__ __volatile__(
++                "mftbu %0\n\t"
++                "mftb  %1\n\t"
++                "mftbu %2"
++                : "=r"(tbHi), "=r"(tbLo), "=r"(tbHi2));
++        } while (tbHi != tbHi2);
++
++        ((PLARGE_INTEGER)pbCounterState)->LowPart = tbLo;
++        ((PLARGE_INTEGER)pbCounterState)->HighPart = (LONG)tbHi;
++#ifdef KMODE_RNG
++        {
++            ULONG dec;
++            __asm__ __volatile__("mfdec %0" : "=r"(dec));
++            *(PULONG)(pbCounterState + sizeof(LARGE_INTEGER)) = dec;
++        }
++#endif
++        *pcbCounterState = cbNeed;
++        return TRUE;
++    }
++
+ #else   // _X86_
+ 
+ 

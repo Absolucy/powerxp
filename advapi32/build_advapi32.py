@@ -19,6 +19,18 @@ SRC_DIR = OUT_DIR / "src"
 GEN_DIR = OUT_DIR / "gen"
 LIB_DIR = OUT_DIR / "lib"
 OBJ_DIR = ADV_DIR / "obj"
+XP_ROOT = Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT")
+sys.path.insert(0, str(HARNESS_DIR / "tools"))
+from sources import stage_component
+
+CRYPT_RELS = [
+	"ds/security/base/lsa/crypt/dll/block.c",
+	"ds/security/base/lsa/crypt/dll/data.c",
+	"ds/security/base/lsa/crypt/dll/data2.c",
+	"ds/security/base/lsa/crypt/dll/owf.c",
+	"ds/security/base/lsa/crypt/dll/owfcrypt.c",
+	"ds/security/base/lsa/crypt/dll/response.c",
+]
 
 CFLAGS = [
 	"--target=powerpcle-pc-windows-msvc",
@@ -73,10 +85,18 @@ def main() -> int:
 		return 1
 
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
+	adv_layer = stage_component(HARNESS_DIR, XP_ROOT, "advapi32")
+	crypt_sources = [
+		(adv_layer / rel) if (adv_layer / rel).exists() else (XP_ROOT / rel)
+		for rel in CRYPT_RELS
+	] + [HARNESS_DIR / "ksecdd/rsa32k.c"]
 	incs = [
 		GEN_DIR / "inc",
 		SRC_DIR / "base/ntos/inc",
 		SRC_DIR / "public/internal/base/inc",
+		XP_ROOT / "public/internal/ds/inc",
+		XP_ROOT / "public/internal/ds/inc/crypto",
+		XP_ROOT / "ds/security/base/lsa/crypt/dll",
 		SRC_DIR / "public/sdk/inc",
 		SRC_DIR / "public/sdk/inc/crt",
 		SRC_DIR / "public/oak/inc",
@@ -98,7 +118,7 @@ def main() -> int:
 		f"/implib:{LIB_DIR / 'advapi32.lib'}",
 	]
 	obj = OBJ_DIR / "advapi32_min.obj"
-	policy = OBJ_DIR / "lsa_client.obj"
+	crypt_objs = [OBJ_DIR / f"crypt_{s.stem}.obj" for s in crypt_sources]
 	out_dll = OUT_DIR / "advapi32.dll"
 	libs = f"{esc(str(LIB_DIR / 'kernel32.lib'))} {esc(str(LIB_DIR / 'ntdll.lib'))} {esc(str(LIB_DIR / 'libcntpr.lib'))}"
 
@@ -110,7 +130,7 @@ def main() -> int:
 		f"lflags = {qflags(lflags)}",
 		"",
 		"rule cc",
-		"  command = $clang $cflags -MD -MF $out.d -c $in -o $out",
+		"  command = $clang $cflags $extra -MD -MF $out.d -c $in -o $out",
 		"  depfile = $out.d",
 		"  deps = gcc",
 		"  description = CC $out",
@@ -120,8 +140,14 @@ def main() -> int:
 		"  description = LINK $out",
 		"",
 		f"build {esc(str(obj))}: cc {esc(str(ADV_DIR / 'advapi32_min.c'))}",
-		f"build {esc(str(policy))}: cc {esc(str(HARNESS_DIR / 'lsass/lsa_client.c'))}",
-		f"build {esc(str(out_dll))}: link {esc(str(obj))} {esc(str(policy))} | {esc(str(ADV_DIR / 'advapi32.def'))} {libs}",
+	]
+	for co, cs in zip(crypt_objs, crypt_sources, strict=True):
+		lines.append(f"build {esc(str(co))}: cc {esc(str(cs))}")
+		if cs.name in ("block.c", "owf.c"):
+			lines.append("  extra = -DKMODE")
+	all_objs = " ".join(esc(str(p)) for p in [obj, *crypt_objs])
+	lines += [
+		f"build {esc(str(out_dll))}: link {all_objs} | {esc(str(ADV_DIR / 'advapi32.def'))} {libs}",
 		f"  libs = {libs}",
 		f"default {esc(str(out_dll))}",
 	]

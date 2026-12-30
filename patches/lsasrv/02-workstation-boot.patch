@@ -1,0 +1,289 @@
+diff --git a/ds/security/base/lsa/server/cfiles/lsainit.c b/ds/security/base/lsa/server/cfiles/lsainit.c
+index e694ce4740be303871e244d04868ae59508cfc20..9e06c8c0e379c092116c6cdcdf7c2834559fa3ce 100644
+--- a/ds/security/base/lsa/server/cfiles/lsainit.c
++++ b/ds/security/base/lsa/server/cfiles/lsainit.c
+@@ -32,6 +32,19 @@ Revision History:
+ #include "klpcstub.h"
+ #include "lsawmi.h"
+ #include "dpapiprv.h"
++#include <stdio.h>
++
++static VOID
++LsapTraceStep(PCSTR step, NTSTATUS st)
++{
++    WCHAR line[160];
++    UNICODE_STRING text;
++    int n = _snwprintf(line, RTL_NUMBER_OF(line), L"[lsasrv] %hs 0x%08lx\n", step, st);
++    if (n > 0 && (ULONG)n < RTL_NUMBER_OF(line)) {
++        RtlInitUnicodeString(&text, line);
++        NtDisplayString(&text);
++    }
++}
+ 
+ //
+ // Name of event which says that the LSA RPC server is ready
+@@ -583,6 +596,7 @@ Return Value:
+     // so that the Reference Monitor can proceed to connect to the port.
+ 
+     Status = LsapRmInitializeServer();
++    LsapTraceStep("SRM", Status);
+ 
+     if (!NT_SUCCESS(Status)) {
+ 
+@@ -595,6 +609,7 @@ Return Value:
+     //
+ 
+     Status = LsapDbInitializeServer(1);
++    LsapTraceStep("DbInit1", Status);
+ 
+     if (!NT_SUCCESS(Status)) {
+ 
+@@ -665,6 +680,7 @@ Return Value:
+     //
+ 
+     Status = LsapRPCInit();
++    LsapTraceStep("RPCInit", Status);
+ 
+     if (!NT_SUCCESS(Status)) {
+ 
+@@ -681,6 +697,7 @@ Return Value:
+     //
+ 
+     if (!LsapAuInit()) {
++        LsapTraceStep("AuInit", STATUS_UNSUCCESSFUL);
+ 
+         Status = STATUS_UNSUCCESSFUL;
+         goto InitLsaError;
+@@ -695,6 +712,7 @@ Return Value:
+ 
+     Status = LsapDbInitSidCache();
+     if (!NT_SUCCESS(Status)) {
++        LsapTraceStep("SidCache", Status);
+         DebugLog((DEB_ERROR, "Error initializing sid cache: 0x%x\n",Status));
+         goto InitLsaError;
+     }
+@@ -704,6 +722,7 @@ Return Value:
+     //
+ 
+     Status = StartLpcThread();
++    LsapTraceStep("LpcThread", Status);
+ 
+     if (FAILED(Status))
+     {
+@@ -731,6 +750,7 @@ Return Value:
+     //
+ 
+     Status = LsapActivateRpcServer();
++    LsapTraceStep("RpcListen", Status);
+ 
+     if (!NT_SUCCESS(Status)) {
+ 
+@@ -762,6 +782,7 @@ Return Value:
+     //
+ 
+     Status = LsapDbInitializeServer(2);
++    LsapTraceStep("DbInit2", Status);
+ 
+     if (!NT_SUCCESS(Status)) {
+ 
+diff --git a/ds/security/base/lsa/server/dsexe/lsass.c b/ds/security/base/lsa/server/dsexe/lsass.c
+index fbff87b02f7c8c864da9437d47a01bf07ef6fb6f..16ee9f27add9a670b3b2abfe84f7d43378f25b2f 100644
+--- a/ds/security/base/lsa/server/dsexe/lsass.c
++++ b/ds/security/base/lsa/server/dsexe/lsass.c
+@@ -27,6 +27,19 @@ Revision History:
+ #include "alertmsg.h"
+ #include <samisrv.h>
+ #include "safemode.h"
++#include <stdio.h>
++
++static VOID
++PowerXpLsaLog(PCSTR msg, ULONG val)
++{
++    WCHAR line[160];
++    UNICODE_STRING text;
++    int n = _snwprintf(line, RTL_NUMBER_OF(line), L"[lsass] %hs 0x%08lx\n", msg, val);
++    if (n > 0 && (ULONG)n < RTL_NUMBER_OF(line)) {
++        RtlInitUnicodeString(&text, line);
++        NtDisplayString(&text);
++    }
++}
+ 
+ 
+ 
+@@ -55,7 +68,7 @@ IMAGE_LOAD_CONFIG_DIRECTORY _load_config_used = {
+ };
+ 
+ 
+-#endif \\DBG
++#endif // DBG
+ 
+ 
+ 
+@@ -118,13 +131,15 @@ Return Values:
+ 
+ 
+ 
+-VOID __cdecl
+-main ()
++int __cdecl
++main (int argc, char **argv, char **envp)
+ {
+     NTSTATUS  Status = STATUS_SUCCESS;
+     KPRIORITY BasePriority;
+     BOOLEAN   EnableAlignmentFaults = TRUE;
+     LSADS_INIT_STATE    LsaDsInitState;
++    (void)argc; (void)argv; (void)envp;
++    PowerXpLsaLog("starting full lsasrv pid", GetCurrentProcessId());
+ 
+     //
+     // Define a top-level exception handler for the entire process.
+@@ -213,6 +228,7 @@ main ()
+     //
+ 
+     Status = LsapInitLsa();
++    PowerXpLsaLog("LsapInitLsa", Status);
+ 
+     if (!NT_SUCCESS(Status)) {
+ 
+@@ -224,6 +240,7 @@ main ()
+     //
+ 
+     Status = SamIInitialize();
++    PowerXpLsaLog("SamIInitialize", Status);
+ 
+     if (!NT_SUCCESS(Status) ) {
+ 
+@@ -258,15 +275,7 @@ main ()
+ 
+     if ( NT_SUCCESS( Status ) ) {
+ 
+-        if ( SampUsingDsData() ) {
+-
+-            LsaDsInitState = LsapDsDs;
+-
+-        } else {
+-
+-            LsaDsInitState = LsapDsNoDs;
+-
+-        }
++        LsaDsInitState = LsapDsNoDs;
+ 
+         Status = LsapDsInitializeDsStateInfo( LsaDsInitState );
+         if ( !NT_SUCCESS( Status ) ) {
+@@ -277,10 +286,12 @@ main ()
+ 
+ 
+ Cleanup:
++    PowerXpLsaLog("initialization status", Status);
+ 
+     LsapNotifyInitializationFinish(Status);
+ 
+     ExitThread( Status );
++    return (int)Status;
+ 
+ }
+ 
+@@ -383,6 +394,9 @@ Return Values:
+         }
+ 
+     } else {
++        /* Fail cleanly so Winlogon records the exit code instead of rebooting. */
++        PowerXpLsaLog("fatal init failure", CompletionStatus);
++        ExitProcess(CompletionStatus);
+ 
+         //
+         // The initialization/installation of Lsa and/or SAM failed.  Handle errors returned
+diff --git a/ds/security/base/lsa/server/dspolicy/dbftrust.cxx b/ds/security/base/lsa/server/dspolicy/dbftrust.cxx
+index 6de27ac6ec75045fe812192990d71eb91f79814e..01ebe117d01a41f1f7bf1b71eb72f875cf7ca394 100644
+--- a/ds/security/base/lsa/server/dspolicy/dbftrust.cxx
++++ b/ds/security/base/lsa/server/dspolicy/dbftrust.cxx
+@@ -980,7 +980,7 @@ LsapForestTrustCacheInitialize()
+ }
+ 
+ 
+-inline void
++void
+ LsapForestTrustCacheSetValid()
+ {
+     LsapDsDebugOut(( DEB_FTINFO, "Forest trust cache set \"valid\"\n" ));
+@@ -991,7 +991,7 @@ LsapForestTrustCacheSetValid()
+ }
+ 
+ 
+-inline void
++void
+ LsapForestTrustCacheSetInvalid()
+ {
+     LsapDsDebugOut(( DEB_FTINFO, "Forest trust cache set \"invalid\"\n" ));
+@@ -1002,7 +1002,7 @@ LsapForestTrustCacheSetInvalid()
+ }
+ 
+ 
+-inline BOOLEAN
++BOOLEAN
+ LsapForestTrustCacheIsValid()
+ {
+     ASSERT( LsapDbIsLockedTrustedDomainList());
+@@ -1507,7 +1507,7 @@ Error:
+ }
+ 
+ 
+-inline NTSTATUS
++NTSTATUS
+ LsapForestTrustCacheRemove(
+     IN UNICODE_STRING * TrustedDomainName
+     )
+@@ -1518,7 +1518,7 @@ LsapForestTrustCacheRemove(
+ }
+ 
+ 
+-inline NTSTATUS
++NTSTATUS
+ LsapForestTrustCacheRetrieve(
+     IN UNICODE_STRING * TrustedDomainName,
+     OUT LSA_FOREST_TRUST_INFORMATION * * ForestTrustInfo
+diff --git a/ds/security/base/lsa/server/dspolicy/dbinstal.c b/ds/security/base/lsa/server/dspolicy/dbinstal.c
+index 092f9ef7872e4882a37237881335bd67ee3cffe2..7f72d74a7be7d26fc33973d9a4490b4ffcb25f4d 100644
+--- a/ds/security/base/lsa/server/dspolicy/dbinstal.c
++++ b/ds/security/base/lsa/server/dspolicy/dbinstal.c
+@@ -489,6 +489,40 @@ Return Value:
+         NextAttribute++;
+         AttributeCount++;
+ 
++        /* Populate standalone PrimaryDomain and AccountDomain on first install
++         * in Pass 1 so services.exe cannot race ahead of Pass 2 on RpcListen. */
++        {
++            NTSTATUS LsapGenerateRandomDomainSid(OUT PSID NewDomainSid);
++            PSID RandSid = NULL;
++            WCHAR CompBuf[MAX_COMPUTERNAME_LENGTH + 1];
++            DWORD CompLen = RTL_NUMBER_OF(CompBuf);
++            UNICODE_STRING DefaultWorkgroup;
++            UNICODE_STRING DefaultAccount;
++            RtlInitUnicodeString(&DefaultWorkgroup, L"WORKGROUP");
++            if (GetComputerNameW(CompBuf, &CompLen) && CompLen > 0) {
++                RtlInitUnicodeString(&DefaultAccount, CompBuf);
++            } else {
++                RtlInitUnicodeString(&DefaultAccount, L"Account");
++            }
++            if (NT_SUCCESS(LsapGenerateRandomDomainSid(&RandSid)) && RandSid != NULL) {
++                if (NT_SUCCESS(LsapDbMakeUnicodeAttribute(&DefaultWorkgroup, &LsapDbNames[PolPrDmN], NextAttribute))) {
++                    NextAttribute++;
++                    AttributeCount++;
++                }
++                if (NT_SUCCESS(LsapDbMakeSidAttribute(NULL, &LsapDbNames[PolPrDmS], NextAttribute))) {
++                    NextAttribute++;
++                    AttributeCount++;
++                }
++                if (NT_SUCCESS(LsapDbMakeUnicodeAttribute(&DefaultAccount, &LsapDbNames[PolAcDmN], NextAttribute))) {
++                    NextAttribute++;
++                    AttributeCount++;
++                }
++                if (NT_SUCCESS(LsapDbMakeSidAttribute(RandSid, &LsapDbNames[PolAcDmS], NextAttribute))) {
++                    NextAttribute++;
++                    AttributeCount++;
++                }
++            }
++        }
+ 
+         Status = LsapDbCreateObject(
+                      &ObjectInformation,

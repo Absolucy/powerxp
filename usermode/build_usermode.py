@@ -687,7 +687,7 @@ def main() -> int:
 		jobs.append((src, obj, NTDLL_C_FLAGS + c_incs))
 
 	jobs.append((
-		XP_ROOT / "base/ntdll/amd64/critsect.c",
+		user_source("base/ntdll/amd64", "critsect.c"),
 		OBJ_DIR / "ntdll/critsect.obj",
 		NTDLL_C_FLAGS + c_incs,
 	))

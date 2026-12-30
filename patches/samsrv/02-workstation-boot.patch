@@ -1,0 +1,54 @@
+diff --git a/ds/ds/src/sam/server/samss.c b/ds/ds/src/sam/server/samss.c
+index 19383d4422974235772b23e5cbb93160d4307a8d..d2fb44434053acfe17a3c1dcfe23eb959c960c7c 100644
+--- a/ds/ds/src/sam/server/samss.c
++++ b/ds/ds/src/sam/server/samss.c
+@@ -57,6 +57,19 @@ Revision History:
+ #include <ridmgr.h>
+ #include <samtrace.h>
+ #include <dnsapi.h>
++#include <stdio.h>
++
++static VOID
++SampTraceStep(PCSTR step, NTSTATUS st)
++{
++    WCHAR line[160];
++    UNICODE_STRING text;
++    int n = _snwprintf(line, RTL_NUMBER_OF(line), L"[samsrv] %hs 0x%08lx\n", step, st);
++    if (n > 0 && (ULONG)n < RTL_NUMBER_OF(line)) {
++        RtlInitUnicodeString(&text, line);
++        NtDisplayString(&text);
++    }
++}
+ 
+ 
+ ///////////////////////////////////////////////////////////////////////////////
+@@ -641,6 +654,7 @@ Return Value:
+     if (NT_SUCCESS(NtStatus)) {
+ 
+         NtStatus = SampInitialize( &Revision );
++        SampTraceStep("SampInitialize", NtStatus);
+     }
+ 
+     //
+@@ -1574,19 +1588,8 @@ Return Value:
+ 
+     if ( NtStatus == STATUS_OBJECT_NAME_NOT_FOUND ) {
+ 
+-
+-        if (!SampIsSetupInProgress(NULL) && !RecreateHives)
+-        {
+-            //
+-            // This is not a boot after dcpromo, and
+-            // this is not a GUI setup either, fail
+-            // OS startup. This prevents easy offline
+-            // attacks against other components in the system
+-            // by recreating the SAM hives
+-            //
+-
+-            return(STATUS_UNSUCCESSFUL);
+-        }
++        /* PowerXP ships an empty SAM hive on first boot; allow SAM_AUTO_BUILD. */
++        (void)RecreateHives;
+ 
+ 
+ #ifndef SAM_AUTO_BUILD

@@ -157,8 +157,16 @@ WaitForSystemServices(VOID)
 		WlLog("[winlogon] SamSs query failed err=%lu\n", GetLastError());
 	else if (status.dwCurrentState != SERVICE_RUNNING || status.dwProcessId != g_Lsa.Pid)
 		WlLog("[winlogon] unexpected SamSs state=%lu pid=%lu\n", status.dwCurrentState, status.dwProcessId);
-	else
+	else {
 		WlLog("[winlogon] SCM ready, SamSs running in lsass.exe pid=%lu\n", status.dwProcessId);
+		/* Accept the boot so the kernel clears CmpHoldLazyFlush and enables hive lazy flushing. */
+		if (NotifyBootConfigStatus(TRUE))
+			WlLog("[winlogon] NotifyBootConfigStatus OK\n");
+		else if (GetLastError() == ERROR_ALREADY_RUNNING_LKG)
+			WlLog("[winlogon] NotifyBootConfigStatus OK (already LKG)\n");
+		else
+			WlLog("[winlogon] NotifyBootConfigStatus failed err=%lu\n", GetLastError());
+	}
 	if (sam)
 		CloseServiceHandle(sam);
 	CloseServiceHandle(manager);

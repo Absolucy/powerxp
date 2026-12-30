@@ -1,0 +1,123 @@
+diff --git a/ds/ds/src/sam/server/alias.c b/ds/ds/src/sam/server/alias.c
+index 02dc8558dc93733f6cea9fea9796dc08259232c0..187e6d681a34e95adec4903f92f250ab78f8ef95 100644
+--- a/ds/ds/src/sam/server/alias.c
++++ b/ds/ds/src/sam/server/alias.c
+@@ -2979,7 +2979,7 @@ Return Value:
+                     break;
+                 }
+ 
+-                ((PCHAR)MemberPointer) += RtlLengthSid(MemberPointer);
++                MemberPointer = (PSID)(((PCHAR)MemberPointer) + RtlLengthSid(MemberPointer));
+             }
+ 
+ 
+@@ -3220,10 +3220,14 @@ Return Value:
+                     // Found the member to delete.  Shift subsequent members
+                     //
+ 
+-                    while ((PCHAR)NextMember <
+-                        (((PCHAR)MemberArray) + MemberArraySize)) {
+-
+-                        *((PCHAR)Member)++ = *((PCHAR)NextMember)++;
++                    {
++                        PCHAR Dst = (PCHAR)Member;
++                        PCHAR Src = (PCHAR)NextMember;
++                        while (Src < (((PCHAR)MemberArray) + MemberArraySize)) {
++                            *Dst++ = *Src++;
++                        }
++                        Member = (PSID)Dst;
++                        NextMember = (PSID)Src;
+                     }
+ 
+                     break;
+@@ -4136,7 +4140,7 @@ Return Value:
+ 
+                         (*Members)[i] = SidData;
+ 
+-                        ((PCHAR)SidData) += RtlLengthSid(SidData);
++                        SidData = (PCHAR)SidData + RtlLengthSid(SidData);
+                     }
+ 
+                     ASSERT(SidData == ((PCHAR)(*Members)) + SidArraySize + SidDataSize);
+diff --git a/ds/ds/src/sam/server/credman.cxx b/ds/ds/src/sam/server/credman.cxx
+index a4686f7afea4ba7d674282e1cd14baee755cd6d6..cb83f20512e40032b925a443b493af21c276c7c3 100644
+--- a/ds/ds/src/sam/server/credman.cxx
++++ b/ds/ds/src/sam/server/credman.cxx
+@@ -182,7 +182,7 @@ SampEncryptCredentialData(
+ 
+         ClearData.Length = (USHORT)PaddedLength;
+         ClearData.MaximumLength = (USHORT)PaddedLength;
+-        ClearData.Buffer = (USHORT *) PaddedData;
++        ClearData.Buffer = (PWSTR) PaddedData;
+ 
+         NtStatus = SampEncryptSecretData(
+                         &SecretData,
+@@ -288,7 +288,7 @@ SampDecryptCredentialData(
+ 
+         SecretData.Length = (USHORT) (EncryptedLength - FIELD_OFFSET(CREDENTIAL_DATA,SecretData));
+         SecretData.MaximumLength = (USHORT) (EncryptedLength - FIELD_OFFSET(CREDENTIAL_DATA,SecretData));
+-        SecretData.Buffer = (USHORT *)&(CredentialData->SecretData);
++        SecretData.Buffer = (PWSTR)&(CredentialData->SecretData);
+ 
+         NtStatus = SampDecryptSecretData(
+                         &ClearData,
+diff --git a/ds/ds/src/sam/server/sam_rev.rc b/ds/ds/src/sam/server/sam_rev.rc
+index 914ed75ca1ad1882793bf445e538d95ec6372de2..b6bd734b9fc1a3bb18081fa4ca48d6664504599e 100644
+--- a/ds/ds/src/sam/server/sam_rev.rc
++++ b/ds/ds/src/sam/server/sam_rev.rc
+@@ -8,4 +8,4 @@
+ 
+ #include "common.ver"
+ MofResource MOFDATA samsrv.bmf
+-RCINCLUDE sampmsgs.rc
++#include "sampmsgs.rc"
+diff --git a/ds/ds/src/sam/server/secdescr.c b/ds/ds/src/sam/server/secdescr.c
+index e18e1b9664a68d731d12b8d959ba77ed5228b665..b91ca98cee6f1126f19c2d7d4d91a378b109b914 100644
+--- a/ds/ds/src/sam/server/secdescr.c
++++ b/ds/ds/src/sam/server/secdescr.c
+@@ -3177,7 +3177,7 @@ Return Values:
+               (AceIndex < DaclInfo.AceCount) && !Done;
+               AceIndex++) {
+ 
+-            NtStatus = RtlGetAce ( Dacl, AceIndex, &((PVOID)Ace) );
++            NtStatus = RtlGetAce ( Dacl, AceIndex, (PVOID *)&Ace );
+ 
+             //
+             // Don't do anything with inherit-only ACEs
+diff --git a/ds/ds/src/sam/server/user.c b/ds/ds/src/sam/server/user.c
+index 3019b98bc5a35927283bb02082865016ec8fd34e..eb2506b4853b9d8a6a0b59404a1f8a0527307f62 100644
+--- a/ds/ds/src/sam/server/user.c
++++ b/ds/ds/src/sam/server/user.c
+@@ -19893,7 +19893,7 @@ SampCopyA2D2Attribute(
+     {
+        ULONG_PTR Offset = (ULONG_PTR) Src->SPNList[i].Buffer - (ULONG_PTR)Src;
+ 
+-       (ULONG_PTR) (*Dest)->SPNList[i].Buffer = (ULONG_PTR) (*Dest)+Offset;
++       (*Dest)->SPNList[i].Buffer = (PWSTR)((ULONG_PTR)(*Dest) + Offset);
+     }
+ 
+     return(STATUS_SUCCESS);
+diff --git a/ds/ds/src/sam/server/utility.c b/ds/ds/src/sam/server/utility.c
+index b8ee27fd4fafc38da8639458d0913b9ce3e1c224..e9ab8363f458075e1b929fe50eccb1d7b2c16416 100644
+--- a/ds/ds/src/sam/server/utility.c
++++ b/ds/ds/src/sam/server/utility.c
+@@ -1782,7 +1782,7 @@ Return Value:
+     // There's now room in the target to append the string.
+     //
+ 
+-    (PCHAR)NewBuffer += Target->Length;
++    NewBuffer = (PWSTR)((PCHAR)NewBuffer + Target->Length);
+ 
+     RtlCopyMemory( NewBuffer, StringToAdd->Buffer, (ULONG)(StringToAdd->Length) );
+ 
+@@ -8550,8 +8550,8 @@ SampFindUserA2D2Attribute(
+                 (*A2D2List)->SPNList[j].Length =
+                     (*A2D2List)->SPNList[j].MaximumLength =
+                        (USHORT) AttrsRead->pAttr[i].AttrVal.pAVal[j].valLen;
+-                (ULONG_PTR) (*A2D2List)->SPNList[j].Buffer = SPNOffset +
+-                                     (ULONG_PTR) (*A2D2List);
++                (*A2D2List)->SPNList[j].Buffer = (PWSTR)(SPNOffset +
++                                     (ULONG_PTR) (*A2D2List));
+                 RtlCopyMemory(
+                     (*A2D2List)->SPNList[j].Buffer,
+                     AttrsRead->pAttr[i].AttrVal.pAVal[j].pVal,

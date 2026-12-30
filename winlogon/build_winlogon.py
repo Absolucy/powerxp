@@ -91,6 +91,7 @@ def main() -> int:
 		SRC_DIR / "public/sdk/inc",
 		SRC_DIR / "public/sdk/inc/crt",
 		SRC_DIR / "public/oak/inc",
+		Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT/public/internal/ds/inc"),
 		Path("/home/lucy/Code/sources/misc/nt5src/Source/XPSP1/NT/shell/published/inc"),
 	]
 	cflags = CFLAGS + [f"-I{d}" for d in incs]
@@ -109,6 +110,10 @@ def main() -> int:
 	wl_libs = " ".join(
 		esc(str(LIB_DIR / n))
 		for n in ("user32p.lib", "gdi32.lib", "advapi32.lib", "kernel32.lib", "ntdll.lib", "libcntpr.lib")
+	)
+	test_libs = " ".join(
+		esc(str(LIB_DIR / n))
+		for n in ("samlib.lib", "user32p.lib", "gdi32.lib", "advapi32.lib", "kernel32.lib", "ntdll.lib", "libcntpr.lib")
 	)
 	demo_libs = " ".join(
 		esc(str(LIB_DIR / n))
@@ -153,9 +158,9 @@ def main() -> int:
 		f"  libs = {demo_libs}",
 		"",
 		f"build {esc(str(test_obj))}: cc {esc(str(HARNESS_DIR / 'tests/svctest.c'))}",
-		f"build {esc(str(test_out))}: link {esc(str(test_obj))} | {wl_libs}",
+		f"build {esc(str(test_out))}: link {esc(str(test_obj))} | {test_libs}",
 		"  lflags = $wl_lflags",
-		f"  libs = {wl_libs}",
+		f"  libs = {test_libs}",
 		"",
 		f"default {esc(str(wl_out))} {esc(str(demo_out))} {esc(str(test_out))}",
 	]

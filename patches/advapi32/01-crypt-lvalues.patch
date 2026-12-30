@@ -1,0 +1,59 @@
+diff --git a/ds/security/base/lsa/crypt/dll/data.c b/ds/security/base/lsa/crypt/dll/data.c
+index 6a2094e7c18027660d05310f6d56b81e088abb26..67f261943521ea7e3d43d40a351aea95044d3159 100644
+--- a/ds/security/base/lsa/crypt/dll/data.c
++++ b/ds/security/base/lsa/crypt/dll/data.c
+@@ -46,8 +46,8 @@ typedef CRYPTP_BUFFER *PCRYPTP_BUFFER;
+ 
+ //
+ // Internal helper macros
+-#define AdvanceCypherData(p) ((PCYPHER_BLOCK)(((PCRYPTP_BUFFER)p)->Pointer)) ++
+-#define AdvanceClearData(p)  ((PCLEAR_BLOCK)(((PCRYPTP_BUFFER)p)->Pointer)) ++
++#define AdvanceCypherData(p) (((PCRYPTP_BUFFER)(p))->Pointer += sizeof(CYPHER_BLOCK))
++#define AdvanceClearData(p)  (((PCRYPTP_BUFFER)(p))->Pointer += sizeof(CLEAR_BLOCK))
+ 
+ 
+ //
+@@ -357,21 +357,21 @@ Return Values:
+ {
+     NTSTATUS    Status;
+     CLEAR_BLOCK ClearBlockBuffer;
+-    PCLEAR_BLOCK ClearBlock = &ClearBlockBuffer;
++    PCHAR ClearBlock = (PCHAR)&ClearBlockBuffer;
+ 
+     ASSERTMSG("EncryptPartialBlock called with a block or more", Remaining < CLEAR_BLOCK_LENGTH);
+ 
+     // Copy the remaining bytes into a clear block buffer
+     while (Remaining > 0) {
+ 
+-        *((PCHAR)ClearBlock) ++ = *(ClearData->Pointer) ++;
++        *ClearBlock ++ = *(ClearData->Pointer) ++;
+         Remaining --;
+     }
+ 
+     // Zero pad
+-    while (ClearBlock < &((&ClearBlockBuffer)[1])) {
++    while (ClearBlock < (PCHAR)&((&ClearBlockBuffer)[1])) {
+ 
+-        *((PCHAR)ClearBlock) ++ = 0;
++        *ClearBlock ++ = 0;
+     }
+ 
+     Status = RtlEncryptBlock(&ClearBlockBuffer,
+@@ -528,7 +528,7 @@ Return Values:
+ {
+     NTSTATUS    Status;
+     CLEAR_BLOCK ClearBlockBuffer;
+-    PCLEAR_BLOCK ClearBlock = &ClearBlockBuffer;
++    PCHAR ClearBlock = (PCHAR)&ClearBlockBuffer;
+ 
+     ASSERTMSG("DecryptPartialBlock called with a block or more", Remaining < CLEAR_BLOCK_LENGTH);
+ 
+@@ -543,7 +543,7 @@ Return Values:
+     // Copy the decrypted bytes into the cleardata buffer.
+     while (Remaining > 0) {
+ 
+-        *(ClearData->Pointer) ++ = *((PCHAR)ClearBlock) ++;
++        *(ClearData->Pointer) ++ = *ClearBlock ++;
+         Remaining --;
+     }
+ 

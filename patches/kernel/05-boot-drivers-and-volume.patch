@@ -1,6 +1,8 @@
 Recognize PowerPC PE32 images and skip BAT-mapped KSEG0 drivers when
-reloading boot drivers. Use HalDisplayString during phase zero and
-assign C: to the boot volume even when mountmgr is absent.
+reloading boot drivers. Use HalDisplayString during phase zero, size
+Inbv's ResourceList for all 18 boot bitmaps so it does not overflow
+into InitIsWinPEMode, and assign C: to the boot volume even when
+mountmgr is absent.
 
 diff --git a/base/ntos/fstub/drivesup.c b/base/ntos/fstub/drivesup.c
 index b5033c6c328f0d9b11dc08cdca412b0c8598a1f3..c9d9a33d1fafc1bc4aaf40279efe639c9477ec1c 100644
@@ -48,6 +50,15 @@ diff --git a/base/ntos/init/bootvid.c b/base/ntos/init/bootvid.c
 index f4d2f4c8b1779b30823de5278104e70994d92a3b..625459d209b3a1852f42964ee4c738412eea2e5b 100644
 --- a/base/ntos/init/bootvid.c
 +++ b/base/ntos/init/bootvid.c
+@@ -73,7 +73,7 @@ KIRQL InbvOldIrql;
+ INBV_RESET_DISPLAY_PARAMETERS InbvResetDisplayParameters = NULL;
+ INBV_DISPLAY_STRING_FILTER    InbvDisplayFilter          = NULL;
+ 
+-#define MAX_RESOURCES 15
++#define MAX_RESOURCES 18
+ 
+ ULONG   ResourceCount = 0;
+ PUCHAR  ResourceList[MAX_RESOURCES];
 @@ -627,6 +627,12 @@ Arguments:
  
          return TRUE;
@@ -61,6 +72,16 @@ index f4d2f4c8b1779b30823de5278104e70994d92a3b..625459d209b3a1852f42964ee4c73841
      } else {
  
          return FALSE;
+@@ -974,6 +980,9 @@ Arguments:
+         return FALSE;
+     }
+ 
++    if (Count > MAX_RESOURCES) {
++        Count = MAX_RESOURCES;
++    }
+     ResourceCount = Count;
+ 
+     for (i=1; i<=Count; i++) {
 diff --git a/base/ntos/mm/creasect.c b/base/ntos/mm/creasect.c
 index 597cd26cf4cf9a1e58f2eec7049826337e6bc44f..1327a0b55189ce008bac3c1319f9fb81478c36c0 100644
 --- a/base/ntos/mm/creasect.c

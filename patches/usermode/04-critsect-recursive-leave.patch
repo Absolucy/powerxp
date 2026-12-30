@@ -1,0 +1,13 @@
+diff --git a/base/ntdll/amd64/critsect.c b/base/ntdll/amd64/critsect.c
+index bac2960f298dfb8b074068b750f9e7dd51799082..071fe19aa0f10350d6976e8a3225b32c2ff2db36 100644
+--- a/base/ntdll/amd64/critsect.c
++++ b/base/ntdll/amd64/critsect.c
+@@ -154,6 +154,8 @@ Return Value:
+         if (InterlockedDecrement(&CriticalSection->LockCount) >= 0) {
+             RtlpUnWaitCriticalSection(CriticalSection);
+         }
++    } else {
++        InterlockedDecrement(&CriticalSection->LockCount);
+     }
+ 
+     return STATUS_SUCCESS;

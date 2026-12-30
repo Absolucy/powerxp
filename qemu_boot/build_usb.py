@@ -60,6 +60,8 @@ def build_gui_hives(hive_dir: Path) -> None:
 		boot_drivers.append(("macide", "Primary Disk", "system32\\drivers\\macide.sys", 1))
 	if (OUT_DIR / "fastfat.sys").exists():
 		boot_drivers.append(("Fastfat", "Boot File System", "system32\\drivers\\fastfat.sys", 2))
+	if (OUT_DIR / "ksecdd.sys").exists():
+		boot_drivers.append(("KSecDD", "Base", "system32\\drivers\\ksecdd.sys", 1))
 	if (OUT_DIR / "null.sys").exists():
 		boot_drivers.append(("Null", "Base", "system32\\drivers\\null.sys", 1))
 	if (OUT_DIR / "npfs.sys").exists():
