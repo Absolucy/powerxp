@@ -70,7 +70,7 @@ SYSWOW32_ISO_MEMBERS = (
 )
 
 sys.path.insert(0, str(QEMU_BOOT_DIR))
-from mk_system_hive import make_xp_empty_hive, make_xp_software_hive, make_xp_system_hive
+from mk_system_hive import make_xp_empty_hive, make_xp_sam_hive, make_xp_software_hive, make_xp_system_hive
 
 SECTOR = 512
 P1_LBA, P1_CNT = 64, 1984          # 992 KiB PReP (NVRAM at sector 1345)
@@ -224,6 +224,7 @@ def populate_windows_tree(
 	wowppc_dll: Path | None = None,
 	syswow32_dir: Path | None = None,
 	xp_x86_iso: Path | None = DEFAULT_XP_X86_ISO,
+	service_test: bool = False,
 ) -> None:
 	for d in (
 		"::/WINDOWS",
@@ -327,6 +328,11 @@ def populate_windows_tree(
 								mcopy(part_img, swf, f"::/WINDOWS/SysWOW32/{swf.name}")
 
 		if profile == "gui":
+			required = ["services.exe", "scclient.dll", "lsass.exe", "sc.exe"]
+			if service_test:
+				required.append("svctest.exe")
+			for name in required:
+				mcopy(part_img, OUT_DIR / name, f"::/WINDOWS/system32/{name}")
 			for name in (
 				"win32k.sys", "framebuf.dll", "r128disp.dll", "dciman32.dll", "ddraw.dll",
 				"d3d8thk.dll", "d3d8.dll",
@@ -821,7 +827,10 @@ def build_disk(
 	wowppc_dll: Path | None = None,
 	syswow32_dir: Path | None = None,
 	xp_x86_iso: Path | None = DEFAULT_XP_X86_ISO,
+	service_test: bool = False,
 ) -> None:
+	if service_test and profile != "gui":
+		raise ValueError("--service-test requires --profile gui")
 	disk_path.parent.mkdir(parents=True, exist_ok=True)
 	tmp_dir = disk_path.parent
 	p2_img = tmp_dir / "_part2.fat"
@@ -899,10 +908,11 @@ def build_disk(
 		boot_drivers=boot_drivers,
 		boot_execute=boot_execute,
 		subsystems=subsystems,
+		service_test=service_test,
 	)
 	make_xp_software_hive(hive_dir / "SOFTWARE")
 	make_xp_empty_hive(hive_dir / "DEFAULT", "DEFAULT")
-	make_xp_empty_hive(hive_dir / "SAM", "SAM")
+	make_xp_sam_hive(hive_dir / "SAM")
 	make_xp_empty_hive(hive_dir / "SECURITY", "SECURITY")
 
 	if mode == "ramdisk-only":
@@ -914,6 +924,7 @@ def build_disk(
 			str(disk_path),
 			hive_dir,
 			profile=profile,
+			service_test=service_test,
 			include_wowppc=include_wowppc and ram_mb >= 64,
 			wowppc_dll=wowppc_dll,
 			syswow32_dir=syswow32_dir,
@@ -931,6 +942,7 @@ def build_disk(
 		str(p2_img),
 		hive_dir,
 		profile=profile,
+		service_test=service_test,
 		include_wowppc=include_wowppc,
 		wowppc_dll=wowppc_dll,
 		syswow32_dir=syswow32_dir,
@@ -946,6 +958,7 @@ def build_disk(
 			str(ram_img),
 			hive_dir,
 			profile=profile,
+			service_test=service_test,
 			include_wowppc=include_wowppc and ram_mb >= 64,
 			wowppc_dll=wowppc_dll,
 			syswow32_dir=syswow32_dir,
@@ -1031,6 +1044,7 @@ def main() -> int:
 	ap.add_argument("--profile", choices=("probe", "smss", "win32-base", "gui"), default="probe")
 	ap.add_argument("--ram-mb", type=int, default=12)
 	ap.add_argument("--no-wowppc", action="store_true", help="Skip staging wowppc.dll and SysWOW32")
+	ap.add_argument("--service-test", action="store_true", help="Run the SCM and LSA smoke test on GUI boot")
 	ap.add_argument("--wowppc-dll", type=Path, default=None, help="Path to wowppc.dll")
 	ap.add_argument("--syswow32-dir", type=Path, default=None, help="Pre-extracted x86 SysWOW32 directory")
 	ap.add_argument("--xp-x86-iso", type=Path, default=DEFAULT_XP_X86_ISO, help="XP SP3 x86 ISO for SysWOW32 extraction")
@@ -1045,6 +1059,7 @@ def main() -> int:
 		wowppc_dll=args.wowppc_dll,
 		syswow32_dir=args.syswow32_dir,
 		xp_x86_iso=args.xp_x86_iso,
+		service_test=args.service_test,
 	)
 	return 0
 

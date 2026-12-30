@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import socket
 import subprocess
 import sys
@@ -68,6 +69,42 @@ class SimpleQmp:
 			pass
 
 
+def check_services(log: str) -> None:
+	"""Check the guest's --service-test run against independent process IDs."""
+	def pid(prefix: str) -> int:
+		matches = re.findall(re.escape(prefix) + r"([0-9]+)\b", log)
+		if len(matches) != 1 or not int(matches[0]):
+			raise ValueError(f"expected one PID after {prefix!r}, got {matches}")
+		return int(matches[0])
+
+	scm = pid("[winlogon] services.exe started pid=")
+	lsa = pid("[winlogon] lsass.exe started pid=")
+	worker = pid("[svctest] worker pid ")
+	if len({scm, lsa, worker, pid("[svctest] controller pid ")}) != 4:
+		raise ValueError("expected separate controller, security and test processes")
+	if pid("[services] XP Service Controller PID ") != scm:
+		raise ValueError("unexpected SCM process")
+	if pid("[winlogon] SCM ready, SamSs running in lsass.exe pid=") != lsa or pid("[svctest] SamSs running pid ") != lsa:
+		raise ValueError("SamSs is not running in the original LSASS process")
+	if pid("[svctest] received stop in pid ") != worker:
+		raise ValueError("the worker did not receive the stop request")
+	for marker in (
+		"[lsass] SRM command ports connected 0x00000000",
+		"[services] SamSs state=4 error=0",
+		"[svctest] local policy SID last component ",
+		"[services] PowerXpWorker state=4 error=0",
+		"[services] PowerXpWorker state=1 error=0",
+		"[svctest] PASS 0",
+		"[services] PowerXpTest state=1 error=0",
+		"[winlogon] shell started pid=",
+	):
+		if marker not in log:
+			raise ValueError(f"missing {marker!r}")
+	for marker in ("[svctest] FAIL", "[winlogon] services.exe exited", "[winlogon] lsass.exe exited", "[services] Exception"):
+		if marker in log:
+			raise ValueError(f"unexpected {marker!r}")
+
+
 def main() -> int:
 	ap = argparse.ArgumentParser()
 	ap.add_argument("disk", type=Path, nargs="?", default=None, help="Optional IDE disk image (index=0)")
@@ -84,6 +121,7 @@ def main() -> int:
 	ap.add_argument("--ati", action="store_true", help="Attach QEMU ati-vga Rage 128 Pro instead of default VGA")
 	ap.add_argument("--net", action="store_true", help="Attach QEMU user-mode SLIRP networking on Mac99 SunGEM NIC")
 	ap.add_argument("--no-net", action="store_true", help="Disable QEMU's default Mac99 SunGEM NIC (-nic none)")
+	ap.add_argument("--check-services", action="store_true", help="Require the GUI --service-test image to pass")
 	args = ap.parse_args()
 
 	case = args.case_dir
@@ -215,11 +253,20 @@ def main() -> int:
 		except subprocess.TimeoutExpired:
 			proc.kill()
 
+	log = ""
 	if serial_path.exists():
 		print("\n=== serial.log ===")
-		print(serial_path.read_text(errors="replace"))
+		log = serial_path.read_text(errors="replace")
+		print(log)
 	else:
 		print("\n[qemu] no serial.log created")
+	if args.check_services:
+		try:
+			check_services(log)
+		except ValueError as e:
+			print(f"[qemu] SCM/LSA test failed: {e}", file=sys.stderr)
+			return 1
+		print("[qemu] SCM/LSA test passed")
 	return 0
 
 

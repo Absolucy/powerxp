@@ -180,13 +180,6 @@ const CPL_GUID IID_ITaskScheduler   = { 0x148BD527UL, 0xA2AB, 0x11CE, { 0xB1, 0x
 /* version */
 STUB_DWORD(VerInstallFileW);
 
-/* advapi32 SCM calls not exported by minimal advapi32.dll */
-STUB_ZERO(CreateServiceW);
-STUB_BOOL(DeleteService);
-STUB_ZERO(LockServiceDatabase);
-STUB_BOOL(UnlockServiceDatabase);
-STUB_BOOL(QueryServiceConfigW);
-
 /* advapi32 ANSI wrappers missing from advapi32.dll (W variants exist) */
 LONG RegLoadKeyA(HKEY hKey, LPCSTR lpSubKey, LPCSTR lpFile)
 {

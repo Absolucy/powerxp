@@ -2282,74 +2282,6 @@ TraceMessage(
 	return ERROR_SUCCESS;
 }
 
-SC_HANDLE
-WINAPI
-OpenSCManagerW(
-	LPCWSTR lpMachineName,
-	LPCWSTR lpDatabaseName,
-	DWORD dwDesiredAccess
-	)
-{
-	(void)lpMachineName;
-	(void)lpDatabaseName;
-	(void)dwDesiredAccess;
-	SetLastError(ERROR_SERVICE_DOES_NOT_EXIST);
-	return NULL;
-}
-
-SC_HANDLE
-WINAPI
-OpenServiceW(
-	SC_HANDLE hSCManager,
-	LPCWSTR lpServiceName,
-	DWORD dwDesiredAccess
-	)
-{
-	(void)hSCManager;
-	(void)lpServiceName;
-	(void)dwDesiredAccess;
-	SetLastError(ERROR_SERVICE_DOES_NOT_EXIST);
-	return NULL;
-}
-
-BOOL
-WINAPI
-StartServiceW(
-	SC_HANDLE hService,
-	DWORD dwNumServiceArgs,
-	LPCWSTR *lpServiceArgVectors
-	)
-{
-	(void)hService;
-	(void)dwNumServiceArgs;
-	(void)lpServiceArgVectors;
-	SetLastError(ERROR_SERVICE_DOES_NOT_EXIST);
-	return FALSE;
-}
-
-BOOL
-WINAPI
-QueryServiceStatus(
-	SC_HANDLE hService,
-	LPSERVICE_STATUS lpServiceStatus
-	)
-{
-	(void)hService;
-	(void)lpServiceStatus;
-	SetLastError(ERROR_INVALID_HANDLE);
-	return FALSE;
-}
-
-BOOL
-WINAPI
-CloseServiceHandle(
-	SC_HANDLE hSCObject
-	)
-{
-	(void)hSCObject;
-	return TRUE;
-}
-
 BOOL
 WINAPI
 LookupAccountNameW(
@@ -2561,94 +2493,6 @@ InstallApplication(
 	return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
-NTSTATUS
-WINAPI
-LsaOpenPolicy(
-	PVOID SystemName,
-	PVOID ObjectAttributes,
-	ACCESS_MASK DesiredAccess,
-	PVOID *PolicyHandle
-	)
-{
-	(void)SystemName;
-	(void)ObjectAttributes;
-	(void)DesiredAccess;
-	if (PolicyHandle) *PolicyHandle = NULL;
-	return STATUS_NOT_IMPLEMENTED;
-}
-
-NTSTATUS
-WINAPI
-LsaQueryInformationPolicy(
-	PVOID PolicyHandle,
-	ULONG InformationClass,
-	PVOID *Buffer
-	)
-{
-	(void)PolicyHandle;
-	(void)InformationClass;
-	if (Buffer) *Buffer = NULL;
-	return STATUS_NOT_IMPLEMENTED;
-}
-
-NTSTATUS
-WINAPI
-LsaFreeMemory(
-	PVOID Buffer
-	)
-{
-	if (Buffer)
-		HeapFree(GetProcessHeap(), 0, Buffer);
-	return STATUS_SUCCESS;
-}
-
-NTSTATUS
-WINAPI
-LsaClose(
-	PVOID ObjectHandle
-	)
-{
-	(void)ObjectHandle;
-	return STATUS_SUCCESS;
-}
-
-SERVICE_STATUS_HANDLE
-WINAPI
-RegisterServiceCtrlHandlerW(
-	LPCWSTR lpServiceName,
-	LPHANDLER_FUNCTION lpHandlerProc
-	)
-{
-	(void)lpServiceName;
-	(void)lpHandlerProc;
-	SetLastError(ERROR_FAILED_SERVICE_CONTROLLER_CONNECT);
-	return (SERVICE_STATUS_HANDLE)0;
-}
-
-BOOL
-WINAPI
-SetServiceStatus(
-	SERVICE_STATUS_HANDLE hServiceStatus,
-	LPSERVICE_STATUS lpServiceStatus
-	)
-{
-	(void)hServiceStatus;
-	(void)lpServiceStatus;
-	SetLastError(ERROR_INVALID_HANDLE);
-	return FALSE;
-}
-
-BOOL
-WINAPI
-StartServiceCtrlDispatcherW(
-	const SERVICE_TABLE_ENTRYW *lpServiceStartTable
-	)
-{
-	(void)lpServiceStartTable;
-	SetLastError(ERROR_FAILED_SERVICE_CONTROLLER_CONNECT);
-	return FALSE;
-}
-
 LONG
 WINAPI
 RegNotifyChangeKeyValue(
@@ -2659,11 +2503,15 @@ RegNotifyChangeKeyValue(
 	BOOL fAsynchronous
 	)
 {
-	IO_STATUS_BLOCK iosb;
+	/* An asynchronous provider notification can complete after we return.
+	 * Like XP's local registry client, we never read the completion block. */
+	static IO_STATUS_BLOCK iosb;
 	HANDLE hReal = NULL;
 	BOOLEAN needClose = FALSE;
 	NTSTATUS st;
 
+	if (fAsynchronous && !hEvent)
+		return ERROR_INVALID_PARAMETER;
 	st = AdvOpenPredefinedKey(hKey, KEY_NOTIFY, &hReal, &needClose);
 	if (!NT_SUCCESS(st))
 		return RtlNtStatusToDosError(st);
@@ -2740,42 +2588,6 @@ RegSetValueA(
 	if (hSub != hKey)
 		RegCloseKey(hSub);
 	return rc;
-}
-
-BOOL
-WINAPI
-ChangeServiceConfigW(
-	SC_HANDLE hService,
-	DWORD dwServiceType,
-	DWORD dwStartType,
-	DWORD dwErrorControl,
-	LPCWSTR lpBinaryPathName,
-	LPCWSTR lpLoadOrderGroup,
-	LPDWORD lpdwTagId,
-	LPCWSTR lpDependencies,
-	LPCWSTR lpServiceStartName,
-	LPCWSTR lpPassword,
-	LPCWSTR lpDisplayName
-	)
-{
-	(void)hService; (void)dwServiceType; (void)dwStartType; (void)dwErrorControl;
-	(void)lpBinaryPathName; (void)lpLoadOrderGroup; (void)lpdwTagId;
-	(void)lpDependencies; (void)lpServiceStartName; (void)lpPassword; (void)lpDisplayName;
-	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-	return FALSE;
-}
-
-BOOL
-WINAPI
-ControlService(
-	SC_HANDLE hService,
-	DWORD dwControl,
-	LPSERVICE_STATUS lpServiceStatus
-	)
-{
-	(void)hService; (void)dwControl; (void)lpServiceStatus;
-	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-	return FALSE;
 }
 
 BOOL

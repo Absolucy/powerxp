@@ -35,6 +35,7 @@ from mk_system_hive import (
 	REG_EXPAND_SZ,
 	REG_MULTI_SZ,
 	make_xp_empty_hive,
+	make_xp_sam_hive,
 	make_xp_software_hive,
 	make_xp_system_hive,
 	utf16le_multi,
@@ -101,7 +102,7 @@ def build_gui_hives(hive_dir: Path) -> None:
 	make_xp_system_hive(hive_dir / "SYSTEM", boot_drivers=boot_drivers, subsystems=subsystems)
 	make_xp_software_hive(hive_dir / "SOFTWARE")
 	make_xp_empty_hive(hive_dir / "DEFAULT", "DEFAULT")
-	make_xp_empty_hive(hive_dir / "SAM", "SAM")
+	make_xp_sam_hive(hive_dir / "SAM")
 	make_xp_empty_hive(hive_dir / "SECURITY", "SECURITY")
 
 

@@ -1,0 +1,84 @@
+diff --git a/base/screg/sc/server/cfgapi.cxx b/base/screg/sc/server/cfgapi.cxx
+index 7be3b51ddefbb381a7c9badc82e647e730f55f1f..677572e815ebf2924a04c2267d73f32d6cffd65f 100644
+--- a/base/screg/sc/server/cfgapi.cxx
++++ b/base/screg/sc/server/cfgapi.cxx
+@@ -1126,7 +1126,7 @@ Cleanup:
+             //
+             LPWSTR  lpTempDepend;
+ 
+-            lpTempDepend = (CurrentDependencies ? CurrentDependencies : L"\0");
++            lpTempDepend = (CurrentDependencies ? CurrentDependencies : (LPWSTR)L"\0");
+ 
+             backoutStatus = ScWriteDependencies(
+                             ServiceNameKey,
+diff --git a/base/screg/sc/server/cfgapi2.cxx b/base/screg/sc/server/cfgapi2.cxx
+index 007d5c72f742f3eff826d3226cc800fef9fff860..d09a97dc30baf56ee485f1b7c1cf2a002e5db0a9 100644
+--- a/base/screg/sc/server/cfgapi2.cxx
++++ b/base/screg/sc/server/cfgapi2.cxx
+@@ -190,7 +190,7 @@ Routine Description:
+         DWORD Error = ScWriteOptionalString(
+                             _Key,
+                             _ValueName,
+-                            _OldValue ? _OldValue : L""
++                            _OldValue ? (LPWSTR)_OldValue : (LPWSTR)L""
+                             );
+ 
+         if (Error != ERROR_SUCCESS)
+@@ -198,7 +198,7 @@ Routine Description:
+             // Nothing we can do about it
+             SC_LOG3(ERROR, "Couldn't roll back update to %ws value, error %lu."
+                            "  Old value was \"%ws\".\n",
+-                           _ValueName, Error, _OldValue);
++                           _ValueName, Error, (LPWSTR)_OldValue);
+         }
+     }
+ }
+diff --git a/base/screg/sc/server/control.cxx b/base/screg/sc/server/control.cxx
+index 9610f47395b9a7e1d03a90b3cda4514568a20fca..9d425a913021c07a1a06548ffc84b5f754dab8a2 100644
+--- a/base/screg/sc/server/control.cxx
++++ b/base/screg/sc/server/control.cxx
+@@ -1965,6 +1965,7 @@ Note:
+     //
+     //-------------------------------------------------------------------
+ 
++    LPSERVICE_RECORD Service;
+     startTime     = GetTickCount();
+     arrayEnd      = serviceIndex;
+     ServicesStopping = (serviceIndex != 0);
+diff --git a/base/screg/sc/server/depend.cxx b/base/screg/sc/server/depend.cxx
+index 265033b29773f4785c1fb4e27efb161e5508463f..d68652594ffe0698c8daa54a7a63fb55b71dfc9d 100644
+--- a/base/screg/sc/server/depend.cxx
++++ b/base/screg/sc/server/depend.cxx
+@@ -1279,7 +1279,9 @@ Return Value:
+         ExistsBlockedService = FALSE;
+         IsBadDependencies = FALSE;
+ 
++#if DBG
+         SC_LOG1(DEPEND, "BIG LOOP COUNT " FORMAT_DWORD "\n", LoopCount++);
++#endif
+ 
+         //
+         // Loop through every service which is currently in the database
+@@ -1707,6 +1709,9 @@ Return Value:
+         switch (DependEntry->DependType)
+         {
+ 
++        case TypeNone:
++            break;
++
+         case TypeDependOnUnresolved:
+ 
+             //
+diff --git a/base/screg/sc/server/start.cxx b/base/screg/sc/server/start.cxx
+index be30f045cb3684ef2f7937bd2f29573771ceaa66..f9acc835448786767abf6c1cfc9770544f1a7812 100644
+--- a/base/screg/sc/server/start.cxx
++++ b/base/screg/sc/server/start.cxx
+@@ -1166,7 +1166,7 @@ Note:
+ 
+     if (status != NO_ERROR) {
+         SC_LOG0(ERROR,
+-            "LogonAndStartImage: Failed to create imageRecord - Terminating the Process...\n",);
++            "LogonAndStartImage: Failed to create imageRecord - Terminating the Process...\n");
+         goto ExitAccountError;
+     }
+ 

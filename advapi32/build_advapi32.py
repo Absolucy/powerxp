@@ -98,6 +98,7 @@ def main() -> int:
 		f"/implib:{LIB_DIR / 'advapi32.lib'}",
 	]
 	obj = OBJ_DIR / "advapi32_min.obj"
+	policy = OBJ_DIR / "lsa_client.obj"
 	out_dll = OUT_DIR / "advapi32.dll"
 	libs = f"{esc(str(LIB_DIR / 'kernel32.lib'))} {esc(str(LIB_DIR / 'ntdll.lib'))} {esc(str(LIB_DIR / 'libcntpr.lib'))}"
 
@@ -119,7 +120,8 @@ def main() -> int:
 		"  description = LINK $out",
 		"",
 		f"build {esc(str(obj))}: cc {esc(str(ADV_DIR / 'advapi32_min.c'))}",
-		f"build {esc(str(out_dll))}: link {esc(str(obj))} | {esc(str(ADV_DIR / 'advapi32.def'))} {libs}",
+		f"build {esc(str(policy))}: cc {esc(str(HARNESS_DIR / 'lsass/lsa_client.c'))}",
+		f"build {esc(str(out_dll))}: link {esc(str(obj))} {esc(str(policy))} | {esc(str(ADV_DIR / 'advapi32.def'))} {libs}",
 		f"  libs = {libs}",
 		f"default {esc(str(out_dll))}",
 	]

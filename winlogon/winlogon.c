@@ -1,8 +1,8 @@
 /*
- * Clean-room Windows XP SP1 PowerPC winlogon.exe (Stage A minimal graphical desktop).
+ * Clean-room Windows XP SP1 PowerPC winlogon.exe.
  * Implements the IDA-verified XP win32k/winsrv/smss startup contract from
  * re/winlogon_re_notes.md: RegisterLogonProcess -> WinSta0 -> Winlogon desktop ->
- * Default desktop -> SAS window + SetLogonNotifyWindow -> LoadLocalFonts ->
+ * Default desktop -> SAS window + SetLogonNotifyWindow -> SCM + LSA -> LoadLocalFonts ->
  * SwitchDesktop(Default) -> SetWindowStationUser -> UpdatePerUserSystemParameters ->
  * shell launch on WinSta0\Default + infinite message/process loop (never exits).
  */
@@ -65,6 +65,104 @@ VOID WINAPI LoadLocalFonts(VOID);
 
 static BOOLEAN g_ShuttingDown = FALSE;
 static HWND g_HwndSAS = NULL;
+
+typedef struct {
+	LPCWSTR Name;
+	HANDLE Process;
+	DWORD Pid;
+	HANDLE Wait;
+} SYSTEM_PROCESS;
+
+static SYSTEM_PROCESS g_ServiceController = { L"services.exe" };
+static SYSTEM_PROCESS g_Lsa = { L"lsass.exe" };
+
+static VOID CALLBACK
+SystemProcessExited(PVOID context, BOOLEAN timedOut)
+{
+	SYSTEM_PROCESS *child = context;
+	DWORD code;
+
+	if (GetExitCodeProcess(child->Process, &code))
+		WlLog("[winlogon] %ws exited code=0x%08lx\n", child->Name, code);
+	CloseHandle(child->Process);
+}
+
+static VOID
+StartSystemProcess(SYSTEM_PROCESS *child)
+{
+	WCHAR path[MAX_PATH];
+	STARTUPINFOW si = { sizeof(si) };
+	PROCESS_INFORMATION pi;
+	DWORD n = GetSystemDirectoryW(path, MAX_PATH);
+
+	if (!n || n >= MAX_PATH || n + 1 + lstrlenW(child->Name) >= MAX_PATH) {
+		WlLog("[winlogon] cannot resolve system directory for %ws\n", child->Name);
+		return;
+	}
+	path[n++] = L'\\';
+	lstrcpyW(path + n, child->Name);
+	si.lpDesktop = L"";
+	si.dwFlags = STARTF_FORCEOFFFEEDBACK;
+	if (!CreateProcessW(path, NULL, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT,
+			NULL, NULL, &si, &pi)) {
+		WlLog("[winlogon] %ws failed to start err=%lu\n", child->Name, GetLastError());
+		return;
+	}
+	CloseHandle(pi.hThread);
+	WlLog("[winlogon] %ws started pid=%lu\n", child->Name, pi.dwProcessId);
+	child->Process = pi.hProcess;
+	child->Pid = pi.dwProcessId;
+}
+
+static VOID
+WatchSystemProcess(SYSTEM_PROCESS *child)
+{
+	if (child->Process && !RegisterWaitForSingleObject(&child->Wait, child->Process, SystemProcessExited,
+			child, INFINITE, WT_EXECUTEONLYONCE)) {
+		WlLog("[winlogon] cannot watch %ws err=%lu\n", child->Name, GetLastError());
+		CloseHandle(child->Process);
+	}
+}
+
+static VOID
+WaitForSystemServices(VOID)
+{
+	HANDLE handles[3] = { g_ServiceController.Process, g_Lsa.Process };
+	SC_HANDLE manager, sam;
+	SERVICE_STATUS_PROCESS status;
+	DWORD result, needed;
+
+	if (!handles[0] || !handles[1])
+		return;
+	/* The two processes depend on one another during startup. Wait for the
+	 * controller to finish autostart or for either process to exit. */
+	handles[2] = CreateEventW(NULL, TRUE, FALSE, L"SC_AutoStartComplete");
+	if (!handles[2]) {
+		WlLog("[winlogon] SCM event failed err=%lu\n", GetLastError());
+		return;
+	}
+	result = WaitForMultipleObjects(3, handles, FALSE, 15000);
+	CloseHandle(handles[2]);
+	if (result != WAIT_OBJECT_0 + 2) {
+		WlLog("[winlogon] SCM startup incomplete (wait=%lu)\n", result);
+		return;
+	}
+	manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+	if (!manager) {
+		WlLog("[winlogon] OpenSCManager failed err=%lu\n", GetLastError());
+		return;
+	}
+	sam = OpenServiceW(manager, L"SamSs", SERVICE_QUERY_STATUS);
+	if (!sam || !QueryServiceStatusEx(sam, SC_STATUS_PROCESS_INFO, (BYTE *)&status, sizeof(status), &needed))
+		WlLog("[winlogon] SamSs query failed err=%lu\n", GetLastError());
+	else if (status.dwCurrentState != SERVICE_RUNNING || status.dwProcessId != g_Lsa.Pid)
+		WlLog("[winlogon] unexpected SamSs state=%lu pid=%lu\n", status.dwCurrentState, status.dwProcessId);
+	else
+		WlLog("[winlogon] SCM ready, SamSs running in lsass.exe pid=%lu\n", status.dwProcessId);
+	if (sam)
+		CloseServiceHandle(sam);
+	CloseServiceHandle(manager);
+}
 
 static VOID
 DoShutdown(
@@ -310,6 +408,11 @@ WinlogonMain(
 		SetLogonNotifyWindow(g_HwndSAS);
 	}
 
+	/* Launch both before waiting on any services. The controller connects to
+	 * LSASS's dispatcher while building its initial service database. */
+	StartSystemProcess(&g_ServiceController);
+	StartSystemProcess(&g_Lsa);
+
 	WlLog("[winlogon] loading local fonts...\n");
 	LoadLocalFonts();
 
@@ -330,6 +433,9 @@ WinlogonMain(
 		StartThemeServerAndApplyLuna();
 	}
 
+	WaitForSystemServices();
+	WatchSystemProcess(&g_ServiceController);
+	WatchSystemProcess(&g_Lsa);
 	PlayStartupSound();
 	StartDhcpClient();
 

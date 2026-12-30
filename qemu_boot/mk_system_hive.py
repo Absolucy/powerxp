@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import csv
+import os
 import re
 import struct
 import sys
@@ -90,13 +91,13 @@ def utf16le_multi(items: list[str]) -> bytes:
 	return "".join(s + "\x00" for s in items).encode("utf-16le") + b"\x00\x00"
 
 
-def make_self_relative_sd() -> bytes:
-	"""Minimal valid self-relative SECURITY_DESCRIPTOR (World Full Control, Owner/Group SYSTEM)."""
+def make_self_relative_sd(system_only: bool = False) -> bytes:
+	"""Build a self-relative key descriptor with SYSTEM as the owner and group."""
 	# SIDs: S-1-5-18 (SYSTEM, 12 B), S-1-1-0 (Everyone, 12 B)
 	sid_system = struct.pack("<BB6sI", 1, 1, b"\x00\x00\x00\x00\x00\x05", 18)
 	sid_world = struct.pack("<BB6sI", 1, 1, b"\x00\x00\x00\x00\x00\x01", 0)
-	# ACCESS_ALLOWED_ACE: type=0, flags=0, size=20, mask=0xF003F (KEY_ALL_ACCESS), sid_world
-	ace = struct.pack("<BBHI", 0, 0, 8 + len(sid_world), 0x000F003F) + sid_world
+	trustee = sid_system if system_only else sid_world
+	ace = struct.pack("<BBHI", 0, 0, 8 + len(trustee), 0x000F003F) + trustee
 	# ACL header (8 B) + 1 ACE
 	acl = struct.pack("<BBHHH", 2, 0, 8 + len(ace), 1, 0) + ace
 	# SECURITY_DESCRIPTOR_RELATIVE (20 B)
@@ -292,7 +293,7 @@ def build_tree(hb: HiveBuilder, tree: dict, name: str, parent_cell: int, sk_cell
 
 def write_hive_from_tree(out_path: Path, root: dict, hive_name: str = "SYSTEM") -> None:
 	hb = HiveBuilder()
-	sd = make_self_relative_sd()
+	sd = make_self_relative_sd(system_only=hive_name in ("SAM", "SECURITY"))
 	sk_payload = struct.pack("<2sHIIII", b"sk", 0, 0, 0, 1, len(sd)) + sd
 	sk_cell = hb.alloc(sk_payload)
 	struct.pack_into("<II", hb.bins[0], sk_cell + 4 + 4, sk_cell, sk_cell)
@@ -481,6 +482,10 @@ def _preprocess_setup_inx(path: Path, lang_id: int = 0x409) -> list[str]:
 	joined: list[str] = []
 	buf = ""
 	for line in filtered:
+		# hivesys.inx ends the CryptSvc security row with a dangling
+		# continuation. Discard that incomplete row, not the next service.
+		if buf and line.upper().startswith(("HKLM,", "HKU,", "HKCU,", "HKCR,")):
+			buf = ""
 		if buf:
 			buf += line
 		else:
@@ -1597,6 +1602,15 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 	write_hive_from_tree(out_path, root, hive_name="SOFTWARE")
 
 
+def make_xp_sam_hive(out_path: Path) -> None:
+	"""Give each installation a persistent local account domain, S-1-5-21-x-y-z."""
+	root: dict = {}
+	account = _ensure_key(root, r"SAM\Domains\Account")
+	sid = struct.pack("<BB6sI", 1, 4, b"\0\0\0\0\0\5", 21) + os.urandom(12)
+	_set_val(account, "PowerXpDomainSid", REG_BINARY, sid)
+	write_hive_from_tree(out_path, root, hive_name="SAM")
+
+
 def make_xp_empty_hive(out_path: Path, hive_name: str) -> None:
 	root: dict = {}
 	if hive_name == "DEFAULT":
@@ -1721,6 +1735,7 @@ def make_xp_system_hive(
 	initial_process: str | None = None,
 	boot_execute: list[str] | None = None,
 	subsystems: dict | None = None,
+	service_test: bool = False,
 ) -> None:
 	"""Build minimal Windows XP SP1 SYSTEM hive.
 
@@ -2060,6 +2075,7 @@ def make_xp_system_hive(
 						"PNP_TDI",
 						"TDI",
 						"NetBIOSGroup",
+						"LocalValidation",
 					]),
 				),
 			},
@@ -2095,6 +2111,9 @@ def make_xp_system_hive(
 				},
 			},
 			"CriticalDeviceDatabase": {},
+			"NetworkProvider": {
+				"Order": {"ProviderOrder": (REG_SZ, utf16le_z(""))},
+			},
 			"Session Manager": session_mgr,
 			"TimeZoneInformation": {
 				"Bias": (REG_DWORD, struct.pack("<I", 0)),
@@ -2154,7 +2173,8 @@ def make_xp_system_hive(
 	}
 
 	services.setdefault("W32Time", {
-		"Start": (REG_DWORD, struct.pack("<I", 2)),
+		# Winlogon calls the DLL directly. There is no svchost.exe on this image.
+		"Start": (REG_DWORD, struct.pack("<I", 4)),
 		"Type": (REG_DWORD, struct.pack("<I", 0x20)),
 		"Parameters": {
 			"Type": (REG_SZ, utf16le_z("NTP")),
@@ -2172,18 +2192,41 @@ def make_xp_system_hive(
 	inf_dir = XP_ROOT / "mergedcomponents/setupinfs"
 	_apply_setup_inx(root, "SYSTEM", inf_dir / "hivesys.inx", inf_dir / "usa/hivesys.txt")
 
-	# Disable any boot/system-start kernel driver from hivesys.inx that we do not ship on PPC,
-	# while preserving all XP service config subkeys (W32Time, EventLog, Tcpip, WinSock, etc.).
-	active_svcs = {name.lower() for name in services}
 	base_cs = _ensure_key(root, "ControlSet001")
 	base_svcs = _ensure_key(base_cs, "Services")
+	if subsystems and "Kmode" in subsystems:
+		# The XP SamSs entry points at the LSASS process started by Winlogon.
+		# Its local policy port and SCM dispatcher do not need the RpcSs mapper.
+		sam = _ensure_key(base_svcs, "SamSs")
+		sam.pop("DependOnService", None)
+		services["SamSs"] = {
+			"Start": (REG_DWORD, struct.pack("<I", 2)),
+			"Type": (REG_DWORD, struct.pack("<I", 0x20)),
+			"ErrorControl": (REG_DWORD, struct.pack("<I", 1)),
+			"ImagePath": (REG_EXPAND_SZ, utf16le_z(r"%SystemRoot%\system32\lsass.exe")),
+			"ObjectName": (REG_SZ, utf16le_z("LocalSystem")),
+			"Group": (REG_SZ, utf16le_z("LocalValidation")),
+		}
+		if service_test:
+			for name, start in (("PowerXpTest", 2), ("PowerXpWorker", 3)):
+				services[name] = {
+					"Start": (REG_DWORD, struct.pack("<I", start)),
+					"Type": (REG_DWORD, struct.pack("<I", 0x10)),
+					"ErrorControl": (REG_DWORD, struct.pack("<I", 1)),
+					"ImagePath": (REG_EXPAND_SZ, utf16le_z(r"%SystemRoot%\system32\svctest.exe")),
+					"ObjectName": (REG_SZ, utf16le_z("LocalSystem")),
+				}
+
+	# Keep the XP configuration subkeys, but never try to launch drivers or
+	# Win32 services whose binaries are absent from the PowerPC image.
+	active_svcs = {name.lower() for name in services}
 	for svc_name, svc_val in list(base_svcs.items()):
 		if not isinstance(svc_val, dict) or svc_name.lower() in active_svcs:
 			continue
 		for k_start, v_start in list(svc_val.items()):
 			if k_start.lower() == "start" and isinstance(v_start, tuple) and v_start[0] == REG_DWORD and len(v_start[1]) == 4:
 				start_val = struct.unpack("<I", v_start[1])[0]
-				if start_val in (0, 1):
+				if start_val in (0, 1, 2, 3):
 					svc_val[k_start] = (REG_DWORD, struct.pack("<I", 4))
 
 	# Replace hardware/boot-specific subtrees so x86 PnP/video/KnownDLLs/Posix entries don't interfere.

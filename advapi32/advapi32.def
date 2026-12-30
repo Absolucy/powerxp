@@ -91,11 +91,6 @@ EXPORTS
     SystemFunction040
     SystemFunction041
     TraceMessage
-    OpenSCManagerW
-    OpenServiceW
-    StartServiceW
-    QueryServiceStatus
-    CloseServiceHandle
     LookupAccountNameW
     AccessCheck
     AllocateLocallyUniqueId
@@ -110,14 +105,9 @@ EXPORTS
     LsaFreeMemory
     LsaOpenPolicy
     LsaQueryInformationPolicy
-    RegisterServiceCtrlHandlerW
     RegNotifyChangeKeyValue
     RegQueryValueA
     RegSetValueA
-    SetServiceStatus
-    StartServiceCtrlDispatcherW
-    ChangeServiceConfigW
-    ControlService
     CheckTokenMembership
     ConvertSidToStringSidW
     CreateProcessWithLogonW
@@ -139,3 +129,31 @@ EXPORTS
     GetKernelObjectSecurity
     LookupAccountNameA
     LookupPrivilegeValueA
+    ChangeServiceConfig2W=scclient.ChangeServiceConfig2W
+    ChangeServiceConfigW=scclient.ChangeServiceConfigW
+    CloseServiceHandle=scclient.CloseServiceHandle
+    ControlService=scclient.ControlService
+    CreateServiceW=scclient.CreateServiceW
+    DeleteService=scclient.DeleteService
+    EnumDependentServicesW=scclient.EnumDependentServicesW
+    EnumServiceGroupW=scclient.EnumServiceGroupW
+    EnumServicesStatusExW=scclient.EnumServicesStatusExW
+    EnumServicesStatusW=scclient.EnumServicesStatusW
+    GetServiceDisplayNameW=scclient.GetServiceDisplayNameW
+    GetServiceKeyNameW=scclient.GetServiceKeyNameW
+    I_ScIsSecurityProcess=scclient.I_ScIsSecurityProcess
+    LockServiceDatabase=scclient.LockServiceDatabase
+    NotifyBootConfigStatus=scclient.NotifyBootConfigStatus
+    OpenSCManagerW=scclient.OpenSCManagerW
+    OpenServiceW=scclient.OpenServiceW
+    QueryServiceConfig2W=scclient.QueryServiceConfig2W
+    QueryServiceConfigW=scclient.QueryServiceConfigW
+    QueryServiceLockStatusW=scclient.QueryServiceLockStatusW
+    QueryServiceStatus=scclient.QueryServiceStatus
+    QueryServiceStatusEx=scclient.QueryServiceStatusEx
+    RegisterServiceCtrlHandlerExW=scclient.RegisterServiceCtrlHandlerExW
+    RegisterServiceCtrlHandlerW=scclient.RegisterServiceCtrlHandlerW
+    SetServiceStatus=scclient.SetServiceStatus
+    StartServiceCtrlDispatcherW=scclient.StartServiceCtrlDispatcherW
+    StartServiceW=scclient.StartServiceW
+    UnlockServiceDatabase=scclient.UnlockServiceDatabase

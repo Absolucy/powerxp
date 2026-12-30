@@ -1,0 +1,689 @@
+diff --git a/base/screg/sc/inc/scdebug.h b/base/screg/sc/inc/scdebug.h
+index 9bfbe8a1be71074214d988955b916e2321a8954f..6f4b2e39c260ca6a459431cfb6adcaa387b18419 100644
+--- a/base/screg/sc/inc/scdebug.h
++++ b/base/screg/sc/inc/scdebug.h
+@@ -226,12 +226,14 @@ extern "C" {
+ 
+ #define SC_ASSERT(boolExpr)
+ 
+-#define SC_LOG0(level, string)
+-#define SC_LOG1(level, string, var)
+-#define SC_LOG2(level, string, var1, var2)
+-#define SC_LOG3(level, string, var1, var2, var3)
+-#define SC_LOG4(level, string, var1, var2, var3, var4)
+-#define SC_LOG(level, string, var)
++// PowerXP has no event log service. Keep initialization errors on serial.
++void ScTrace(const char *format, ...);
++#define SC_LOG0(level, ...) do { if (DEBUG_##level == DEBUG_ERROR) ScTrace("[services] " __VA_ARGS__); } while (0)
++#define SC_LOG1 SC_LOG0
++#define SC_LOG2 SC_LOG0
++#define SC_LOG3 SC_LOG0
++#define SC_LOG4 SC_LOG0
++#define SC_LOG  SC_LOG0
+ 
+ #define SVCHOST_LOG0(level, string)
+ #define SVCHOST_LOG1(level, string, var)
+diff --git a/base/screg/sc/server/account.cxx b/base/screg/sc/server/account.cxx
+index 3ddea95087f1da7d0633792cde539026a5d11866..e7551575aaa863f6948bb0026c989752be1d9190 100644
+--- a/base/screg/sc/server/account.cxx
++++ b/base/screg/sc/server/account.cxx
+@@ -1037,6 +1037,7 @@ Return Value:
+ }
+ 
+ 
++#ifndef POWERXP_LOCAL_SCM
+ BOOL
+ GetDefaultDomainName(
+     LPWSTR DomainName
+@@ -1553,6 +1554,13 @@ Return Value:
+ }
+ 
+ 
++#else
++// Only LocalSystem services can be installed. There is no password store.
++DWORD ScLookupAccount(LPWSTR, LPWSTR *, LPWSTR *) { return ERROR_INVALID_SERVICE_ACCOUNT; }
++DWORD ScSetPassword(LPWSTR, LPWSTR) { return ERROR_NOT_SUPPORTED; }
++DWORD ScDeletePassword(LPWSTR) { return ERROR_NOT_SUPPORTED; }
++#endif
++
+ DWORD
+ ScOpenPolicy(
+     IN  ACCESS_MASK DesiredAccess,
+@@ -1835,7 +1843,7 @@ Return Value:
+         Src = UserName;
+         UserName = Separator + 1;
+         Dest = UserName;
+-        while (*Dest++ = *Src++)
++        while ((*Dest++ = *Src++))
+             ;
+     }
+ 
+@@ -1914,6 +1922,7 @@ Return Value:
+ 
+ --*/
+ {
++#ifndef POWERXP_LOCAL_SCM
+     DWORD         status;
+     LPWSTR        Separator;
+     LPWSTR        LsaSecretName  = NULL;
+@@ -2003,6 +2012,13 @@ Cleanup:
+     }
+ 
+     return ERROR_SERVICE_LOGON_FAILED;
++#else
++    *ServiceToken = NULL;
++    *ServiceSid = NULL;
++    if (pProfileHandle) *pProfileHandle = NULL;
++    return ERROR_SERVICE_LOGON_FAILED;
++#endif
++
+ }
+ 
+ 
+@@ -2092,6 +2108,7 @@ ScGetAccountDomainInfo(
+ 
+ 
+ 
++#ifndef POWERXP_LOCAL_SCM
+ VOID
+ ScLoadUserProfile(
+     IN  HANDLE   LogonToken,
+@@ -2322,3 +2339,11 @@ Return Value:
+     DsFreeNameResult(pdsResult);
+     return dwError;
+ }
++
++#else
++DWORD ScUPNToAccountName(LPWSTR, LPWSTR *result)
++{
++    *result = NULL;
++    return ERROR_INVALID_SERVICE_ACCOUNT;
++}
++#endif
+diff --git a/base/screg/sc/server/bootcfg.cxx b/base/screg/sc/server/bootcfg.cxx
+index de7d997ab9197e84e1fd306b7909e4f954a33626..f5ce8d6ecd652ea44e0aeadd4e75e90af0a0be20 100644
+--- a/base/screg/sc/server/bootcfg.cxx
++++ b/base/screg/sc/server/bootcfg.cxx
+@@ -469,10 +469,14 @@ Note:
+         // Set the LKG environment variable to FALSE - so Phase 2
+         // does not automatically revert again.
+         //
+-        SET_LKG_ENV_VAR(L"False");
+-        if (status != NO_ERROR) {
+-            SC_LOG1(ERROR,"ScCheckLastKnownGood: Couldn't clear LKG "
+-            "environment variable %d\n",status);
++        // On the first boot the generated hive has a single control set
++        // and no prior failure. Save its clone without writing ARC NVRAM.
++        if (idArray[FAILED_ID] != 0 || idArray[DEFAULT_ID] != savedLkgId) {
++            SET_LKG_ENV_VAR(L"False");
++            if (status != NO_ERROR) {
++                SC_LOG1(ERROR,"ScCheckLastKnownGood: Couldn't clear LKG "
++                "environment variable %d\n",status);
++            }
+         }
+ 
+         //
+diff --git a/base/screg/sc/server/crash.cxx b/base/screg/sc/server/crash.cxx
+index 84b4fbd680215b0f72b2d25181cdb319d016c55f..03de2b581cddf13f9168afccbef15f7250d42342 100644
+--- a/base/screg/sc/server/crash.cxx
++++ b/base/screg/sc/server/crash.cxx
+@@ -372,6 +372,7 @@ Return Value:
+             break;
+         }
+ 
++#ifndef POWERXP_LOCAL_SCM
+     case SC_ACTION_REBOOT:
+         {
+             //
+@@ -438,6 +439,12 @@ Return Value:
+ 
+         break;
+ 
++#else
++    case SC_ACTION_REBOOT:
++        ScLogRecoveryFailure(ActionType, ServiceRecord->DisplayName, ERROR_NOT_SUPPORTED);
++        break;
++
++#endif
+     case SC_ACTION_RUN_COMMAND:
+         {
+             //
+@@ -620,6 +627,7 @@ Routine Description:
+ 
+ 
+ 
++#ifndef POWERXP_LOCAL_SCM
+ VOID
+ CRebootMessageContext::Perform(
+     IN BOOLEAN  fWaitStatus
+@@ -804,6 +812,7 @@ Routine Description:
+ 
+ 
+ 
++#endif
+ VOID
+ CRunCommandContext::Perform(
+     IN BOOLEAN  fWaitStatus
+diff --git a/base/screg/sc/server/dataman.cxx b/base/screg/sc/server/dataman.cxx
+index 53428cbfd2924c8640700554c35c58260adbef5c..79c98fa84a4707d9aa62ef8d49aff583373a0af9 100644
+--- a/base/screg/sc/server/dataman.cxx
++++ b/base/screg/sc/server/dataman.cxx
+@@ -1184,7 +1184,9 @@ Return Value:
+             //  Delete the registry node for
+             //  This service.
+             //*******************************
++#ifndef POWERXP_LOCAL_SCM
+             DeleteServicePlugPlayRegKeys(ServiceRecord->ServiceName);
++#endif
+             ScDeleteRegServiceEntry(ServiceRecord->ServiceName);
+ 
+             REMOVE_FROM_LIST(ServiceRecord);
+@@ -1652,6 +1654,7 @@ Return Value:
+ 
+             if (!ScShutdownInProgress)
+             {
++#ifndef POWERXP_LOCAL_SCM
+                 if (serviceRecord->ServiceStatus.dwControlsAccepted
+                      &
+                     (SERVICE_ACCEPT_POWEREVENT | SERVICE_ACCEPT_HARDWAREPROFILECHANGE))
+@@ -1665,6 +1668,7 @@ Return Value:
+                                                 TRUE);
+                 }
+ 
++#endif
+                 //
+                 // Increment the service's crash count and perform the configured
+                 // recovery action.  Don't bother if the system is shutting down.
+@@ -1959,6 +1963,7 @@ Notes:
+                GetLastError());
+     }
+ 
++#ifndef POWERXP_LOCAL_SCM
+     if (ImageRecord->ProfileHandle != (HANDLE) NULL)
+     {
+         if (UnloadUserProfile(ImageRecord->TokenHandle,
+@@ -1969,6 +1974,7 @@ Notes:
+         }
+     }
+ 
++#endif
+     if (ImageRecord->TokenHandle != (HANDLE) NULL)
+     {
+         if (CloseHandle(ImageRecord->TokenHandle) == FALSE)
+diff --git a/base/screg/sc/server/depend.cxx b/base/screg/sc/server/depend.cxx
+index d68652594ffe0698c8daa54a7a63fb55b71dfc9d..d610ddad9c6f1390558240d12cc340038b0990ad 100644
+--- a/base/screg/sc/server/depend.cxx
++++ b/base/screg/sc/server/depend.cxx
+@@ -84,7 +84,9 @@ Revision History:
+ #include <lmcons.h>     // NET_API_STATUS
+ #include <srvann.h>     // I_ScGetCurrentGroupStateW and related definitions
+ #include <cfgmgr32.h>   // PNP manager functions
++#ifndef POWERXP_LOCAL_SCM
+ #include <pnp.h>        // PNP manager functions, server side
++#endif
+ #include <cfgmgrp.h>    // PNP manager functions, server side, internal (PNP_GET_HWPROFFLAGS)
+ #include <regstr.h>     // CSCONFIGFLAG_ constants
+ #include <tstr.h>       // WCSSIZE
+@@ -2834,6 +2836,10 @@ Return Value:
+ 
+ --*/
+ {
++#ifdef POWERXP_LOCAL_SCM
++    // There is only one hardware profile. Honor the registry Start value.
++    return TRUE;
++#else
+     CONFIGRET   Status;
+     BOOL        RetStatus;
+     WCHAR       Buffer[200]; // default buffer on stack
+@@ -2960,4 +2966,5 @@ CleanExit:
+     }
+ 
+     return RetStatus;
++#endif
+ }
+diff --git a/base/screg/sc/server/driver.cxx b/base/screg/sc/server/driver.cxx
+index 99a48bda2e4950d092319c4796db92349446fe5c..6a9b5f9ce538417f91c75864ddaf966c9b6f23d3 100644
+--- a/base/screg/sc/server/driver.cxx
++++ b/base/screg/sc/server/driver.cxx
+@@ -69,7 +69,9 @@ Revision History:
+ #include <ntddndis.h>   // NDIS IOCTL codes
+ #include <stdlib.h>     // wide character c runtimes.
+ #include <cfgmgr32.h>   // PNP manager functions
++#ifndef POWERXP_LOCAL_SCM
+ #include <pnp.h>        // PNP manager functions, server side
++#endif
+ #include "scconfig.h"   // ScReadStartName
+ #include "driver.h"     // ScGetDriverStatus()
+ #include "depend.h"     // ScGetDependentsStopped()
+@@ -1079,6 +1081,10 @@ Return Value:
+ 
+ --*/
+ {
++#ifdef POWERXP_LOCAL_SCM
++    // Without a PnP device list, refuse to unload potentially active drivers.
++    return TRUE;
++#else
+     CONFIGRET   Status;
+     BOOL        fRetStatus = TRUE;
+     WCHAR *     pBuffer;
+@@ -1197,4 +1203,5 @@ Return Value:
+ 
+     LocalFree(pBuffer);
+     return fRetStatus;
++#endif
+ }
+diff --git a/base/screg/sc/server/lockapi.cxx b/base/screg/sc/server/lockapi.cxx
+index c1f5808724ef0c54c3c9673810fab1c825840acc..e2dd016731ffe8ba85868739076721606343ea12 100644
+--- a/base/screg/sc/server/lockapi.cxx
++++ b/base/screg/sc/server/lockapi.cxx
+@@ -45,6 +45,7 @@ Revision History:
+ 
+ #include "precomp.hxx"
+ extern "C" {
++#include <sddl.h>
+ #include <ntlsa.h>      // LsaLookupSids
+ }
+ #include <stdlib.h>     // wide character c runtimes.
+@@ -759,6 +760,10 @@ ScGetLockOwner(
+         return NO_ERROR;
+     }
+ 
++#ifdef POWERXP_LOCAL_SCM
++    // Preserve a unique owner while account-name lookup is unavailable.
++    return ConvertSidToStringSidW(UserSid, LockOwnerName) ? NO_ERROR : GetLastError();
++#else
+     //
+     // Open a handle to the local security policy.  Initialize the
+     // objects attributes structure first.
+@@ -929,6 +934,7 @@ CleanExit:
+     LsaClose(PolicyHandle);
+ 
+     return status;
++#endif
+ }
+ 
+ #if DBG
+diff --git a/base/screg/sc/server/scconfig.cxx b/base/screg/sc/server/scconfig.cxx
+index 53e01fcd367ff237811b510ff110306195cbeb1f..0fa2abe703c1634cbcfcebb099be0803550330c0 100644
+--- a/base/screg/sc/server/scconfig.cxx
++++ b/base/screg/sc/server/scconfig.cxx
+@@ -150,7 +150,6 @@ Revision History:
+ #include <valid.h>      // SERVICE_TYPE_INVALID().
+ #include <strarray.h>   // ScDisplayWStrArray
+ #include <scseclib.h>   // ScCreateAndSetSD
+-#include <regrpc.h>     // RPC_SECURITY_DESCRIPTOR
+ #include "depend.h"     // ScInHardwareProfile
+ 
+ #define ScWinRegErrorToApiStatus( regError ) \
+@@ -223,7 +222,7 @@ ScOpenSecurityKey(
+     OUT PHKEY   pSecurityKey
+     );
+ 
+-VOID
++BOOL
+ ScWaitForLsa(
+     );
+ 
+@@ -892,7 +891,9 @@ NOTE:
+     // Wait for LSA to start since we are about to make our first call to
+     // LSA and it typically is not already started yet.
+     //
+-    ScWaitForLsa();
++    if (!ScWaitForLsa()) {
++        return FALSE;
++    }
+ 
+     //
+     // Go through entire service record list and remove any services marked
+@@ -914,7 +915,7 @@ NOTE:
+     return TRUE;
+ }
+ 
+-VOID
++BOOL
+ ScWaitForLsa(
+     )
+ /*++
+@@ -922,7 +923,7 @@ ScWaitForLsa(
+ Routine Description:
+ 
+     This routine either creates or opens the event called LSA_RPC_SERVER_ACTIVE
+-    event and waits on it indefinitely until LSA signals it.  We need
++    event and waits up to 15 seconds for LSA to signal it.  We need
+     to know when LSA is available so that we can call LSA APIs.
+ 
+ Arguments:
+@@ -931,7 +932,7 @@ Arguments:
+ 
+ Return Value:
+ 
+-    None.
++    TRUE if the local policy server signaled readiness.
+ 
+ --*/
+ {
+@@ -972,16 +973,21 @@ Return Value:
+             SC_LOG1(ERROR, "ScWaitForLsa: OpenEvent of LSA_RPC_SERVER_ACTIVE failed %d\n",
+                     GetLastError());
+ 
+-            return;
++            return FALSE;
+         }
+     }
+ 
+     //
+     // Wait for LSA to come up.
+     //
+-    (VOID) WaitForSingleObject( EventHandle, INFINITE );
+-
+-    CloseHandle( EventHandle );
++    Status = WaitForSingleObject(EventHandle, 15000);
++    if (Status == WAIT_TIMEOUT) {
++        SC_LOG0(ERROR, "Timed out waiting for LSASS policy readiness\n");
++    } else if (Status != WAIT_OBJECT_0) {
++        SC_LOG1(ERROR, "Waiting for LSASS policy failed %lu\n", GetLastError());
++    }
++    CloseHandle(EventHandle);
++    return Status == WAIT_OBJECT_0;
+ }
+ 
+ 
+@@ -3733,27 +3739,11 @@ Return Value:
+ 
+ --*/
+ {
+-    RPC_SECURITY_DESCRIPTOR     RpcSD;
+-    DWORD                       status;
+-
+-    //
+-    // Convert the supplied SECURITY_DESCRIPTOR to a RPCable version.
+-    //
+-    RpcSD.lpSecurityDescriptor    = (PBYTE) pSecurityDescriptor;
+-    RpcSD.cbInSecurityDescriptor  = *lpcbSecurityDescriptor;
+-    RpcSD.cbOutSecurityDescriptor = 0;
+-
+-    status = (DWORD)BaseRegGetKeySecurity(
+-                            hKey,
+-                            SecurityInformation,
+-                            &RpcSD
+-                            );
+-    //
+-    // Extract the size of the SECURITY_DESCRIPTOR from the RPCable version.
+-    //
+-    *lpcbSecurityDescriptor = RpcSD.cbInSecurityDescriptor;
+-
+-    return(status);
++    // SCM already holds the local key handle. No Remote Registry RPC is needed.
++    NTSTATUS status = NtQuerySecurityObject(hKey, SecurityInformation,
++        pSecurityDescriptor, *lpcbSecurityDescriptor, lpcbSecurityDescriptor);
++    if (status == STATUS_BUFFER_TOO_SMALL) return ERROR_INSUFFICIENT_BUFFER;
++    return RtlNtStatusToDosError(status);
+ }
+ 
+ 
+@@ -3780,49 +3770,7 @@ Return Value:
+ 
+ --*/
+ {
+-    RPC_SECURITY_DESCRIPTOR     RpcSD;
+-    DWORD                       status;
+-
+-    //
+-    // Convert the supplied SECURITY_DESCRIPTOR to a RPCable version.
+-    //
+-    RpcSD.lpSecurityDescriptor = NULL;
+-
+-    status = MapSDToRpcSD(
+-        pSecurityDescriptor,
+-        &RpcSD
+-        );
+-
+-    if( status != ERROR_SUCCESS )
+-    {
+-        SC_LOG1(ERROR,"ScRegSetKeySecurity: MapSDToRpcSD failed %lu\n",
+-                status);
+-
+-        ScLogEvent(
+-            NEVENT_CALL_TO_FUNCTION_FAILED,
+-            L"MapSDToRpcSD",
+-            status
+-            );
+-
+-        return (status);
+-    }
+-
+-    status = (DWORD)BaseRegSetKeySecurity (
+-                        hKey,
+-                        SecurityInformation,
+-                        &RpcSD
+-                        );
+-
+-    //
+-    // Free the buffer allocated by MapSDToRpcSD.
+-    //
+-
+-    RtlFreeHeap(
+-        RtlProcessHeap( ), 0,
+-        RpcSD.lpSecurityDescriptor
+-        );
+-
+-    return (status);
++    return RegSetKeySecurity(hKey, SecurityInformation, pSecurityDescriptor);
+ }
+ 
+ DWORD
+diff --git a/base/screg/sc/server/services.cxx b/base/screg/sc/server/services.cxx
+index f6b8120ce3864de25f4e6dea51348326a2f672b1..a7eb916eb3fb2c8bd54bedd6897f0c772bd62d44 100644
+--- a/base/screg/sc/server/services.cxx
++++ b/base/screg/sc/server/services.cxx
+@@ -43,9 +43,9 @@ Return Value:
+ --*/
+ {
+     //
+-    //  Initialize the RPC server
++    // The local-only RPC listener is started after creating the protected port.
+     //
+-    RpcpInitRpcServer();
++    ScTrace("[services] XP Service Controller PID %lu\n", GetCurrentProcessId());
+ 
+     SvcctrlMain(argc, argv);
+ 
+diff --git a/base/screg/sc/server/start.cxx b/base/screg/sc/server/start.cxx
+index f9acc835448786767abf6c1cfc9770544f1a7812..43e7c0fdbc46962f37e92043555fac5b4ba7c066 100644
+--- a/base/screg/sc/server/start.cxx
++++ b/base/screg/sc/server/start.cxx
+@@ -114,7 +114,9 @@ Revision History:
+ extern "C" {
+ #include <winuserp.h>   // STARTF_DESKTOPINHERIT
+ #include <cfgmgr32.h>   // PNP manager functions
++#ifndef POWERXP_LOCAL_SCM
+ #include <pnp.h>        // PNP manager functions, server side
++#endif
+ #include <cfgmgrp.h>    // PNP manager functions, server side, internal
+ #include <userenv.h>    // UnloadUserProfile
+ }
+@@ -672,6 +674,7 @@ Return Value:
+ 
+         ScRemoveService(ServiceRecord);
+     }
++#ifndef POWERXP_LOCAL_SCM
+     else
+     {
+         //
+@@ -695,6 +698,7 @@ Return Value:
+                            PnpStatus, serviceName);
+         }
+     }
++#endif
+     return(status);
+ }
+ 
+@@ -790,6 +794,7 @@ Note:
+ 
+     if (AccountName != NULL) {
+ 
++#ifndef POWERXP_LOCAL_SCM
+         //*******************************************************************
+         // Start Service in an Account
+         //*******************************************************************
+@@ -981,6 +986,10 @@ Note:
+         //*******************************************************************
+         // End of Service In Account Stuff.
+         //*******************************************************************
++#else
++        LocalFree(AccountName);
++        return ERROR_SERVICE_LOGON_FAILED;
++#endif
+     }
+     else
+     {
+@@ -1234,7 +1243,9 @@ ExitAccountError:
+         LocalFree(ServiceSid);
+     }
+ 
++#ifndef POWERXP_LOCAL_SCM
+     UnloadUserProfile(ServiceToken, ProfileHandle);
++#endif
+     
+     if (ServiceToken != NULL) {
+         CloseHandle(ServiceToken);
+diff --git a/base/screg/sc/server/status.cxx b/base/screg/sc/server/status.cxx
+index 63161664368fcff7ede9ee31352eff1b5f63d62f..1440c159f3f5999d3ca985e95d42c926a00be0f2 100644
+--- a/base/screg/sc/server/status.cxx
++++ b/base/screg/sc/server/status.cxx
+@@ -338,6 +338,7 @@ Note:
+         // prevents a deadlock where we can get stuck calling PnP, which is
+         // stuck calling into the Eventlog, which is stuck calling into us.
+         // 
++#ifndef POWERXP_LOCAL_SCM
+         if (!ScShutdownInProgress)
+         {
+             DWORD dwControlFlags;
+@@ -385,6 +386,9 @@ Note:
+             }
+         }
+ 
++#endif
++        ScTrace("[services] %ws state=%lu error=%lu\n", serviceRecord->ServiceName,
++                 lpServiceStatus->dwCurrentState, lpServiceStatus->dwWin32ExitCode);
+         //
+         // Update to the new status
+         //
+@@ -905,6 +909,11 @@ Return Value:
+     DWORD               serviceState;
+ 
+ 
++    // Ordinary local services do not set any network announcement bits.
++    if (ServiceRecord->ServerAnnounce == 0) {
++        return NO_ERROR;
++    }
++
+     if (ScNetServerSetServiceBits == (SETSBPROC)NULL) {
+         if (! ScInitServerAnnounceFcn()) {
+             return(ERROR_NO_NETWORK);
+diff --git a/base/screg/sc/server/svcctrl.cxx b/base/screg/sc/server/svcctrl.cxx
+index 1cbed2b8c376256b630aa24bbd70bd060d028c9c..4264e12554945298592c14fe73a9b90c5155d69f 100644
+--- a/base/screg/sc/server/svcctrl.cxx
++++ b/base/screg/sc/server/svcctrl.cxx
+@@ -511,6 +511,7 @@ Note:
+     //
+     // Read installed services into memory
+     //
++    ScTrace("[services] Loading service database\n");
+     if (! ScInitDatabase()) {
+         SC_LOG0(ERROR, "ScInitDatabase failed\n");
+         goto CleanExit;
+@@ -521,6 +522,7 @@ Note:
+     // Initialize accounts functionality.
+     //
+ 
++    ScTrace("[services] Querying local account policy\n");
+     if (! ScInitServiceAccount()) {
+         SC_LOG0(ERROR, "ScInitServiceAccount failed\n");
+         goto CleanExit;
+@@ -676,7 +678,7 @@ Note:
+         goto CleanExit;
+     }
+ 
+-    // Listen to named pipe endpoint and register interface.
++    // Register svcctl on the local endpoint created above.
+ 
+     status = RpcpStartRpcServer(
+                 SVCS_RPC_PIPE,
+@@ -717,6 +719,7 @@ Note:
+ 
+     SC_LOG0(TRACE,"** ** Service Controller can now accept shutdown system request\n");
+ 
++#ifndef POWERXP_LOCAL_SCM
+     //
+     // init SCE server. if it fails to intialize, the process will terminate
+     //
+@@ -749,6 +752,10 @@ Note:
+     //
+     InitNCEvents();
+ 
++#else
++    ScTrace("[services] Local SCM RPC ready, starting auto services\n");
++
++#endif
+     //
+     // Auto-start services
+     //
+@@ -922,6 +929,7 @@ Note:
+     // service controller database.
+     //
+     ScStillInitializing = FALSE;
++    ScTrace("[services] Auto-start complete\n");
+ 
+ #ifdef TIMING_TEST
+     TickCount3 = GetTickCount();
+@@ -945,8 +953,10 @@ CleanExit:
+ 
+     ScEndServiceAccount();
+ 
++#ifndef POWERXP_LOCAL_SCM
+     SvcStopRPCProxys();
+ 
++#endif
+     //
+     // Shut down the RPC server.
+     //
+@@ -962,14 +972,16 @@ CleanExit:
+         ScUnlockDatabase(&Lock);
+     }
+ 
++#ifndef POWERXP_LOCAL_SCM
+     //
+     // terminate SCE server
+     //
+     ScesrvTerminateServer( (PSVCS_STOP_RPC_SERVER) RpcpStopRpcServer );
+ 
++#endif
+     SC_LOG0(ERROR,"The Service Controller is Terminating.\n");
+ 
+-    ExitThread(0);
++    ExitProcess(ERROR_SERVICE_NOT_ACTIVE);
+ 
+     return;
+ }
+@@ -1500,10 +1512,12 @@ ScUnhandledExceptionFilter(
+     struct _EXCEPTION_POINTERS *ExceptionInfo
+     )
+ {
++    ScTrace("[services] Exception %08lx at %p\n", ExceptionInfo->ExceptionRecord->ExceptionCode, ExceptionInfo->ExceptionRecord->ExceptionAddress);
+     return RtlUnhandledExceptionFilter(ExceptionInfo);
+ }
+ 
+ 
++#ifndef POWERXP_LOCAL_SCM
+ NTSTATUS
+ SvcStartRPCProxys(
+     VOID
+@@ -1574,6 +1588,7 @@ Return Value:
+ }
+ 
+ 
++#endif
+ NTSTATUS
+ ScCreateRpcEndpointSD(
+     PSECURITY_DESCRIPTOR  *ppSD

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ninja builder for XP SP1 PowerPC winlogon.exe (Stage A) and xpgui_demo.exe."""
+"""Ninja builder for XP SP1 PowerPC winlogon.exe, xpgui_demo.exe and the optional service test."""
 
 from __future__ import annotations
 
@@ -118,6 +118,8 @@ def main() -> int:
 	wl_obj = OBJ_DIR / "winlogon.obj"
 	ts_obj = OBJ_DIR / "themesrv_min.obj"
 	demo_obj = OBJ_DIR / "xpgui_demo.obj"
+	test_obj = OBJ_DIR / "svctest.obj"
+	test_out = OUT_DIR / "svctest.exe"
 	wl_out = OUT_DIR / "winlogon.exe"
 	demo_out = OUT_DIR / "xpgui_demo.exe"
 
@@ -150,7 +152,12 @@ def main() -> int:
 		"  lflags = $demo_lflags",
 		f"  libs = {demo_libs}",
 		"",
-		f"default {esc(str(wl_out))} {esc(str(demo_out))}",
+		f"build {esc(str(test_obj))}: cc {esc(str(HARNESS_DIR / 'tests/svctest.c'))}",
+		f"build {esc(str(test_out))}: link {esc(str(test_obj))} | {wl_libs}",
+		"  lflags = $wl_lflags",
+		f"  libs = {wl_libs}",
+		"",
+		f"default {esc(str(wl_out))} {esc(str(demo_out))} {esc(str(test_out))}",
 	]
 	(WL_DIR / "build.ninja").write_text("\n".join(lines) + "\n")
 	rc = subprocess.run(["ninja", "-C", str(WL_DIR)]).returncode
