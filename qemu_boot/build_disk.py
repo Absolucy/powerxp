@@ -30,8 +30,17 @@ SYSWOW32_FILES = (
 	"mfc42.dll", "msvcp60.dll", "mpr.dll", "shfolder.dll", "wininet.dll", "urlmon.dll",
 	"calc.exe", "winmine.exe", "notepad.exe",
 )
+SYSWOW32_BYOND506_FILES = (
+	# BYONDCore, FMOD and the WebBrowser control used by Dream Seeker.
+	"msvcirt.dll", "msacm32.dll", "dsound.dll", "oleacc.dll", "oledlg.dll",
+	"shdocvw.dll", "shdoclc.dll", "browseui.dll", "browselc.dll", "mshtml.dll",
+	"mshtmled.dll", "jscript.dll", "mlang.dll", "msls31.dll", "usp10.dll",
+	"actxprxy.dll", "hlink.dll", "iepeers.dll", "imgutil.dll", "pngfilt.dll", "url.dll",
+)
 
 sys.path.insert(0, str(QEMU_BOOT_DIR))
+sys.path.insert(0, str(HARNESS_DIR / "third_party"))
+import packages
 from mk_system_hive import make_xp_empty_hive, make_xp_sam_hive, make_xp_software_hive, make_xp_system_hive
 
 SECTOR = 512
@@ -103,16 +112,24 @@ def check_wowppc_user32(native: Path, files: list[Path]) -> None:
 			)
 
 
-def check_syswow32(directory: Path, *, complete: bool = False) -> list[Path]:
+def syswow32_files(*, byond506: bool = False) -> tuple[str, ...]:
+	return SYSWOW32_FILES + SYSWOW32_BYOND506_FILES if byond506 else SYSWOW32_FILES
+
+
+def check_syswow32(directory: Path, *, complete: bool = False, byond506: bool = False) -> list[Path]:
 	core = ("ntdll.dll", "kernel32.dll", "user32.dll", "gdi32.dll")
 	if complete:
 		# Only stage the requested CD members, even if the cache has extra files.
-		files = {name: directory / name for name in SYSWOW32_FILES}
-		required = SYSWOW32_FILES
+		required = syswow32_files(byond506=byond506)
+		files = {name: directory / name for name in required}
 	else:
 		# Pre-extracted trees may have uppercase CD names and additional apps.
 		files = {p.name.lower(): p for p in directory.iterdir() if p.is_file()}
-		required = (*core, "msafd.dll", "mswsock.dll")
+		if byond506:
+			# The app needs the base libraries as well as the BYOND additions.
+			required = tuple(name for name in syswow32_files(byond506=True) if not name.endswith(".exe"))
+		else:
+			required = (*core, "msafd.dll", "mswsock.dll")
 	missing = [name for name in required if name not in files or not files[name].is_file()]
 	if missing:
 		raise FileNotFoundError(f"{directory} missing SysWOW32 files: {', '.join(missing)}")
@@ -128,20 +145,23 @@ def check_syswow32(directory: Path, *, complete: bool = False) -> list[Path]:
 	return sorted(files.values())
 
 
-def ensure_syswow32(cache_dir: Path, iso_path: Path | None) -> Path:
+def ensure_syswow32(cache_dir: Path, iso_path: Path | None, *, byond506: bool = False) -> Path:
 	stamp = cache_dir.with_name(cache_dir.name + ".source")
 	previous = stamp.read_text().splitlines() if stamp.is_file() else []
+	# A base-only refresh from another CD can leave old optional DLLs in the
+	# cache. Only reuse those files if they came from the same extraction.
+	has_profile = not byond506 or previous[3:] == ["byond506"]
 	if iso_path is None or not iso_path.is_file():
-		if not previous or (iso_path is not None and previous[0] != str(iso_path.resolve())):
+		if not previous or not has_profile or (iso_path is not None and previous[0] != str(iso_path.resolve())):
 			raise FileNotFoundError(f"Missing XP SP1 x86 ISO: {iso_path}. Supply --syswow32-dir or use --no-wowppc.")
-		check_syswow32(cache_dir, complete=True)
+		check_syswow32(cache_dir, complete=True, byond506=byond506)
 		return cache_dir
 
 	info = iso_path.stat()
 	source = [str(iso_path.resolve()), str(info.st_size), str(info.st_mtime_ns)]
-	if previous == source:
+	if previous[:3] == source and has_profile:
 		try:
-			check_syswow32(cache_dir, complete=True)
+			check_syswow32(cache_dir, complete=True, byond506=byond506)
 			return cache_dir
 		except (FileNotFoundError, ValueError):
 			pass  # Repair a missing or incompatible file from the original CD.
@@ -149,11 +169,12 @@ def ensure_syswow32(cache_dir: Path, iso_path: Path | None) -> Path:
 	# 7z can succeed with missing members. Expand into an empty directory so
 	# an old SP3 cache cannot supply missing files or the old msafd.dll alias.
 	cache_dir.mkdir(parents=True, exist_ok=True)
+	files = syswow32_files(byond506=byond506)
 	with tempfile.TemporaryDirectory(dir=cache_dir.parent) as td:
 		stage = Path(td)
 		members = [
 			"I386/" + (name if name in SYSWOW32_UNCOMPRESSED else name[:-1] + "_").upper()
-			for name in SYSWOW32_FILES
+			for name in files
 		]
 		subprocess.run(
 			["7z", "e", "-y", f"-o{stage}", str(iso_path), *members],
@@ -165,10 +186,12 @@ def ensure_syswow32(cache_dir: Path, iso_path: Path | None) -> Path:
 		for name in SYSWOW32_UNCOMPRESSED:
 			(stage / name.upper()).rename(stage / name)
 		run(["cabextract", "-q", "-L", "-d", str(stage), *map(str, sorted(stage.glob("*_")))])
-		check_syswow32(stage, complete=True)
+		check_syswow32(stage, complete=True, byond506=byond506)
 		stamp.unlink(missing_ok=True)
-		for name in SYSWOW32_FILES:
+		for name in files:
 			(stage / name).replace(cache_dir / name)
+		if byond506:
+			source.append("byond506")
 		stamp.write_text("\n".join(source) + "\n")
 	return cache_dir
 
@@ -203,12 +226,17 @@ def _make_target_idlist(target_path: str) -> bytes:
 	return struct.pack("<H", len(items)) + bytes(items)
 
 
-def make_lnk_bytes(target_path: str, working_dir: str = "C:\\WINDOWS\\system32", icon_path: str | None = None, description: str = "") -> bytes:
+def make_lnk_bytes(
+	target_path: str, working_dir: str = "C:\\WINDOWS\\system32", icon_path: str | None = None,
+	description: str = "", *, arguments: str = "", volume_serial: int = 0x58505043,
+) -> bytes:
 	"""Build a valid MS-SHLLINK (.lnk) with LinkTargetIDList, LinkInfo, Unicode StringData, and EXP_SZ_LINK."""
 	# Flags: HasLinkTargetIDList (0x01) | HasLinkInfo (0x02) | HasWorkingDir (0x10) | IsUnicode (0x80) | HasExpString (0x200)
 	flags = 0x01 | 0x02 | 0x10 | 0x80 | 0x200
 	if description:
 		flags |= 0x04  # HasName
+	if arguments:
+		flags |= 0x20  # HasArguments
 	if icon_path:
 		flags |= 0x40  # HasIconLocation
 
@@ -227,7 +255,7 @@ def make_lnk_bytes(target_path: str, working_dir: str = "C:\\WINDOWS\\system32",
 	idlist = _make_target_idlist(target_path)
 
 	# VolumeID (fixed local drive, empty label) + LocalBasePath (ANSI)
-	vol_id = struct.pack("<IIII", 17, 3, 0x58505043, 16) + b"\x00"
+	vol_id = struct.pack("<IIII", 17, 3, volume_serial, 16) + b"\x00"
 	local_base = target_path.encode("ascii") + b"\x00"
 	common_suffix = b"\x00"
 	link_info_hdr_sz = 28
@@ -247,6 +275,8 @@ def make_lnk_bytes(target_path: str, working_dir: str = "C:\\WINDOWS\\system32",
 	if description:
 		str_data += _u16str(description)
 	str_data += _u16str(working_dir)
+	if arguments:
+		str_data += _u16str(arguments)
 	if icon_path:
 		str_data += _u16str(icon_path)
 
@@ -256,6 +286,28 @@ def make_lnk_bytes(target_path: str, working_dir: str = "C:\\WINDOWS\\system32",
 	exp_sz = struct.pack("<II260s520s", 788, 0xA0000001, sz_a, sz_w)
 
 	return header + idlist + link_info + bytes(str_data) + exp_sz + struct.pack("<I", 0)
+
+
+def install_packages(part_img: str, bundle: packages.Bundle, tmp_lnk: Path) -> None:
+	if not bundle.folders:
+		return
+	with open(part_img, "rb") as fat:
+		fat.seek(39)  # FAT16 volume serial for LinkInfo
+		(serial,) = struct.unpack("<I", fat.read(4))
+	users = "::/Documents and Settings/All Users"
+	mmd(part_img, "::/Program Files")
+	for folder, shortcuts in bundle.folders.items():
+		run(["mcopy", "-s", "-i", part_img, str(folder), "::/Program Files/"])
+		menu = f"{users}/Start Menu/Programs/{folder.name}"
+		mmd(part_img, menu)
+		for label, target, args, desktop in shortcuts:
+			tmp_lnk.write_bytes(make_lnk_bytes(
+				target, working_dir=rf"C:\Program Files\{folder.name}", icon_path=target,
+				description=label, arguments=args, volume_serial=serial,
+			))
+			mcopy(part_img, tmp_lnk, f"{menu}/{label}.lnk")
+			if desktop:
+				mcopy(part_img, tmp_lnk, f"{users}/Desktop/{label}.lnk")
 
 
 def populate_windows_tree(
@@ -269,6 +321,8 @@ def populate_windows_tree(
 	syswow32_dir: Path | None = None,
 	xp_x86_iso: Path | None = DEFAULT_XP_X86_ISO,
 	service_test: bool = False,
+	byond506: bool = False,
+	bundle: packages.Bundle | None = None,
 ) -> None:
 	for d in (
 		"::/WINDOWS",
@@ -366,10 +420,10 @@ def populate_windows_tree(
 				wp_dll = resolve_wowppc_dll(wowppc_dll)
 				if wp_dll is not None:
 					if syswow32_dir is None:
-						sw_dir = ensure_syswow32(SYSWOW32_CACHE_DIR, xp_x86_iso)
-						files = [sw_dir / name for name in SYSWOW32_FILES]
+						sw_dir = ensure_syswow32(SYSWOW32_CACHE_DIR, xp_x86_iso, byond506=byond506)
+						files = [sw_dir / name for name in syswow32_files(byond506=byond506)]
 					else:
-						files = check_syswow32(syswow32_dir)
+						files = check_syswow32(syswow32_dir, byond506=byond506)
 					if profile == "gui":
 						check_wowppc_user32(OUT_DIR / "user32.dll", files)
 					mcopy(part_img, wp_dll, "::/WINDOWS/system32/wowppc.dll")
@@ -711,6 +765,8 @@ def populate_windows_tree(
 				("Minesweeper.lnk", "C:\\WINDOWS\\system32\\winmine.exe", "Minesweeper"),
 			]
 			tmp_lnk = hive_dir / "_tmp.lnk"
+			if bundle is not None:
+				install_packages(part_img, bundle, tmp_lnk)
 			for lnk_name, target, desc, on_desktop in acc_shortcuts:
 				tmp_lnk.write_bytes(make_lnk_bytes(target, icon_path=target, description=desc))
 				mcopy(part_img, tmp_lnk, f"::/Documents and Settings/All Users/Start Menu/Programs/Accessories/{lnk_name}")
@@ -882,9 +938,11 @@ def build_disk(
 	syswow32_dir: Path | None = None,
 	xp_x86_iso: Path | None = DEFAULT_XP_X86_ISO,
 	service_test: bool = False,
+	include_third_party: bool = True,
 ) -> None:
 	if service_test and profile != "gui":
 		raise ValueError("--service-test requires --profile gui")
+	bundle = packages.prepare() if profile == "gui" and include_third_party else packages.Bundle()
 	disk_path.parent.mkdir(parents=True, exist_ok=True)
 	tmp_dir = disk_path.parent
 	p2_img = tmp_dir / "_part2.fat"
@@ -965,8 +1023,9 @@ def build_disk(
 		boot_execute=boot_execute,
 		subsystems=subsystems,
 		service_test=service_test,
+		extra_paths=bundle.paths,
 	)
-	make_xp_software_hive(hive_dir / "SOFTWARE")
+	make_xp_software_hive(hive_dir / "SOFTWARE", extra_software=bundle.software)
 	make_xp_empty_hive(hive_dir / "DEFAULT", "DEFAULT")
 	make_xp_sam_hive(hive_dir / "SAM")
 	make_xp_empty_hive(hive_dir / "SECURITY", "SECURITY")
@@ -980,6 +1039,7 @@ def build_disk(
 			str(disk_path),
 			hive_dir,
 			profile=profile,
+			bundle=bundle,
 			service_test=service_test,
 			include_wowppc=include_wowppc and ram_mb >= 64,
 			wowppc_dll=wowppc_dll,
@@ -998,6 +1058,7 @@ def build_disk(
 		str(p2_img),
 		hive_dir,
 		profile=profile,
+		bundle=bundle,
 		service_test=service_test,
 		include_wowppc=include_wowppc,
 		wowppc_dll=wowppc_dll,
@@ -1014,6 +1075,7 @@ def build_disk(
 			str(ram_img),
 			hive_dir,
 			profile=profile,
+			bundle=bundle,
 			service_test=service_test,
 			include_wowppc=include_wowppc and ram_mb >= 64,
 			wowppc_dll=wowppc_dll,
@@ -1100,6 +1162,7 @@ def main() -> int:
 	ap.add_argument("--profile", choices=("probe", "smss", "win32-base", "gui"), default="probe")
 	ap.add_argument("--ram-mb", type=int, default=12)
 	add_wowppc_options(ap)
+	ap.add_argument("--no-third-party", action="store_true", help="Skip bundled applications on GUI images")
 	ap.add_argument("--service-test", action="store_true", help="Run the SCM and LSA smoke test on GUI boot")
 	args = ap.parse_args()
 	build_disk(
@@ -1109,6 +1172,7 @@ def main() -> int:
 		profile=args.profile,
 		ram_mb=args.ram_mb,
 		include_wowppc=not args.no_wowppc,
+		include_third_party=not args.no_third_party,
 		wowppc_dll=args.wowppc_dll,
 		syswow32_dir=args.syswow32_dir,
 		xp_x86_iso=args.xp_x86_iso,

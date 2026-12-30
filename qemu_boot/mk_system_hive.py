@@ -837,12 +837,20 @@ def _apply_selfreg_inx(
 						pass
 				_set_val(base_key, vname, REG_BINARY, bytes(b_out))
 			else:  # REG_SZ
-				_set_val(base_key, vname, REG_SZ, utf16le_z(raw_vals[0] if raw_vals else ""))
+				value = raw_vals[0] if raw_vals else ""
+				kind = REG_SZ
+				# Our offline %_MOD_PATH% contains %SystemRoot%. COM loads it literally
+				# from REG_SZ, so WebBrowser activation fails with ERROR_MOD_NOT_FOUND.
+				if not vname and subkey.lower().endswith(r"\inprocserver32") and value.lower().startswith("%systemroot%\\"):
+					kind = REG_EXPAND_SZ
+				_set_val(base_key, vname, kind, utf16le_z(value))
 			applied += 1
 	return applied
 
 
-def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.exe") -> None:
+def make_xp_software_hive(
+	out_path: Path, shell: str = "C:\\WINDOWS\\explorer.exe", *, extra_software: dict | None = None,
+) -> None:
 	inf_dir = XP_ROOT / "mergedcomponents/setupinfs"
 	root: dict = {}
 
@@ -1599,6 +1607,8 @@ def make_xp_software_hive(out_path: Path, shell: str = "C:\\WINDOWS\\explorer.ex
 		},
 	})
 
+	if extra_software:
+		_merge_tree(root, extra_software)
 	write_hive_from_tree(out_path, root, hive_name="SOFTWARE")
 
 
@@ -1732,6 +1742,7 @@ def make_xp_system_hive(
 	boot_execute: list[str] | None = None,
 	subsystems: dict | None = None,
 	service_test: bool = False,
+	extra_paths: tuple[str, ...] = (),
 ) -> None:
 	"""Build minimal Windows XP SP1 SYSTEM hive.
 
@@ -1966,7 +1977,7 @@ def make_xp_system_hive(
 		},
 		"Environment": {
 			"ComSpec": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\system32\\cmd.exe")),
-			"Path": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%\\system32;%SystemRoot%")),
+			"Path": (REG_EXPAND_SZ, utf16le_z(";".join((r"%SystemRoot%\system32", "%SystemRoot%", *extra_paths)))),
 			"SystemRoot": (REG_EXPAND_SZ, utf16le_z("C:\\WINDOWS")),
 			"SystemDrive": (REG_SZ, utf16le_z("C:")),
 			"windir": (REG_EXPAND_SZ, utf16le_z("%SystemRoot%")),

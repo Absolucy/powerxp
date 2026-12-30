@@ -21,11 +21,12 @@ PowerXP boots directly from a hybrid APM+MBR USB stick image (`out/xp_usb.img`, 
 - **Boot and Kernel:** `osloader.exe`, `ntkrnlmp.exe` (with G4 AltiVec support: lazy user-mode activation and context switching, `KeSaveAltivecState` / `KeRestoreAltivecState` for kernel-mode code including nesting, preemption, and DPCs/ISRs, and `PF_PPC_ALTIVEC_INSTRUCTIONS_AVAILABLE`), `hal.dll` (Mac99 Uni-North + MPIC), `bootvid.dll`, `kdcom.dll`, `libcntpr.lib`
 - **Storage, Filesystem, Input, Security, and Video Drivers:** `fastfat.sys`, `ksecdd.sys` (XP kernel security provider with PowerPC `rsa32k` crypto, Time Base RNG entropy, `\Device\KsecDD` RNG and DES-X memory encryption IOCTLs, and 38 kernel exports), `npfs.sys` (named pipes), `null.sys`, `ramdisk.sys`, `wmilib.sys`, `kbdclass.sys`, `mouclass.sys`, `macusb.sys` (OHCI USB keyboard, mouse, hub, and mass storage), `macide.sys`, `macfb.sys` / `framebuf.dll`, `r128mp.sys` / `r128disp.dll`
 - **Win32 Subsystem and Core DLLs:** `ntdll.dll`, `smss.exe`, `csrsrv.dll`, `csrss.exe`, `basesrv.dll`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll`, `advapi32.dll`, `msvcrt.dll`, `rpcrt4.dll`, `ole32.dll`, `oleaut32.dll` (full Wine/ReactOS OLE Automation + `ITypeLib`/`ITypeInfo` + PowerPC `DispCallFunc` + `stdole2.tlb`), `sxs.dll`, `msimg32.dll`, `winmm.dll`, `macsnd.dll`, `usp10.dll` (Uniscribe), `riched20.dll` (RichEdit 3.0) + `riched32.dll`, `gdiplus.dll` (GDI+ 1.0 + WinSxS `Microsoft.Windows.GdiPlus` 1.0.10.0)
-- **WOWPPC.** The optional maciNTosh runtime runs 32-bit x86 applications with retail XP SP1 DLLs in `C:\WINDOWS\SysWOW32`. It links precompiled PowerPC blocks from `wx86-aot --wowppc` sidecars to JIT code at runtime. Tested in QEMU with x86 Notepad, locale queries, threads, Winsock UDP loopback and BYOND 334 single-player movement.
+- **WOWPPC.** The optional maciNTosh runtime runs 32-bit x86 applications with retail XP SP1 DLLs in `C:\WINDOWS\SysWOW32`. It links precompiled PowerPC blocks from `wx86-aot --wowppc` sidecars to JIT code at runtime. Tested in QEMU with x86 Notepad, locale queries, threads, Winsock UDP loopback and BYOND 334 single-player movement. The [BYOND 506.1251 USB image](#byond-5061251-for-g3-and-g4) runs the x86 compiler, Dream Maker, Dream Daemon and Dream Seeker with AOT translations on QEMU 750 and 7400.
 - **Services and local security.** Native PowerPC `services.exe` runs the XP Service Control Manager (SCM). Winlogon starts `lsass.exe`, which hosts full XP `lsasrv.dll` (SRM command ports, `SECURITY` hive with `RtlInitializeRXact` and SysKey, `msprivs.dll`, `ncacn_np` `lsarpc`/`efsrpc` RPC server, `\LsaAuthenticationPort` LPC with built-in `Negotiate`, `\Device\KsecDD` `IOCTL_KSEC_CONNECT_LSA`, and `SamSs`) and full XP `samsrv.dll` (registry-backed `SAM` hive with `Builtin` and Account domains, built-in `Administrator`/`Guest`/`Administrators` accounts, and `ncacn_np` `samr` RPC server), alongside `samlib.dll`, `secur32.dll`, `msasn1.dll`, `cryptdll.dll`, and the real XP `lsaclient.dll` RPC client forwarded from `advapi32.dll`. The XP `sc.exe` utility can query, configure, start and stop local services. Tested in QEMU on G4.
 - **Internet Explorer 6, Scripting, and XML:** `iexplore.exe`, `mshtml.dll`, `mshtmled.dll`, `msls31.dll`, `mlang.dll`, `wininet.dll`, `urlmon.dll`, `version.dll`, `schannel.dll` (TLS 1.2/1.3 via mbedTLS), `wintrust.dll`, `imgutil.dll`, `pngfilt.dll`, `inetcpl.cpl` + `inetcplc.dll`, `jscript.dll`, `vbscript.dll`, `msxml3.dll` (full DOM, XPath, XSLPattern, XSLT via static `libxml2` + `libxslt`, SAX2, MXWriter, XSD schema cache, and `XMLHTTP`)
 - **Shell, Theming, and Common Controls:** `winlogon.exe` (with built-in theme service), `uxtheme.dll`, `luna.msstyles`, `Bliss.bmp`, `comctl32.dll` (v5.82 and WinSxS v6.0), `comdlg32.dll`, `shlwapi.dll`, `shell32.dll` (48x48 XP Luna drive and folder icons), `shdocvw.dll` / `shdoclc.dll`, `browseui.dll` / `browselc.dll`, `shimgvw.dll` (Windows Picture and Fax Viewer), `explorer.exe`
 - **Networking Stack:** `ndis.sys`, `tdi.sys`, `tcpip.sys`, `afd.sys`, `gmacdrv.sys` (Apple GMAC / SunGEM Ethernet), `ws2help.dll`, `ws2_32.dll`, `wshtcpip.dll`, `msafd.dll`, `mswsock.dll`, `wsock32.dll`, `iphlpapi.dll`, `icmp.dll`, `dnsapi.dll`, plus `dhcpc.exe` (auto-launched by `winlogon.exe`), `ipconfig.exe`, `ping.exe`, `tracert.exe`, `netstat.exe`, and `nettest.exe`
+- **Bundled third-party applications.** [7-Zip 26.06](#bundled-third-party-applications) runs natively on PowerPC, including File Manager, the console tool, Explorer integration and self-extracting archives.
 - **Applications:** `cmd.exe`, `calc.exe`, `notepad.exe`, `wordpad.exe`, `mspaint.exe`, `regedit.exe`, `taskmgr.exe`, `winver.exe`, `charmap.exe` (with RichEdit 3.0 enabled), `sndvol32.exe`, `mplay32.exe`, `sol.exe`, `freecell.exe`, `winmine.exe` (plus `cards.dll`, `getuname.dll`), and 3D Pinball asset extraction (`apps/extract_pinball.py`)
 - **Control Panel:** `control.exe`, `rundll32.exe`, `desk.cpl` + `themeui.dll` (all 5 Display Properties tabs), `sysdm.cpl`, `main.cpl` (Mouse and Keyboard), `mmsys.cpl`, `intl.cpl`, `access.cpl`, `timedate.cpl`, `powercfg.cpl` + `powrprof.dll` + `batmeter.dll`, `inetcpl.cpl` + `inetcplc.dll`
 
@@ -44,6 +45,8 @@ The build scripts currently reference local paths at the top of each script (`XP
 | Custom LLVM/Clang/LLD for `powerpcle-pc-windows-msvc` | Compiles C, C++, and PowerPC NT assembly, archives native PowerPC long-form COFF import libraries, and links PE/COFF binaries (expected under `/opt/llvm-ppc-nt/bin`) |
 | Windows XP SP1 (`nt5src`) source tree | NT 5.1 sources, fonts and NLS data under `XP_ROOT` |
 | XP SP1 x86 CD (`en_windows_xp_sp1.iso`), `7z`, `cabextract` | Optional for WOWPPC. The image builders can also use a pre-extracted directory. |
+| Windows `506.1251_byond.zip`, `wx86-aot`, Wine with 32-bit support and `wineserver` | Optional BYOND USB image. The builder runs the supplied `dm.exe` in a temporary Wine prefix. |
+| Python 3.12+, host `7z`, HTTPS access to GitHub on first build | The default GUI image includes 7-Zip. Prepopulate `out/third_party/downloads/` for offline builds or pass `--no-third-party`. |
 | Git | Apply source patches and prepare isolated copies for editing. The XP source tree can be a plain directory. |
 | Windows NT 4.0 (`winnt4`) source tree | Reference PowerPC NT4 sources used for PowerPC-specific kernel/user-mode ports (`NT4_ROOT`) |
 | ReactOS sources and Wine development tools | Selected user-mode DLLs and applications use ReactOS sources, headers and `widl`. Set the external source roots in `tools/sources.py` to match the builders. |
@@ -73,7 +76,8 @@ The build scripts currently reference local paths at the top of each script (`XP
 | `winlogon/`, `apps/` | Minimal `winlogon.exe` with embedded theme service and auto-DHCP launch, classic Win32 apps (including `wordpad.exe` and `mspaint.exe`), and Control Panel applets |
 | `net/` | Kernel networking drivers (`ndis`, `tdi`, `tcpip`, `afd`, `gmacdrv`), user-mode WinSock2/IP Helper/DNS DLLs, DHCPv4 client, and CLI tools |
 | `ie/` | Internet Explorer 6 (`iexplore`, `mshtml`, `mshtmled`, `wininet`, `urlmon`, `mlang`, `msls31`, `version`, `schannel`/`wintrust`, `imgutil`/`pngfilt`, `inetcpl`), `jscript.dll`, `vbscript.dll`, `msxml3.dll`, and `usp10.dll` |
-| `qemu_boot/` | Boot font, registry hive generator (`mk_system_hive.py`), disk/USB image builders, and QEMU runner |
+| [`third_party/`](third_party/packages.py) | Native application packages, pinned downloads, build recipes and offline installation settings |
+| `qemu_boot/` | Boot font, registry hive generator (`mk_system_hive.py`), disk/USB image builders, [BYOND installer and demo](qemu_boot/byond506/), and QEMU runner |
 
 ## Patches and Overlays
 
@@ -246,6 +250,41 @@ python3 -P qemu_boot/build_usb.py
 python3 -P qemu_boot/build_disk.py --profile gui out/xp_disk.img
 ```
 
+#### Bundled third-party applications
+
+Both image builders build and install these packages by default when assembling a new GUI Windows tree. Use `--no-third-party` to omit them. The smaller disk profiles skip them automatically. USB `--ramdisk` carries the packages already present in `out/xp.img`. The separate `--byond506` option works with either selection.
+
+After building the Windows components, you can also build just the packages or create a native-only image.
+
+```bash
+python3 -P third_party/packages.py -j 8
+python3 -P qemu_boot/build_usb.py --no-wowppc out/xp_usb_native.img
+python3 -P qemu_boot/build_disk.py --profile gui --no-wowppc out/xp_disk_native.img
+```
+
+The [7-Zip builder](third_party/sevenzip/build.py) checks SHA-256 hashes for two files in `out/third_party/downloads/`. It compiles [the pinned upstream source](https://github.com/ip7z/7zip/tree/d3296e39e1f1f92c7b41c0c3848e65640428d42d) from `7zip-26.06.tar.gz` using the XP SDK, native MSVCRT and portable C codecs. It extracts only documentation, descriptions and translations from [the matching release](https://github.com/ip7z/7zip/releases/tag/26.06) in `7z2606.exe`. It checks imports against the PowerXP DLLs before staging `out/third_party/7zip-26.06/7-Zip/`.
+
+The image installs that directory under `C:\Program Files`, adds it to `PATH`, and creates a desktop shortcut and **Start > All Programs > 7-Zip**. Explorer opens common archives including `.7z`, `.zip`, `.rar`, and `.tar` in File Manager. Right-click a file or folder for the 7-Zip submenu. F1 opens the local HTML help in Internet Explorer.
+
+To add a package, register its module in `PACKAGES` in [packages.py](third_party/packages.py). Its `build(jobs)` returns the directory to copy into Program Files. Define `SHORTCUTS` and `PATHS` as tuples and return the SOFTWARE hive entries from `software_keys()`. See the [7-Zip installation settings](third_party/sevenzip/__init__.py).
+
+#### BYOND 506.1251 for G3 and G4
+
+Use the original Windows ZIP (SHA-256 `30a4bb8eed887547d32ae8ff33c6098214959dda05a6f801e10acb012c0c12f7`). The builder checks the archive before running its compiler. From this repository with the GUI and drivers built, run the following commands.
+
+```bash
+MACINTOSH_DIR="$HOME/Code/random-bs/maciNTosh"
+make -C "$MACINTOSH_DIR/wx86cpu" wowppc.dll
+cargo build --manifest-path "$MACINTOSH_DIR/wx86cpu/Cargo.toml" --release --bin wx86-aot
+python3 -P qemu_boot/build_usb.py --byond506 "$HOME/Documents/References/other-crap/506.1251_byond.zip"
+```
+
+This builds a 196 MiB `out/xp_usb.img` with a 192 MiB FAT16 volume. Omit `--byond506` for the standard 148 MiB image. The option requires WOWPPC and a new Windows tree. It cannot be combined with `--no-wowppc` or `--ramdisk`. Both boot menu choices remain available.
+
+The builder runs `wx86-aot --wowppc --mcpu 750` on the six EXEs and four DLLs in `bin`, including the command-line compiler and FMOD. Each original x86 file and its PowerPC translation stay together in `C:\Program Files\BYOND\bin`. The same translations work on G3 and G4. The builder copies 21 additional XP SP1 x86 DLLs to SysWOW32 for the C++ runtime, multimedia and embedded browser. A custom `--syswow32-dir` must include the [base libraries and these additions](qemu_boot/build_disk.py).
+
+The installer registers the BYOND install path and associates `.dm` and `.dme` with Dream Maker and `.dmb` with Dream Seeker. The desktop and Start menu contain **BYOND**, **Dream Maker**, **Dream Daemon**, **Dream Seeker** and **BYOND 506 Demo**. The demo includes editable [Floppy Meadow sources](qemu_boot/byond506/demo.dm) and a compiled world under `C:\Program Files\BYOND\demo`.
+
 #### Optional WOWPPC translations
 
 Use the maciNTosh compiler to translate selected x86 files ahead of time. This example starts with the XP SP1 files extracted by an earlier image build. The explicit `--syswow32-dir` option stages sidecars alongside the original files. The default CD cache only supplies the 45 stock files.
@@ -290,11 +329,39 @@ qemu-system-ppc-nt \
   -device usb-storage,drive=usbstick
 ```
 
+### 7-Zip smoke test
+
+Run these commands from Command Prompt on a fresh GUI image. Check that the banner says `(ppc)` and each operation ends with `Everything is Ok`.
+
+```bat
+echo PowerXP > C:\sample.txt
+7z a C:\sample.7z C:\sample.txt
+7z t C:\sample.7z
+7z x C:\sample.7z -oC:\unpacked
+type C:\unpacked\sample.txt
+```
+
+Open the archive from Explorer and try **7-Zip > Extract Here** in a new folder. QEMU G4 passed the console round trip. QEMU G3 passed ZIP creation, File Manager launch, opening a desktop archive by association, context menu extraction, F1 help and console self-extraction. Both tests ran with WOWPPC disabled.
+
 ### WOWPPC smoke test
 
 Boot a GUI image, press Windows+R and run `C:\WINDOWS\SysWOW32\notepad.exe`. Type a line of text to exercise the x86 syscall path, window creation and keyboard callbacks. The desktop shortcut opens the native PowerPC Notepad.
 
 For a callback regression check on a 750, start Dream Seeker 334 with the late-2003 `cellautomata.dmb` on the command line. Cancel key creation and log in as Guest. Wait for the map and "Running world in single-user mode", then use the arrow keys to check movement. The file connection exercises the button handler when updating the Host controls. A standalone server launch skips that UI path.
+
+### BYOND 506.1251 smoke test
+
+Open **BYOND 506 Demo** on the desktop. Wait for Floppy Meadow and the starting coordinates `(6, 6)`. Tap Right three times and Down twice. The client should reach `(9, 4)` and print `Disk found!`. The world runs locally without a BYOND account. This passed on QEMU 750 and 7400 with 512 MiB, Rage 128 Pro, Direct USB and no network adapter.
+
+To repeat the compiler and loopback tests, close the demo and run these commands from Command Prompt. Open **Dream Seeker** and enter `127.0.0.1:5150` when Dream Daemon is ready.
+
+```bat
+cd /d "C:\Program Files\BYOND\demo"
+..\bin\dm.exe demo.dme
+..\bin\dreamdaemon.exe demo.dmb 5150 -invisible -safe
+```
+
+A separate WOWPPC build with the `profile` feature logs `[wowppc] AOT guest/native/entries` when a module registers and `[wowppc] AOT blocks/eip` when a translated block is used. On QEMU 7400, the guest compiler produced a byte-identical DMB and the client completed the same walk over loopback. Both CPU models also displayed a local HTML page from `browse()`. The registry builder now marks `%SystemRoot%` paths in COM `InProcServer32` default values as expandable so the WebBrowser control loads.
 
 ### Service controller and LSASS
 
@@ -320,7 +387,9 @@ Write `out/xp_usb.img` to a USB flash drive (`dd if=out/xp_usb.img of=/dev/sdX b
 
 ## Known Limitations
 
+- **7-Zip.** The native network provider (MPR) is unavailable, so File Manager cannot browse network shares. The package is installed offline and has no guest uninstaller. Physical Mac testing is pending.
 - **WOWPPC.** Use matching XP SP1 x86 core DLLs (5.1.2600.1106). SP2 and SP3 expect an indirect syscall entry point and different shared USER structures.
+- **BYOND 506.1251.** Physical G3/G4 runs and online services are unverified. The pager can stay at "Loading game information..." offline. Start the local demo or Dream Seeker directly to play without the pager.
 - **PowerPC Import Library Pairing:** PowerPC long-form COFF import libraries emit per-library `.idata$5` NULL terminators. Never pass both a private import library (`*p.lib`, such as `shell32p.lib`) and its public counterpart (`shell32.lib`) in the same link invocation; every `*p.lib` is a superset of its public `.lib`.
 - **String Helper Link Order:** Always link `shlwapip.lib` (or `shlwapi.lib`) before `shell32p.lib` / `comdlg32.lib` so `StrCpyNW` resolves to `shlwapi.dll` instead of legacy `shell32` exports.
 - **`lib_shfusion.lib` Targets:** Targets linking `shell32/obj/lib_shfusion.lib` must compile with `-D_COMCTL32_ -D_COMDLG32_` to avoid `LNK4217` dead local import chunks under `lld-link`.

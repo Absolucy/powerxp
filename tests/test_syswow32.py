@@ -76,9 +76,12 @@ class SysWow32Tests(unittest.TestCase):
 		with self.assertRaises(FileNotFoundError):
 			disk.ensure_syswow32(self.cache, self.iso)
 
-	def test_pre_extracted_core_must_match_sp1(self):
+	def write_sp1_core(self):
 		for name in ("ntdll.dll", "kernel32.dll", "user32.dll", "gdi32.dll"):
 			(self.cache / name).write_bytes(struct.pack("<8H", 0x04BD, 0xFEEF, 0, 1, 1, 5, 1106, 2600))
+
+	def test_pre_extracted_core_must_match_sp1(self):
+		self.write_sp1_core()
 		with self.assertRaisesRegex(ValueError, "msafd"):
 			disk.check_syswow32(self.cache)
 		(self.cache / "msafd.dll").write_bytes(b"MSWSOCK.WSPStartup")
@@ -93,6 +96,48 @@ class SysWow32Tests(unittest.TestCase):
 		with patch.object(disk.subprocess, "run"), self.assertRaisesRegex(FileNotFoundError, "MSAFD.DL_"):
 			disk.ensure_syswow32(self.cache, self.iso)
 		self.assertEqual((self.cache / "ntdll.dll").read_bytes(), b"old")
+
+	def test_byond506_pre_extracted_runtime(self):
+		self.write_sp1_core()
+		(self.cache / "msafd.dll").write_bytes(b"MSWSOCK.WSPStartup")
+		for exe in self.cache.glob("*.exe"):
+			exe.unlink()
+		with self.assertRaisesRegex(FileNotFoundError, "msvcirt.dll.*msacm32.dll"):
+			disk.check_syswow32(self.cache, byond506=True)
+		for name in disk.SYSWOW32_BYOND506_FILES:
+			(self.cache / name.upper()).touch()
+		files = disk.check_syswow32(self.cache, byond506=True)
+		self.assertIn(self.cache / "SHDOCVW.DLL", files)
+		self.assertIn(self.cache / "MSHTML.DLL", files)
+		(self.cache / "mfc42.dll").unlink()
+		with self.assertRaisesRegex(FileNotFoundError, "mfc42.dll"):
+			disk.check_syswow32(self.cache, byond506=True)
+
+	@unittest.skipUnless(
+		disk.DEFAULT_XP_X86_ISO.is_file() and shutil.which("7z") and shutil.which("cabextract"),
+		"XP SP1 CD and extraction tools required",
+	)
+	def test_byond506_upgrades_cache_without_changing_standard_images(self):
+		self.iso.symlink_to(disk.DEFAULT_XP_X86_ISO)
+		disk.ensure_syswow32(self.cache, self.iso)
+		# Even a full set of stale extras from another CD must be replaced.
+		for name in disk.SYSWOW32_BYOND506_FILES:
+			(self.cache / name).write_bytes(b"old")
+		with self.assertRaises(FileNotFoundError):
+			disk.ensure_syswow32(self.cache, None, byond506=True)
+		disk.ensure_syswow32(self.cache, self.iso, byond506=True)
+		extra = {self.cache / name for name in disk.SYSWOW32_BYOND506_FILES}
+		self.assertTrue(all(f.read_bytes()[:2] == b"MZ" for f in extra))
+		base = set(disk.check_syswow32(self.cache, complete=True))
+		self.assertTrue(base.isdisjoint(extra))
+		self.assertEqual(set(disk.check_syswow32(self.cache, complete=True, byond506=True)), base | extra)
+		with patch.object(disk.subprocess, "run") as run:
+			disk.ensure_syswow32(self.cache, self.iso)
+			disk.ensure_syswow32(self.cache, None, byond506=True)
+			run.assert_not_called()
+		(self.cache / "msvcirt.dll").unlink()
+		disk.ensure_syswow32(self.cache, self.iso, byond506=True)
+		self.assertTrue((self.cache / "msvcirt.dll").is_file())
 
 	@unittest.skipUnless(
 		disk.DEFAULT_XP_X86_ISO.is_file() and shutil.which("7z") and shutil.which("cabextract"),

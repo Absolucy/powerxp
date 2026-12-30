@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a hybrid APM+MBR bootable Mac99 USB stick image for Windows XP SP1 PowerPC.
 
-Layout (default 64 MiB total = 131072 sectors, direct USB boot with no RAM disk):
+Layout (default 148 MiB total, 196 MiB with BYOND, direct USB boot with no RAM disk):
   Sector 0         : Apple Driver Descriptor Map ('ER') + hybrid MBR (part 1 = FAT16 @ 8192)
   Sectors 1..63    : Apple Partition Map (Apple, NT_arcfw HFS, XP_PPC_USB FAT16)
   Sectors 64..8191 : HFS volume 'NT_arcfw' (partition :2 in Open Firmware) with latest
@@ -30,10 +30,14 @@ MACINTOSH_DIR = Path("/home/lucy/Code/random-bs/maciNTosh")
 BASE_ISO = Path("/home/lucy/Documents/maciNTosh-releases/local/nt_arcfw_mac99_local.iso")
 
 sys.path.insert(0, str(QEMU_BOOT_DIR))
-from build_disk import DEFAULT_XP_X86_ISO, add_wowppc_options, populate_windows_tree
+sys.path.insert(0, str(HARNESS_DIR / "third_party"))
+import byond506
+import packages
+from build_disk import DEFAULT_XP_X86_ISO, add_wowppc_options, populate_windows_tree, resolve_wowppc_dll
 from mk_system_hive import (
 	REG_EXPAND_SZ,
 	REG_MULTI_SZ,
+	_merge_tree,
 	make_xp_empty_hive,
 	make_xp_sam_hive,
 	make_xp_software_hive,
@@ -51,7 +55,9 @@ def run(cmd: list[str], env: dict[str, str] | None = None) -> None:
 	subprocess.run(cmd, env=env, check=True)
 
 
-def build_gui_hives(hive_dir: Path) -> None:
+def build_gui_hives(
+	hive_dir: Path, *, extra_software: dict | None = None, extra_paths: tuple[str, ...] = (),
+) -> None:
 	hive_dir.mkdir(parents=True, exist_ok=True)
 	boot_drivers: list[tuple[str, str, str, int]] = []
 	if (OUT_DIR / "ramdisk.sys").exists():
@@ -101,8 +107,8 @@ def build_gui_hives(hive_dir: Path) -> None:
 		),
 	}
 
-	make_xp_system_hive(hive_dir / "SYSTEM", boot_drivers=boot_drivers, subsystems=subsystems)
-	make_xp_software_hive(hive_dir / "SOFTWARE")
+	make_xp_system_hive(hive_dir / "SYSTEM", boot_drivers=boot_drivers, subsystems=subsystems, extra_paths=extra_paths)
+	make_xp_software_hive(hive_dir / "SOFTWARE", extra_software=extra_software)
 	make_xp_empty_hive(hive_dir / "DEFAULT", "DEFAULT")
 	make_xp_sam_hive(hive_dir / "SAM")
 	make_xp_empty_hive(hive_dir / "SECURITY", "SECURITY")
@@ -118,6 +124,8 @@ def build_usb_image(
 	wowppc_dll: Path | None = None,
 	syswow32_dir: Path | None = None,
 	xp_x86_iso: Path | None = DEFAULT_XP_X86_ISO,
+	byond_zip: Path | None = None,
+	include_third_party: bool = True,
 ) -> None:
 	stage1 = MACINTOSH_DIR / "arcloader_unin/stage1.elf"
 	stage2 = MACINTOSH_DIR / "arcunin/stage2.elf"
@@ -126,6 +134,15 @@ def build_usb_image(
 	xp_img = OUT_DIR / "xp.img"
 
 	required = [BASE_ISO, stage1, stage2, osloader, hal]
+	aot = MACINTOSH_DIR / "wx86cpu/target/release/wx86-aot"
+	if byond_zip is not None:
+		if use_ramdisk or not include_wowppc:
+			raise ValueError("--byond506 needs a newly assembled USB Windows tree with WOWPPC")
+		if wowppc_dll is None:
+			wowppc_dll = resolve_wowppc_dll(None)
+		if wowppc_dll is None or not wowppc_dll.is_file():
+			raise FileNotFoundError("BYOND requires wowppc.dll. Build it or supply --wowppc-dll PATH.")
+		required.extend([byond_zip, aot])
 	if use_ramdisk:
 		required.append(xp_img)
 	for p in required:
@@ -185,11 +202,18 @@ def build_usb_image(
 				run(["mcopy", "-i", str(fat_img), str(xp_img), "::/xp.img"])
 		else:
 			hive_dir = td_path / "hives"
-			build_gui_hives(hive_dir)
+			app = byond506.prepare(byond_zip, aot, td_path) if byond_zip is not None else None
+			bundle = packages.prepare() if include_third_party else packages.Bundle()
+			if app:
+				_merge_tree(bundle.software, byond506.software_keys())
+			build_gui_hives(hive_dir, extra_software=bundle.software, extra_paths=bundle.paths)
 			populate_windows_tree(
 				str(fat_img), hive_dir, profile="gui", include_wowppc=include_wowppc,
 				wowppc_dll=wowppc_dll, syswow32_dir=syswow32_dir, xp_x86_iso=xp_x86_iso,
+				byond506=app is not None, bundle=bundle,
 			)
+			if app is not None:
+				byond506.install(fat_img, app)
 			if use_zstd:
 				zst_img = td_path / "xp.zst"
 				run(["zstd", f"-{zstd_level}", "-T0", "-f", "-o", str(zst_img), str(fat_img)])
@@ -251,20 +275,28 @@ def build_usb_image(
 def main() -> int:
 	ap = argparse.ArgumentParser(description="Build bootable Mac99 XP SP1 PowerPC hybrid USB image")
 	ap.add_argument("output", nargs="?", type=Path, default=OUT_DIR / "xp_usb.img")
-	ap.add_argument("--fat-mb", type=int, default=144, help="FAT16 partition size in MiB (default 144 -> 148 MiB total)")
+	ap.add_argument("--fat-mb", type=int, help="FAT16 partition size in MiB (default 144, or 192 with BYOND)")
+	ap.add_argument("--byond506", type=Path, metavar="ZIP", help="Install and AOT-compile Windows 506.1251_byond.zip")
 	ap.add_argument("--ramdisk", action="store_true", help="Pack xp.img RAM disk instead of direct \\WINDOWS layout")
 	ap.add_argument("--zstd", action="store_true", help="Compress RAM disk image with zstd (::/xp.zst)")
 	ap.add_argument("--zstd-level", type=int, default=19, help="zstd compression level when --zstd is set (default 19)")
 	add_wowppc_options(ap)
+	ap.add_argument("--no-third-party", action="store_true", help="Skip bundled applications on new Windows trees")
 	args = ap.parse_args()
+	if args.byond506 and (args.ramdisk or args.no_wowppc):
+		ap.error("--byond506 is incompatible with --ramdisk and --no-wowppc")
+	if args.fat_mb is None:
+		args.fat_mb = 192 if args.byond506 else 144
 	build_usb_image(
 		args.output,
 		args.fat_mb,
 		use_ramdisk=args.ramdisk,
 		include_wowppc=not args.no_wowppc,
+		include_third_party=not args.no_third_party,
 		wowppc_dll=args.wowppc_dll,
 		syswow32_dir=args.syswow32_dir,
 		xp_x86_iso=args.xp_x86_iso,
+		byond_zip=args.byond506,
 		use_zstd=args.zstd,
 		zstd_level=args.zstd_level,
 	)
