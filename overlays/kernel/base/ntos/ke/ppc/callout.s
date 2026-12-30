@@ -41,6 +41,11 @@
 
         PROLOGUE_END(KiCallUserMode)
 
+        // PowerPC NT ABI makes CR2..CR4 callee-saved; Clang win32k keeps live
+        // booleans in CR2 across KeUserModeCallback, so preserve them here.
+        mfcr    r.5
+        stw     r.5, CuFrame+12(r.sp)
+
         lwz     r.6, KiPcr+PcCurrentThread(r.0) // get current thread address
         stw     r.4, CuR4(r.sp)                 // save output length address
         stw     r.3, CuR3(r.sp)                 // save output buffer address
@@ -195,6 +200,9 @@ SsFrameLength:
         ori     r.sp, r.8, 0                    // trim stack back to callback frame
 
         ENABLE_INTERRUPTS(r.5)
+
+        lwz     r.4, CuFrame+12(r.sp)           // restore caller's CR2..CR4
+        mtcrf   0x38, r.4
 
         NESTED_EXIT(NtCallbackReturn, CuFrameLength, 18, 18)
 
