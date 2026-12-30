@@ -22,12 +22,17 @@ target() {
     echo "${1##*/}"
 }
 
-# Compare the MBR XP extent and the four required APM entries. Allow extra
-# partitions after the slot, which change the entry counts and disk size.
+# Compare the required MBR partitions and APM entries, ignoring disk size
+# and APM entry counts so partitions after the 2 GiB slot can coexist.
 geometry() {
-    dd if="$1" bs=1 skip=454 count=8 2>/dev/null || return 1
-    for part in 1 2 3 4; do
-        dd if="$1" bs=1 skip=$((part * 512 + 8)) count=72 2>/dev/null || return 1
+    dd if="$1" bs=1 count=4 2>/dev/null || return 1
+    dd if="$1" bs=1 skip=510 count=2 2>/dev/null || return 1
+    dd if="$1" bs=1 skip=446 count="$2" 2>/dev/null || return 1
+    map_file=$1
+    shift 2
+    for part do
+        dd if="$map_file" bs=1 skip=$((part * 512)) count=2 2>/dev/null || return 1
+        dd if="$map_file" bs=1 skip=$((part * 512 + 8)) count=80 2>/dev/null || return 1
     done
 }
 
@@ -39,56 +44,99 @@ usb_boot() {
 }
 
 check_layout() {
-    dd if="$dev" of=/ram/current bs=512 count=5 2>/dev/null || return 1
-    geometry /ram/current >/ram/actual || return 1
-    geometry /ssd-map >/ram/expected || return 1
+    dd if="$dev" of=/ram/current bs=512 count=6 2>/dev/null || return 1
+    [ "$(stat -c %s /ram/current)" = 3072 ] || return 1
+    installed=none
+    for candidate in fat ntfs; do
+        if [ "$candidate" = fat ]; then
+            set -- 16 1 2 3 4
+        else
+            set -- 32 1 2 3 4 5
+        fi
+        geometry /ram/current "$@" >/ram/actual || return 1
+        geometry "/ssd-map-$candidate" "$@" >/ram/expected || return 1
+        if cmp -s /ram/actual /ram/expected; then
+            installed=$candidate
+            break
+        fi
+    done
 }
 
 plan() {
     check_layout || return 1
-    if [ "${delta:-no}" != yes ]; then
-        dd if=/ram/xp of=/ram/incoming bs=512 count=5 2>/dev/null || return 1
-    fi
     offset=0
-    update_recovery=no
+    delta=no
     set_startup=no
-    if cmp -s /ram/actual /ram/expected; then
-        if [ "${delta:-no}" != yes ] && cmp -s /ram/incoming /ssd-map; then
-            [ "$mib" = 16 ] || { echo 'Already installed. Omit --install-recovery.'; return 1; }
-            usb_boot || { echo 'Boot the new USB stick to update recovery.'; return 1; }
-            update_recovery=yes
-            set_startup=yes
-            echo 'Updating only SSD recovery and boot menu. Keeping XP and partition map.'
-            return 0
-        fi
-        [ "$mib" -le 2048 ] && [ "$sectors" -ge $((2064 * 2048)) ] || return 1
+    if [ "$installed" != none ]; then
+        [ "$sectors" -ge $((2064 * 2048)) ] || return 1
+        case "$mode" in
+            recovery)
+                echo 'Updating only SSD recovery and boot menu. Keeping XP and partition map.'
+                if usb_boot; then
+                    set_startup=yes
+                else
+                    echo 'Self-update from RAM. Keeping firmware settings. Do not interrupt power.'
+                fi
+                return 0 ;;
+            install)
+                echo 'Already installed. Omit --install-recovery.'
+                return 1 ;;
+            switch)
+                [ "$installed" != "$format" ] || { echo 'Layout already matches. Omit --switch-layout.'; return 1; }
+                # Map writes are only safe on an unmodified factory installation.
+                cmp -s /ram/current "/ssd-map-$installed" || {
+                    echo 'Custom partition map. Refusing to change the XP layout.'
+                    return 1
+                }
+                echo "Changing XP from $installed to $format. Replacing all XP files and the partition map."
+                echo 'Keeping SSD recovery and everything past 2064 MiB.' ;;
+            xp)
+                if [ "$installed" != "$format" ]; then
+                    echo "SSD is $installed, image is $format. Use --switch-layout to replace XP and change format."
+                    return 1
+                fi
+                delta=yes
+                echo "Replacing XP only ($format). Keeping SSD recovery and everything past 2064 MiB." ;;
+            *) return 1 ;;
+        esac
+        [ "$mib" -le 2048 ] || return 1
         offset=16
-        echo 'Replacing XP only. Keeping SSD recovery and everything past 2064 MiB.'
     else
-        [ "${delta:-no}" != yes ] || return 1
-        # Never silently fall back to a whole-disk flash from SSD recovery.
+        # Never fall back to a whole-disk flash from SSD recovery.
         usb_boot || { echo 'Unknown SSD layout. Boot the recovery USB stick for setup.'; return 1; }
-        if grep -q 'PowerXP-NetFlash-' /ram/current; then
+        if tr '\000' '\n' </ram/current | grep 'PowerXP-NetFlash-' >/dev/null; then
             echo 'Recovery map changed. Refusing to overwrite it.'
             return 1
         fi
-        if cmp -s /ram/incoming /ssd-map; then
-            [ "$sectors" -ge $((2064 * 2048)) ] || return 1
-            [ "$mib" -gt 16 ] || { echo 'No matching NetFlash installation.'; return 1; }
-            set_startup=yes
-            echo 'Installing SSD recovery and XP.'
-        else
-            [ "$mib" -le 2048 ] || return 1
-            echo 'Installing XP without SSD recovery.'
-        fi
+        case "$mode" in
+            install)
+                [ "$sectors" -ge $((2064 * 2048)) ] || return 1
+                set_startup=yes
+                echo "Installing SSD recovery and XP ($format)." ;;
+            xp)
+                [ "$mib" -le 2048 ] || return 1
+                echo "Installing XP without SSD recovery ($format)." ;;
+            *) echo 'No matching NetFlash installation.'; return 1 ;;
+        esac
         echo 'ALL PARTITIONS on this disk will be lost.'
     fi
+}
+
+# Publish the new map only after verifying the entire XP image. Sector 5
+# is explicitly cleared when converting back to the four-entry FAT map.
+switch_map() {
+    dd if="$dev" of=/ram/readback bs=512 count=6 2>/dev/null || return 1
+    cmp -s /ram/current /ram/readback || return 1
+    dd if="/ssd-map-$format" of="$dev" bs=512 count=6 conv=fsync,notrunc || return 1
+    blockdev --flushbufs "$dev" || return 1
+    dd if="$dev" of=/ram/readback bs=512 count=6 2>/dev/null || return 1
+    cmp -s "/ssd-map-$format" /ram/readback
 }
 
 fetch_chunk() {
     length=$((mib - done_mib))
     [ "$length" -le 128 ] || length=128
-    expected=$(sed -n "$((3 + done_mib / 128))p" /ram/manifest)
+    expected=$(sed -n "$((4 + done_mib / 128))p" /ram/manifest)
     case "$expected" in
         "zero "*)
             expected=${expected#zero }
@@ -103,25 +151,47 @@ fetch_chunk() {
     [ "$actual" = "$expected" ] || { echo 'Chunk checksum mismatch.'; return 1; }
 }
 
-# HFS starts at sector 64. Leave all map sectors and XP untouched, even
-# when additional partitions have been created since installation.
-replace_recovery() {
-    dd if=/ram/xp of="$dev" bs=32k skip=1 seek=1 count=511 conv=fsync,notrunc || return 1
-    blockdev --flushbufs "$dev" || return 1
-    dd if="$dev" of=/ram/readback bs=32k skip=1 count=511 || return 1
-    dd if=/ram/xp bs=32k skip=1 | cmp -s - /ram/readback
+# Linux and the initramfs are already in RAM. Only sectors 64..32767
+# belong to recovery, regardless of the installed Windows filesystem.
+read_recovery() {
+    dd if="$dev" of="$1" bs=32k skip=1 count=511 2>/dev/null &&
+        [ "$(stat -c %s "$1")" = "$((511 * 32768))" ]
 }
 
-# Inspect a read-only copy of the installed HFS volume. Never mount the SSD.
-menu_installed() {
-    rm -f /ram/xp
-    dd if="$dev" of=/ram/readback bs=32k skip=1 count=511 || return 1
+write_recovery() {
+    dd if="$1" of="$dev" bs=32k seek=1 count=511 conv=fsync,notrunc &&
+        blockdev --flushbufs "$dev" &&
+        read_recovery /ram/readback &&
+        cmp -s "$1" /ram/readback
+}
+
+replace_recovery() {
+    # Save the previous bytes before the first write. Rollback is possible
+    # after a failed transfer or readback as long as Linux remains running.
+    read_recovery /ram/previous || return 1
+    if cmp -s /ram/previous /ram/new; then
+        echo 'Recovery is already current. No disk write needed.'
+        return 0
+    fi
+    if write_recovery /ram/new; then
+        return 0
+    fi
+    echo 'Recovery update failed. Restoring the previous recovery volume...'
+    if write_recovery /ram/previous; then
+        return 3
+    fi
+    echo 'Recovery restore failed. Retry now or boot the recovery USB stick.'
+    return 2
+}
+
+# Inspect only a read-only loop device backed by a copy in tmpfs.
+valid_menu() {
     mkdir -p /menu || return 1
-    losetup /dev/loop0 /ram/readback || return 1
+    losetup /dev/loop0 "$1" || return 1
     ok=1
     if mount -r -t hfs /dev/loop0 /menu; then
         if [ -s /menu/xp.elf ] && [ -s /menu/stage2.elf ] &&
-           [ -s /menu/flash ] && [ -s /menu/linux ] &&
+           [ -s /menu/flash ] && [ "$(head -c 4 /menu/linux)" = NFXP ] &&
            grep -q '^<CHRP-BOOT>' /menu/xp-menu; then
             ok=0
         fi
@@ -132,7 +202,8 @@ menu_installed() {
 }
 
 configure_startup() {
-    if ! menu_installed; then
+    rm -f /ram/xp
+    if ! read_recovery /ram/readback || ! valid_menu /ram/readback; then
         echo 'Could not verify the SSD boot menu. Firmware settings unchanged.'
     # Core99 sync can report a flash failure only in the kernel log.
     elif boot-device && ! dmesg | grep -E 'nvram: (Error (writing|erasing) bank|.*flash .*failed)' >/dev/null; then
@@ -152,7 +223,7 @@ choose_server() {
         digest=${found#* }
         echo "Found $host"
         url=http://$host:8075
-        if wget -T 5 -q -O /ram/manifest "$url/manifest-v2" &&
+        if wget -T 5 -q -O /ram/manifest "$url/manifest-v3" &&
            received=$(nfhash b3 /ram/manifest) && [ "$received" = "$digest" ]; then
             return 0
         fi
@@ -162,7 +233,7 @@ choose_server() {
     read -r host || return 1
     case "$host" in ''|*[!0-9.]*) return 1 ;; esac
     url=http://$host:8075
-    wget -T 5 -q -O /ram/manifest "$url/manifest-v2"
+    wget -T 5 -q -O /ram/manifest "$url/manifest-v3"
 }
 
 confirm_write() {
@@ -171,12 +242,33 @@ confirm_write() {
     [ "$answer" = y ] || [ "$answer" = Y ]
 }
 
-flash() {
-    choose_server || return 1
-    mib=$(sed -n '1p' /ram/manifest)
+read_manifest() {
+    # v3 binds the requested operation and filesystem to the snapshot.
+    read -r mode format </ram/manifest || return 1
+    case "$mode $format" in
+        "xp fat"|"install fat"|"switch fat") minimum=4 ;;
+        "xp ntfs"|"install ntfs"|"switch ntfs") minimum=12 ;;
+        "recovery only") minimum=0 ;;
+        *) echo 'Unknown NetFlash operation or filesystem.'; return 1 ;;
+    esac
+    mib=$(sed -n '2p' /ram/manifest)
     case "$mib" in ''|0*|*[!0-9]*|?????*) return 1 ;; esac
-    [ "$mib" -gt 4 ] && [ "$mib" -le 2064 ] || return 1
-    hash=$(sed -n '2p' /ram/manifest)
+    case "$mode" in
+        recovery) [ "$mib" = 16 ] || return 1 ;;
+        install) [ "$mib" -gt "$((minimum + 16))" ] && [ "$mib" -le 2064 ] || return 1 ;;
+        *) [ "$mib" -gt "$minimum" ] && [ "$mib" -le 2048 ] || return 1 ;;
+    esac
+    hash=$(sed -n '3p' /ram/manifest)
+    [ "${#hash}" = 64 ] || return 1
+    case "$hash" in *[!0-9a-f]*) return 1 ;; esac
+    marker=$((4 + (mib + 127) / 128))
+    if [ "$mode" = xp ]; then
+        [ "$(sed -n "${marker}p" /ram/manifest)" = xp-blocks-v3 ] || return 1
+    fi
+}
+
+flash() {
+    choose_server && read_manifest || return 1
     echo "Image: $mib MiB   BLAKE3: $hash"
     done_mib=0
     disk=$(target) || { echo 'Expected exactly one writable internal ATA disk.'; return 1; }
@@ -184,15 +276,25 @@ flash() {
     sectors=$(cat "/sys/block/$disk/size") || return 1
     [ "$sectors" -ge "$((mib * 2048))" ] || return 1
     echo "Target: $dev  $(cat "/sys/block/$disk/device/model")  $((sectors / 2048)) MiB"
-    marker=$((3 + (mib + 127) / 128))
-    delta=no
-    check_layout || return 1
-    if cmp -s /ram/actual /ram/expected && [ "$(sed -n "${marker}p" /ram/manifest)" = xp-blocks-v2 ]; then
-        delta=yes
-    else
-        fetch_chunk || return 1
-    fi
     plan || return 1
+    if [ "$delta" = no ]; then
+        fetch_chunk || return 1
+        case "$mode" in
+            recovery|install)
+                template=$format
+                [ "$mode" != recovery ] || template=fat
+                dd if=/ram/xp of=/ram/incoming bs=512 count=6 2>/dev/null || return 1
+                cmp -s /ram/incoming "/ssd-map-$template" || return 1 ;;
+        esac
+        if [ "$mode" = recovery ]; then
+            [ "$hash" = "$actual" ] || return 1
+            dd if=/ram/xp of=/ram/new bs=32k skip=1 count=511 2>/dev/null || return 1
+            if [ "$(stat -c %s /ram/new)" != "$((511 * 32768))" ] || ! valid_menu /ram/new; then
+                echo 'Invalid recovery volume or missing menu files.'
+                return 1
+            fi
+        fi
+    fi
     if [ "$delta" = yes ]; then
         changed=0
         scan_blocks || return 1
@@ -209,11 +311,12 @@ flash() {
     echo "Server: $host   Image: $mib MiB"
     confirm_write || return 1
     [ "$(target)" = "$disk" ] || return 1
+    dd if="$dev" bs=512 count=6 2>/dev/null | cmp -s - /ram/current || return 1
     echo 'Writing... Do not power off.'
     if [ "$delta" = yes ]; then
         write_changes || return 2
-    elif [ "$update_recovery" = yes ]; then
-        replace_recovery || return 2
+    elif [ "$mode" = recovery ]; then
+        replace_recovery || return "$?"
     else
         while :; do
             dd if=/ram/xp of="$dev" bs=1M seek="$((offset + done_mib))" conv=fsync,notrunc || return 2
@@ -225,6 +328,10 @@ flash() {
         blockdev --flushbufs "$dev" || return 2
         check=$(nfhash b3 "$dev" "$offset" "$mib") || return 2
         [ "$check" = "$hash" ] || return 2
+        if [ "$mode" = switch ]; then
+            echo 'XP verified. Updating the SSD partition map...'
+            switch_map || return 2
+        fi
     fi
     echo 'Verified disk contents.'
     if [ "$set_startup" = yes ]; then
@@ -235,7 +342,7 @@ flash() {
     reboot -f
 }
 
-echo 'PowerXP Ethernet recovery'
+echo 'PowerXP Ethernet recovery v3'
 mount -t tmpfs -o size=144m tmpfs /ram || exec sh
 ifconfig eth0 up
 while ! udhcpc -i eth0 -s /dhcp -n -q -t 6; do
@@ -253,8 +360,9 @@ while :; do
     case $? in
         1) echo 'Cancelled or failed before writing. Disk unchanged.' ;;
         2) echo 'WRITE OR READBACK FAILED. Disk may be incomplete. Retry before rebooting.' ;;
+        3) echo 'Update failed. Previous recovery volume restored and verified.' ;;
     esac
-    rm -f /ram/xp /ram/readback
+    rm -f /ram/xp /ram/readback /ram/new /ram/previous
     printf 'Press Enter to retry or R then Enter to reboot: '
     read -r retry || { sleep 5; continue; }
     case "$retry" in r|R) reboot -f ;; esac

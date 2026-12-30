@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from layout import MARKER
+from layout import STICK_MARKER
 
 
 def linux_payload(kernel):
@@ -32,7 +32,7 @@ def build(kernel, output, menu, mac, loader):
             f.truncate(sectors * 512)
             f.write(struct.pack(">2sHI", b"ER", 512, sectors))
             entries = [(1, 63, b"Apple", b"Apple_partition_map", 3),
-                       (64, sectors - 64, MARKER, b"Apple_HFS", 0x33)]
+                       (64, sectors - 64, STICK_MARKER, b"Apple_HFS", 0x33)]
             for i, (start, length, name, kind, flags) in enumerate(entries, 1):
                 f.seek(i * 512)
                 f.write(struct.pack(">2s2xIII32s32sIII", b"PM", len(entries),

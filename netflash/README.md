@@ -1,50 +1,79 @@
 # PowerXP Ethernet recovery for the iMac G3
 
-The SSD menu starts Windows XP after five seconds. Press **1** for XP immediately or **2** for Ethernet Recovery. Both launchers live on the recovery volume, so the menu survives XP updates.
+The SSD menu boots XP after five seconds. Press **1** for XP or **2** for Ethernet Recovery. NetFlash v3 supports FAT16 and NTFS Windows images. Ethernet Recovery runs from RAM and can update itself without a USB stick.
 
-**Initial installation replaces the whole SSD partition map. Back up all existing partitions first.** Use a wired LAN with DHCP, a G3 with 1 GiB RAM and one internal ATA disk of at least 2064 MiB. The host needs Python 3, mtools, zstd and the packages in `netflash/requirements.txt`. The server offers the build to anyone who can reach TCP 8075 over plain HTTP. Use a trusted LAN. The G3 displays the Ethernet speed and duplex reported by Linux after DHCP. The G3 broadcasts a discovery request on UDP 8075 after DHCP. If exactly one server replies, the G3 checks that the HTTP manifest matches the advertised digest. If discovery fails or finds multiple builds, enter the server IPv4 address manually. Allow TCP and UDP 8075 on the host LAN interface. Discovery and checksums do not authenticate the host.
+## Host setup
 
-From the PowerXP root, install the Python packages locally once.
+Use a wired LAN with DHCP, a G3 with 1 GiB RAM and one internal ATA disk of at least 2064 MiB. Install Python 3, mtools and zstd on the host. Serving NTFS also requires `ntfscat` from ntfs-3g and temporary space for a copy of the Windows partition. Run commands from the PowerXP root and substitute the host LAN address for `10.0.0.5`.
 
 ```sh
 uv pip install --python "$(command -v python3)" --target out/netflash/python -r netflash/requirements.txt
 ```
 
-The server provides both manifest versions. An earlier NetFlash stick can install the new SSD recovery using its existing SHA-256 protocol. After the upgrade, use the current server for BLAKE3 discovery and transfers.
+The server takes one snapshot at startup. Stop it with Ctrl+C before changing images or operations. Use a trusted LAN. The server offers the build over plain HTTP to anyone who can reach TCP 8075. Allow UDP 8075 for discovery. The G3 displays link speed and duplex, discovers the server, and checks the HTTP manifest against the advertised BLAKE3 digest. Enter the IPv4 address manually if discovery fails or finds multiple builds. Discovery and checksums do not authenticate the host.
 
-New clients ask for **Y** followed by Enter after displaying the server, target disk and operation. Enter alone cancels. An older USB stick still needs the IP and the server's legacy `ERASE` command once. When it installs this new recovery image, future SSD boots use automatic discovery.
+For every write, compare the displayed server, operation, disk model, capacity and digest with the host. Press **Y** and Enter to proceed. Enter alone cancels. Leave the server running until **Verified disk contents** appears. Do not interrupt power during a write.
 
-## Update the menu on an existing 2 GiB NetFlash SSD
+## Update the installed recovery
 
-If Ethernet Recovery turns orange then white after menu startup, use the USB procedure below to replace the SSD menu. The updated menu explicitly selects the firmware screen console before launching Linux. Direct `boot hd:4,\flash` bypasses the menu for diagnosis. Only a USB boot can install the recovery update. If the installed client keeps downloading the same update on a blank screen, it may be rejecting the self-update and retrying. Do not confirm a write blind.
+```sh
+python3 netflash/serve.py 10.0.0.5 --update-recovery
+```
 
-Write the new USB stick as in step 1 below. Run `python3 netflash/serve.py 10.0.0.5 --update-recovery` on the host. Boot `usb0/disk@1:2,\flash` from Open Firmware and check the detected server. Confirm that the G3 says **Updating only SSD recovery and boot menu** before pressing **Y** and Enter. This operation requires the new USB stick and a matching installed layout. It writes and checks only HFS sectors 64–32767. Keep the stick in case you need to retry after an interruption.
+Choose **2** on the SSD menu or run `boot hd:4,\flash` in Open Firmware. Check for **Updating only SSD recovery and boot menu**. The update leaves XP, the partition map and firmware settings unchanged. Reboot after verification to run the new client.
 
-After verification the installer sets the PowerXP menu as the startup device. Note the previous settings shown on screen, remove the stick and reboot. Skip the fresh installation procedure.
+This operation replaces only the HFS recovery volume at sectors 64–32767. The client checks the downloaded menu and launchers on a read-only RAM copy, saves the previous HFS bytes in RAM, writes the new volume, flushes the disk and compares every byte. It attempts to restore and verify the previous volume on write or readback failure. A power cut loses the RAM copy. Keep a [recovery stick](#prepare-a-usb-stick) available. If the screen is blank, try the direct Open Firmware command and never confirm a write blind.
+
+## Switch Windows to NTFS
+
+**Switching replaces the entire Windows installation, including local files and registry changes.** Back up anything you want to keep. The client installs a fresh image.
+
+Build the [split USB image](../README.md#ntfs-and-mount-manager) using the current loader and storage drivers, then serve it.
+
+```sh
+python3 -P qemu_boot/build_usb.py --ntfs out/xp_usb_ntfs.img
+python3 netflash/serve.py 10.0.0.5 --ntfs --switch-layout
+```
+
+On the G3, boot Ethernet Recovery v3. Check for **Changing XP from fat to ntfs**. The client requires the original NetFlash partition map, refuses custom maps, and keeps recovery and everything past 2064 MiB. It writes and verifies the complete XP image before changing and verifying the first six sectors. If the XP transfer fails, the old map remains and you can retry from recovery. If the map write is interrupted, boot the recovery stick for diagnosis. To switch back to FAT16, serve a FAT image with `--switch-layout` alone.
+
+## Routine XP updates
+
+| Installed layout | Server command |
+| --- | --- |
+| NTFS | `python3 netflash/serve.py 10.0.0.5 --ntfs` |
+| FAT16 | `python3 netflash/serve.py 10.0.0.5` |
+
+Choose **2** at startup and check for **Replacing XP only**. The client rejects an image with the wrong filesystem. The server selects `out/xp_usb_ntfs.img` with `--ntfs` and `out/xp_usb.img` by default. A second positional argument selects a custom hybrid image from `build_usb.py`. The server detects its layout and checks the partition maps and boot files. With an explicit image, `--ntfs` additionally requires NTFS.
+
+Each update replaces local changes within the image. The PowerPC 750 reads the XP area sequentially through a 64 KiB buffer, computing xxHash32 (seed 0) per 4 MiB block. The client requests changed data blocks, recreates zero blocks locally, and checks BLAKE3 before writing and after flushing and reading back each changed block. Skipped blocks rely on a 32-bit comparison and a collision can leave a change undetected. A no-change result does not verify the entire image with BLAKE3.
+
+## Prepare a USB stick
+
+Use the 16 MiB `out/netflash.img` from `netflash/build.sh`. Check the USB device model, unmount its partitions and substitute the whole stick for `/dev/sdX`. **This erases the selected stick.**
+
+```sh
+lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
+sudo dd if=out/netflash.img of=/dev/sdX bs=4M conv=fsync status=progress
+```
+
+Hold Cmd+Option+O+F at power-on and enter `boot usb0/disk@1:2,\flash`. Use `dev / ls` to find the stick if its path differs.
 
 ## Fresh installation
 
-1. Use the new 16 MiB `out/netflash.img`. Rewrite any earlier stick to include automatic startup configuration. The installer runs from the stick even if the host has a newer build. Check the USB device model, unmount its partitions and substitute the whole stick for `/dev/sdX`. This erases the stick.
+**Initial installation replaces the whole SSD partition map. Back up all existing partitions first.** Prepare the USB stick and start the server. For a new NTFS installation run the following command. Omit `--ntfs` for FAT16.
 
-   ```sh
-   lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-   sudo dd if=out/netflash.img of=/dev/sdX bs=4M conv=fsync status=progress
-   ```
+```sh
+python3 netflash/serve.py 10.0.0.5 --ntfs --install-recovery
+```
 
-2. From the PowerXP root, start the server with your host's Ethernet IPv4 address.
-
-   ```sh
-   python3 netflash/serve.py 10.0.0.5 --install-recovery
-   ```
-
-3. Hold Cmd+Option+O+F at power-on and enter `boot usb0/disk@1:2,\flash`. Use `dev / ls` to find the stick if its path differs. Check the detected server IP. Check that the screen says **Installing SSD recovery and XP**. Omitting the flag on a fresh disk installs XP alone.
-4. Check the disk model, capacity and the matching host checksum (BLAKE3 or legacy SHA-256). Press **Y** and Enter to write, or Enter alone to cancel. Keep the server running until **Verified**. Wait for the startup result, note any previous firmware settings shown and stop the host with Ctrl+C. Press Enter to reboot and remove the stick. Keep it for recovery.
+Boot the stick and check for **Installing SSD recovery and XP**. Omitting `--install-recovery` on a fresh disk installs XP alone. The client transfers up to 128 MiB per chunk and verifies the written range. Note the startup result, stop the server after verification, and remove the stick on reboot.
 
 ## Automatic startup and manual fallback
 
-After `--install-recovery` or `--update-recovery` passes disk readback, NetFlash checks the menu and launchers on a read-only copy of the installed HFS volume. It sets `boot-device` to `hd:4,\xp-menu` and `auto-boot?` to `true` through Linux's PowerMac NVRAM driver. XP-only writes leave firmware settings unchanged. The driver can return cached data after syncing, so check that the menu appears on the first hardware reboot.
+After a USB-based recovery installation or update, NetFlash checks the installed menu and launchers and sets `boot-device` to `hd:4,\xp-menu` and `auto-boot?` to `true` through Linux's PowerMac NVRAM driver. The driver can return cached data after syncing, so check that the menu appears on reboot. SSD self-updates and XP writes leave these settings alone.
 
-If automatic setup fails, the verified disk installation remains usable. Hold Cmd+Option+O+F on reboot and test `boot hd:4,\xp-menu`. Press **O** to return to the prompt. If the menu worked, record the existing `printenv boot-device` and `printenv auto-boot?` values and run the following commands.
+If automatic setup fails, test `boot hd:4,\xp-menu` in Open Firmware. Press **O** to return to the prompt. If the menu worked, record the existing `printenv boot-device` and `printenv auto-boot?` values and run the following commands.
 
 ```forth
 setenv boot-device hd:4,\xp-menu
@@ -52,36 +81,26 @@ setenv auto-boot? true
 reset-all
 ```
 
-To bypass the menu, use `boot hd:4,\flash` for recovery or `boot hd:2,\System\BootX` for the original ARC menu. To undo the startup change, restore the saved settings with `setenv`.
-
-## Subsequent builds
-
-From the PowerXP root, run `python3 netflash/serve.py 10.0.0.5`. The server takes a snapshot of the current `out/xp_usb.img` on startup. Restart after rebuilding. An optional second positional argument selects another hybrid image produced by `qemu_boot/build_usb.py`.
-
-Press **2** at startup and check the detected host address. Confirm **Replacing XP only** and follow step 4 above. Reboot and let the menu start XP. The dedicated `xp.elf` hands off to the XP loader without the ARC selection step. If ARC appears, check the XP installation.
-
-### Changed blocks
-
-For ordinary XP updates, one PowerPC 750 process reads the live XP area sequentially through a 64 KiB buffer. It computes xxHash32 (seed 0) per 4 MiB block and reports elapsed scan time and throughput. Only changed blocks are requested. Zero blocks are recreated locally. The client checks BLAKE3 before writing and again after flushing the cache and reading back each changed block.
-
-Skipped blocks rely on a 32-bit comparison. A collision can leave a changed block undetected. A no-change report is not a full BLAKE3 verification. Updates overwrite local changes to the registry, user data and other files in the image. Back up anything you want to keep.
-
-To upgrade the installed client, run the recovery-only update from the USB stick. Then start the current server without either recovery flag.
-
-Initial installations and recovery updates use 128 MiB chunks with full readback of the written range. A failure after confirmation can leave XP incomplete. Restart recovery and repeat the transfer. Keep the USB stick available in case a recovery update is interrupted.
+For direct boot, use `boot hd:4,\xp.elf` for XP, `boot hd:4,\flash` for Ethernet Recovery, or `boot hd:2,\System\BootX` for ARC. Restore the saved settings to undo automatic startup.
 
 ## Disk layout
 
-| SSD range | Purpose |
-| --- | --- |
-| First 16 MiB | Hybrid APM/MBR map, OFScript menu, ARC launchers and HFS recovery at OF partition 4 |
-| 16–2064 MiB | Up to 2 GiB per XP image, with HFS ARC at OF partition 2 and FAT16 at OF partition 3 / MBR partition 1 |
-| From 2064 MiB (LBA 4227072) | Unallocated, untouched by XP updates |
+| SSD range | FAT16 layout | NTFS layout |
+| --- | --- | --- |
+| First 16 MiB | Map and HFS recovery at OF partition 4 | Same |
+| 16–20 MiB | Inner image map and ARC HFS at OF partition 2 | Same |
+| 20–28 MiB | Start of FAT16 Windows at OF partition 3 / MBR 1 | FAT16 loader at OF partition 3 / MBR 1 |
+| 28–2064 MiB | Remainder of FAT16 area | NTFS Windows at OF partition 5 / MBR 2 |
+| From 2064 MiB (LBA 4227072) | Outside the reserved area | Same |
 
-The XP filesystem keeps the size in the build. Smaller images leave old data beyond their end. The outer map describes the reserved area. No data partition is created or grown. Preserve the first four APM entries and first MBR partition if adding partitions. Keep all additional partitions outside the reserved area. Do not write a plain XP image directly to sector zero after installation.
+The XP slot holds a hybrid USB image of at most 2048 MiB. The NTFS layout leaves up to 2036 MiB for Windows. The loader reads `\xp\ntfs.p2` from FAT and boots partition 2 directly. The outer map describes the reserved area. Filesystems keep their original sizes and smaller builds leave old data beyond their end. If adding partitions, leave the required map entries intact and place additional partitions outside the reserved area. Ordinary updates preserve those partitions. Layout switches require the unmodified factory map. Never write a plain XP image to sector zero over a recovery installation.
 
 ## Rebuilding
 
 Run `netflash/build.sh` to rebuild the stick. It uses Linux at `~/Code/sources/unix/linux` (tested at `07aa4b02beee`), Clang/LLVM, kernel build dependencies, devkitPPC, Ninja, Cargo, Zig, Bash, curl, ar, tar, xz, gzip, cpio, Python 3 and hfsutils. It downloads checksum-pinned Debian Ports powerpc busybox-static and the zstd 1.5.7 and blake3 1.8.5 source archives. The PowerPC helper uses the bundled xxHash header and upstream portable BLAKE3 C code built with `-mcpu=750 -O3 -flto`. The host-side tests use a C compiler with xxHash and BLAKE3 development headers and libblake3. The maciNTosh checkout needs a configured build.ninja. Override `MACINTOSH` (default `~/Code/random-bs/maciNTosh`), `LINUX`, `CROSS` (devkitPPC prefix), `WORK` (absolute build directory) or `JOBS` as needed.
 
-Testing uses QEMU Mac99 with a 750 CPU and 1 GiB RAM. Physical G3 USB boot, Ethernet and SSD writes remain untested.
+## Testing
+
+A physical iMac G3 completed the NetFlash switch from FAT16 to NTFS, booted Windows XP from the SSD and reported NTFS on `C:`.
+
+QEMU Mac99 tests use a 750 CPU and 1 GiB RAM. OpenBIOS cannot enumerate the physical USB path in this setup, so the test boots the stick through a read-only emulated CD-ROM with a USB alias. The installed launchers work directly. OpenBIOS lacks Apple firmware words used by the graphical menu and could not set the PowerMac startup variables.

@@ -44,7 +44,10 @@ echo "0aa83c34e62843d924f905e0f5c866eb1dd6545fc4d719e803d9ba6030371fce  $archive
 tar xzf "$archive"
 b3=blake3-1.8.5/c
 zig cc -target powerpc-linux-musleabihf -mcpu=750 -static -O3 -flto -s -Wall -Wextra     -I"$b3" -Izstd-1.5.7/lib/common "$here/nfhash.c"     "$b3"/{blake3,blake3_dispatch,blake3_portable}.c -o "$stage/bin/nfhash"
-python3 "$here/layout.py" "$stage/ssd-map"
+python3 "$here/layout.py" "$stage/ssd-map-fat"
+# The NTFS layout has one more APM entry. Include the empty sector on FAT.
+truncate -s 3072 "$stage/ssd-map-fat"
+python3 "$here/layout.py" "$stage/ssd-map-ntfs" --ntfs
 install -m755 "$here"/{init,dhcp,delta} "$stage"
 mkdir -p kernel/arch/powerpc/boot
 (cd "$stage"; find . | cpio -o -H newc | gzip -1) >kernel/arch/powerpc/boot/ramdisk.image.gz

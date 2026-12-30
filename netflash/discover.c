@@ -14,8 +14,8 @@ static long long millis(void) {
 }
 
 int main(void) {
-    static const char query[] = "PowerXP NetFlash/2?";
-    static const char prefix[] = "PowerXP NetFlash/2 ";
+    static const char query[] = "PowerXP NetFlash/3?";
+    static const char prefix[] = "PowerXP NetFlash/3 ";
     struct sockaddr_in dest = {
         .sin_family = AF_INET,
         .sin_port = htons(8075),
