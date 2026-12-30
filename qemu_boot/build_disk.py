@@ -279,7 +279,7 @@ def populate_windows_tree(
 
 	# Boot / system drivers
 	if include_drivers:
-		drv_list = ["ramdisk.sys", "macide.sys", "fastfat.sys"]
+		drv_list = ["ramdisk.sys", "macide.sys", "fastfat.sys", "null.sys", "npfs.sys"]
 		if profile == "gui":
 			drv_list.extend([
 				"r128mp.sys", "macfb.sys", "wmilib.sys", "macusb.sys", "mouclass.sys", "kbdclass.sys", "macsnd.sys",
@@ -833,6 +833,10 @@ def build_disk(
 		boot_drivers.append(("macide", "Primary Disk", "system32\\drivers\\macide.sys", 1))
 	if (OUT_DIR / "fastfat.sys").exists():
 		boot_drivers.append(("Fastfat", "Boot File System", "system32\\drivers\\fastfat.sys", 2))
+	if (OUT_DIR / "null.sys").exists():
+		boot_drivers.append(("Null", "Base", "system32\\drivers\\null.sys", 1))
+	if (OUT_DIR / "npfs.sys").exists():
+		boot_drivers.append(("Npfs", "File System", "system32\\drivers\\npfs.sys", 2))
 	if profile == "gui":
 		if (OUT_DIR / "macusb.sys").exists():
 			boot_drivers.append(("macusb", "Keyboard Port", "system32\\drivers\\macusb.sys", 1))

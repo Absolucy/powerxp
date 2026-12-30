@@ -20,8 +20,9 @@
 *.iso
 *.d
 
-# Generated symlink-only staging directory
+# Generated symlink-only staging directories
 /drivers/inc/fastfat/
+/drivers/inc/npfs/
 
 # Component staging directories and dependency stamps
 **/overlay.layers

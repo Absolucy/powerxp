@@ -1774,6 +1774,11 @@ def make_xp_system_hive(
 			}
 		elif svc_name.lower() == "macsnd":
 			entry["ErrorControl"] = (REG_DWORD, struct.pack("<I", 0))  # Ignore on machines without AWACS/Screamer
+		elif svc_name.lower() == "null":
+			entry["Start"] = (REG_DWORD, struct.pack("<I", 1))  # SERVICE_SYSTEM_START
+			entry["Tag"] = (REG_DWORD, struct.pack("<I", 1))
+		elif svc_name.lower() == "npfs":
+			entry["Start"] = (REG_DWORD, struct.pack("<I", 1))  # SERVICE_SYSTEM_START
 		elif svc_name.lower() == "ndis":
 			entry["Start"] = (REG_DWORD, struct.pack("<I", 0))  # SERVICE_BOOT_START (must init before system-start miniports)
 		elif svc_name.lower() == "gmacdrv":

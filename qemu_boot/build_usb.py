@@ -59,6 +59,10 @@ def build_gui_hives(hive_dir: Path) -> None:
 		boot_drivers.append(("macide", "Primary Disk", "system32\\drivers\\macide.sys", 1))
 	if (OUT_DIR / "fastfat.sys").exists():
 		boot_drivers.append(("Fastfat", "Boot File System", "system32\\drivers\\fastfat.sys", 2))
+	if (OUT_DIR / "null.sys").exists():
+		boot_drivers.append(("Null", "Base", "system32\\drivers\\null.sys", 1))
+	if (OUT_DIR / "npfs.sys").exists():
+		boot_drivers.append(("Npfs", "File System", "system32\\drivers\\npfs.sys", 2))
 	if (OUT_DIR / "macusb.sys").exists():
 		boot_drivers.append(("macusb", "Keyboard Port", "system32\\drivers\\macusb.sys", 1))
 	if (OUT_DIR / "mouclass.sys").exists():

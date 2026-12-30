@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Windows XP SP1 PowerPC boot/system drivers (ramdisk, fastfat, wmilib, kbdclass, mouclass, macusb, macide)."""
+"""Build Windows XP SP1 PowerPC boot/system drivers (ramdisk, fastfat, npfs, null, wmilib, kbdclass, mouclass, macusb, macide, macsnd)."""
 
 from __future__ import annotations
 
@@ -133,6 +133,42 @@ FASTFAT_HEADER_ALIASES = {
 	"FatData.h": "fatdata.h",
 }
 
+NPFS_SOURCES = [
+	"aliassup.c",
+	"cleanup.c",
+	"close.c",
+	"create.c",
+	"createnp.c",
+	"datasup.c",
+	"dir.c",
+	"dumpsup.c",
+	"eventsup.c",
+	"fileinfo.c",
+	"filobsup.c",
+	"flushbuf.c",
+	"fsctrl.c",
+	"npdata.c",
+	"npinit.c",
+	"prefxsup.c",
+	"read.c",
+	"readsup.c",
+	"secursup.c",
+	"seinfo.c",
+	"statesup.c",
+	"strucsup.c",
+	"volinfo.c",
+	"waitsup.c",
+	"write.c",
+	"writesup.c",
+]
+
+NPFS_HEADER_ALIASES = {
+	"NpProcs.h": "npprocs.h",
+	"NodeType.h": "nodetype.h",
+	"NpStruc.h": "npstruc.h",
+	"NpData.h": "npdata.h",
+}
+
 MACUSB_SOURCES = [
 	"entry.c",
 	"ohci.c",
@@ -157,11 +193,29 @@ def prepare_overlays() -> Path:
 	tree = stage_component(HARNESS_DIR, XP_ROOT, "drivers")
 	(DRV_INC / "fastfat").mkdir(parents=True, exist_ok=True)
 
-	# Case-sensitive header aliases for fastfat without touching out/src.
+	# Case-sensitive header aliases for fastfat and npfs without touching out/src.
 	fat_src_dir = SRC_DIR / "base/fs/fastfat"
 	for alias, target in FASTFAT_HEADER_ALIASES.items():
 		link = DRV_INC / "fastfat" / alias
 		want = fat_src_dir / target
+		if link.is_symlink():
+			if link.resolve() == want.resolve():
+				continue
+			link.unlink()
+		elif link.exists():
+			link.unlink()
+		link.symlink_to(want)
+
+	(DRV_INC / "npfs").mkdir(parents=True, exist_ok=True)
+	npfs_src_dir = XP_ROOT / "base/fs/npfs"
+	npfs_links = {
+		**{alias: npfs_src_dir / target for alias, target in NPFS_HEADER_ALIASES.items()},
+		"Ntos.h": SRC_DIR / "base/ntos/inc/ntos.h",
+		"FsRtl.h": SRC_DIR / "base/ntos/inc/fsrtl.h",
+		"String.h": SRC_DIR / "public/sdk/inc/crt/string.h",
+	}
+	for alias, want in npfs_links.items():
+		link = DRV_INC / "npfs" / alias
 		if link.is_symlink():
 			if link.resolve() == want.resolve():
 				continue
@@ -372,7 +426,7 @@ def build_one(
 
 
 def main() -> int:
-	all_targets = ["ramdisk", "fastfat", "wmilib", "kbdclass", "mouclass", "macusb", "macide", "macsnd"]
+	all_targets = ["ramdisk", "fastfat", "npfs", "null", "wmilib", "kbdclass", "mouclass", "macusb", "macide", "macsnd"]
 	parser = argparse.ArgumentParser(description="Build XP SP1 PPC boot/system drivers")
 	parser.add_argument("--force", action="store_true", help="Recompile all objects")
 	parser.add_argument("targets", nargs="*", choices=all_targets, help="Drivers to build (default: all)")
@@ -407,6 +461,17 @@ def main() -> int:
 		]
 		fat_flags = ["-D_NTDRIVER_"] + driver_include_flags([DRV_INC / "fastfat", fat_dir])
 		built.append(build_one("fastfat", fat_srcs, fat_dir / "fastfat.rc", fat_flags, [fat_dir], intrin_obj, args.force))
+
+	if "npfs" in targets:
+		npfs_dir = XP_ROOT / "base/fs/npfs"
+		npfs_srcs = [npfs_dir / f for f in NPFS_SOURCES]
+		npfs_flags = ["-D_NTDRIVER_"] + driver_include_flags([DRV_INC / "npfs", npfs_dir, SRC_DIR / "base/ntos/inc"])
+		built.append(build_one("npfs", npfs_srcs, npfs_dir / "npfs.rc", npfs_flags, [npfs_dir], intrin_obj, args.force))
+
+	if "null" in targets:
+		null_dir = XP_ROOT / "drivers/filters/null"
+		null_flags = ["-D_NTDRIVER_"] + driver_include_flags([null_dir])
+		built.append(build_one("null", [null_dir / "nls.c"], null_dir / "null.rc", null_flags, [null_dir], intrin_obj, args.force))
 
 	if "wmilib" in targets or (("kbdclass" in targets or "mouclass" in targets) and not (LIB_DIR / "wmilib.lib").exists()):
 		wmi_dir = XP_ROOT / "drivers/wmilib"
