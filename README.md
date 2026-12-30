@@ -21,7 +21,7 @@ PowerXP boots directly from a hybrid APM+MBR USB stick image (`out/xp_usb.img`, 
 - **Boot and Kernel:** `osloader.exe`, `ntkrnlmp.exe`, `hal.dll` (Mac99 Uni-North + MPIC), `bootvid.dll`, `kdcom.dll`, `libcntpr.lib`
 - **Storage, Filesystem, Input, and Video Drivers:** `fastfat.sys`, `npfs.sys` (named pipes), `null.sys`, `ramdisk.sys`, `wmilib.sys`, `kbdclass.sys`, `mouclass.sys`, `macusb.sys` (OHCI USB keyboard, mouse, hub, and mass storage), `macide.sys`, `macfb.sys` / `framebuf.dll`, `r128mp.sys` / `r128disp.dll`
 - **Win32 Subsystem and Core DLLs:** `ntdll.dll`, `smss.exe`, `csrsrv.dll`, `csrss.exe`, `basesrv.dll`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll`, `advapi32.dll`, `msvcrt.dll`, `rpcrt4.dll`, `ole32.dll`, `oleaut32.dll` (full Wine/ReactOS OLE Automation + `ITypeLib`/`ITypeInfo` + PowerPC `DispCallFunc` + `stdole2.tlb`), `sxs.dll`, `msimg32.dll`, `winmm.dll`, `macsnd.dll`, `usp10.dll` (Uniscribe), `riched20.dll` (RichEdit 3.0) + `riched32.dll`, `gdiplus.dll` (GDI+ 1.0 + WinSxS `Microsoft.Windows.GdiPlus` 1.0.10.0)
-- **WOWPPC.** The optional maciNTosh runtime runs 32-bit x86 applications with retail XP SP1 DLLs in `C:\WINDOWS\SysWOW32`. Tested in QEMU with x86 Notepad, locale queries, threads, Winsock UDP loopback and BYOND 334 single-player movement.
+- **WOWPPC.** The optional maciNTosh runtime runs 32-bit x86 applications with retail XP SP1 DLLs in `C:\WINDOWS\SysWOW32`. It links precompiled PowerPC blocks from `wx86-aot --wowppc` sidecars to JIT code at runtime. Tested in QEMU with x86 Notepad, locale queries, threads, Winsock UDP loopback and BYOND 334 single-player movement.
 - **Services and local security.** Native PowerPC `services.exe` runs the XP Service Control Manager (SCM). Winlogon starts `lsass.exe`, which connects to the kernel security reference monitor and hosts `SamSs`. The XP `sc.exe` utility can query, configure, start and stop local services. Tested in QEMU on G4 and G3 (750).
 - **Internet Explorer 6, Scripting, and XML:** `iexplore.exe`, `mshtml.dll`, `mshtmled.dll`, `msls31.dll`, `mlang.dll`, `wininet.dll`, `urlmon.dll`, `version.dll`, `schannel.dll` (TLS 1.2/1.3 via mbedTLS), `wintrust.dll`, `imgutil.dll`, `pngfilt.dll`, `inetcpl.cpl` + `inetcplc.dll`, `jscript.dll`, `vbscript.dll`, `msxml3.dll` (full DOM, XPath, XSLPattern, XSLT via static `libxml2` + `libxslt`, SAX2, MXWriter, XSD schema cache, and `XMLHTTP`)
 - **Shell, Theming, and Common Controls:** `winlogon.exe` (with built-in theme service), `uxtheme.dll`, `luna.msstyles`, `Bliss.bmp`, `comctl32.dll` (v5.82 and WinSxS v6.0), `comdlg32.dll`, `shlwapi.dll`, `shell32.dll` (48x48 XP Luna drive and folder icons), `shdocvw.dll` / `shdoclc.dll`, `browseui.dll` / `browselc.dll`, `shimgvw.dll` (Windows Picture and Fax Viewer), `explorer.exe`
@@ -244,6 +244,21 @@ python3 -P qemu_boot/build_usb.py
 # Or build the IDE disk image for QEMU (out/xp_disk.img)
 python3 -P qemu_boot/build_disk.py --profile gui out/xp_disk.img
 ```
+
+#### Optional WOWPPC translations
+
+Use the maciNTosh compiler to translate selected x86 files ahead of time. This example starts with the XP SP1 files extracted by an earlier image build. The explicit `--syswow32-dir` option stages sidecars alongside the original files. The default CD cache only supplies the 45 stock files.
+
+```bash
+make -C "$MACINTOSH_DIR/wx86cpu" wowppc.dll
+cargo build --manifest-path "$MACINTOSH_DIR/wx86cpu/Cargo.toml" --release --bin wx86-aot
+guest=$(mktemp -d)
+cp -a out/syswow32/. "$guest/"
+"$MACINTOSH_DIR/wx86cpu/target/release/wx86-aot" --wowppc --mcpu 750 "$guest/notepad.exe"
+python3 -P qemu_boot/build_disk.py --profile gui --syswow32-dir "$guest" --wowppc-dll "$MACINTOSH_DIR/wx86cpu/wowppc.dll" out/xp-aot.img
+```
+
+The USB builder accepts the same two WOWPPC options. For an existing installation, update native `system32\wowppc.dll` and place each trusted `<filename>.aot.dll` next to the matching x86 EXE or DLL. PowerXP uses the JIT and interpreter if the translation is missing or does not match. The compiler defaults to NT 4.0, so include `--wowppc` for every XP translation. Rebuild older XP sidecars to use the shared code cache. The new runtime still accepts the earlier LLVM function format.
 
 ## Booting and Testing
 
