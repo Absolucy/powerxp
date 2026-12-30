@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Windows XP SP1 PowerPC boot/system drivers (ramdisk, fastfat, npfs, null, wmilib, kbdclass, mouclass, macusb, macide, macsnd)."""
+"""Build Windows XP SP1 PowerPC boot/system drivers (ramdisk, fastfat, ntfs, mountmgr, npfs, null, wmilib, kbdclass, mouclass, macusb, macide, macsnd)."""
 
 from __future__ import annotations
 
@@ -133,6 +133,24 @@ FASTFAT_HEADER_ALIASES = {
 	"FatData.h": "fatdata.h",
 }
 
+# XP MP sources.inc, excluding the optional EFS callback registration (ntfsexp.c).
+NTFS_SOURCES = [
+	"allocsup.c", "attrdata.c", "attrsup.c", "bitmpsup.c", "cachesup.c", "checksup.c",
+	"cleanup.c", "close.c", "colatsup.c", "create.c", "devctrl.c", "deviosup.c",
+	"dirctrl.c", "ea.c", "fileinfo.c", "filobsup.c", "flush.c", "fsctrl.c", "fspdisp.c",
+	"fstiosup.c", "hashsup.c", "indexsup.c", "lockctrl.c", "logsup.c", "mcbsup.c",
+	"mftsup.c", "namesup.c", "ntfsdata.c", "ntfsinit.c", "objidsup.c", "pnp.c",
+	"prefxsup.c", "quota.c", "quotasup.c", "read.c", "reparsup.c", "resrcsup.c",
+	"restrsup.c", "secursup.c", "seinfo.c", "shutdown.c", "strucsup.c", "usnsup.c",
+	"vattrsup.c", "verfysup.c", "viewsup.c", "volinfo.c", "workque.c", "write.c",
+]
+
+LFS_SOURCES = [
+	"cachesup.c", "lbcbsup.c", "lfsdata.c", "logpgsup.c", "logrcsup.c", "lsnsup.c",
+	"querylog.c", "registry.c", "restart.c", "rstrtsup.c", "strucsup.c", "sysinit.c",
+	"verfysup.c", "write.c",
+]
+
 NPFS_SOURCES = [
 	"aliassup.c",
 	"cleanup.c",
@@ -190,7 +208,7 @@ def is_stale(out_path: Path, inputs: list[Path]) -> bool:
 
 def prepare_overlays() -> Path:
 	stage_component(HARNESS_DIR, XP_ROOT, "driver-headers")
-	tree = stage_component(HARNESS_DIR, XP_ROOT, "drivers")
+	tree = stage_component(HARNESS_DIR, XP_ROOT, "drivers", subtrees=["base/fs/ntfs", "base/fs/lfs"])
 	(DRV_INC / "fastfat").mkdir(parents=True, exist_ok=True)
 
 	# Case-sensitive header aliases for fastfat and npfs without touching out/src.
@@ -253,8 +271,16 @@ def compile_c(src: Path, obj: Path, extra_flags: list[str], force: bool = False)
 	obj.parent.mkdir(parents=True, exist_ok=True)
 	inputs = [
 		src, DDK_INC / "ntddk.h", DDK_INC / "ppcddk.h", IFS_INC / "ntifs.h",
+		DDK_INC / "ppcinterlocked.h",
 		DRV_INC / "ntdef.h", DRV_INC / "wdm.h", OUT_DIR / "components/drivers.layers",
 	]
+	if src.parent.name in {"ntfs", "lfs"}:
+		inputs.extend(src.parent.glob("*.h"))
+		inputs.extend([SRC_DIR / "base/ntos/inc/lfs.h", SRC_DIR / "public/internal/base/inc/ntfsexp.h"])
+	if src.name == "mountmgr.c":
+		inputs.extend([src.parent / "mntmgr.h", OUT_DIR / "components/drivers/inc/ntosp.h"])
+	if src.name in {"macide.c", "usbms.c"}:
+		inputs.append(DRV_INC / "macvolume.h")
 	if not force and not is_stale(obj, inputs):
 		return obj, 0, ""
 	cmd = [str(CLANG), *COMMON_C_FLAGS, *extra_flags, "-c", str(src), "-o", str(obj)]
@@ -401,9 +427,11 @@ def build_one(
 	force: bool,
 	extra_libs: list[Path] | None = None,
 	extra_link: list[str] | None = None,
+	source_root: Path | None = None,
 ) -> Path:
 	obj_dir = DRV_OBJ / name
-	jobs = [(src, obj_dir / f"{src.stem}.obj") for src in sources]
+	# Keep NTFS and LFS objects separate even when their source names match.
+	jobs = [(src, obj_dir / src.relative_to(source_root or src.parent).with_suffix(".obj")) for src in sources]
 	failed = False
 	with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
 		futs = [pool.submit(compile_c, src, obj, extra_flags, force) for src, obj in jobs]
@@ -426,7 +454,7 @@ def build_one(
 
 
 def main() -> int:
-	all_targets = ["ramdisk", "fastfat", "npfs", "null", "wmilib", "kbdclass", "mouclass", "macusb", "macide", "macsnd"]
+	all_targets = ["ramdisk", "fastfat", "ntfs", "mountmgr", "npfs", "null", "wmilib", "kbdclass", "mouclass", "macusb", "macide", "macsnd"]
 	parser = argparse.ArgumentParser(description="Build XP SP1 PPC boot/system drivers")
 	parser.add_argument("--force", action="store_true", help="Recompile all objects")
 	parser.add_argument("targets", nargs="*", choices=all_targets, help="Drivers to build (default: all)")
@@ -462,11 +490,40 @@ def main() -> int:
 		fat_flags = ["-D_NTDRIVER_"] + driver_include_flags([DRV_INC / "fastfat", fat_dir])
 		built.append(build_one("fastfat", fat_srcs, fat_dir / "fastfat.rc", fat_flags, [fat_dir], intrin_obj, args.force))
 
+	if "ntfs" in targets:
+		ntfs_dir = tree / "base/fs/ntfs"
+		lfs_dir = tree / "base/fs/lfs"
+		for directory, names in (
+			(ntfs_dir, ("NtfsProc.h", "Ntfs.h", "NtfsStru.h", "NtfsData.h", "NtfsLog.h", "Index.h")),
+			(lfs_dir, ("LfsDisk.h", "LfsStruc.h", "LfsData.h")),
+		):
+			for name in names:
+				link = directory / name
+				if not link.exists():
+					link.symlink_to(name.lower())
+		ntfs_srcs = [ntfs_dir / f for f in NTFS_SOURCES] + [lfs_dir / f for f in LFS_SOURCES]
+		ntfs_flags = ["-D_NTDRIVER_"] + driver_include_flags([SRC_DIR / "base/ntos/inc"])
+		built.append(build_one(
+			"ntfs", ntfs_srcs, ntfs_dir / "ntfs.rc", ntfs_flags, [ntfs_dir],
+			intrin_obj, args.force, extra_link=[f"/map:{DRV_OBJ / 'ntfs/ntfs.map'}"],
+			source_root=tree / "base/fs",
+		))
+
 	if "npfs" in targets:
 		npfs_dir = XP_ROOT / "base/fs/npfs"
 		npfs_srcs = [npfs_dir / f for f in NPFS_SOURCES]
 		npfs_flags = ["-D_NTDRIVER_"] + driver_include_flags([DRV_INC / "npfs", npfs_dir, SRC_DIR / "base/ntos/inc"])
 		built.append(build_one("npfs", npfs_srcs, npfs_dir / "npfs.rc", npfs_flags, [npfs_dir], intrin_obj, args.force))
+
+	if "mountmgr" in targets:
+		mount_dir = XP_ROOT / "drivers/filters/mountmgr"
+		mount_flags = ["-D_NTDRIVER_"] + driver_include_flags([tree / "inc", mount_dir])
+		built.append(
+			build_one(
+				"mountmgr", [mount_dir / "mountmgr.c"], mount_dir / "mountmgr.rc",
+				mount_flags, [mount_dir], intrin_obj, args.force,
+			)
+		)
 
 	if "null" in targets:
 		null_dir = XP_ROOT / "drivers/filters/null"

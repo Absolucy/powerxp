@@ -1,14 +1,70 @@
 Recognize PowerPC PE32 images and skip BAT-mapped KSEG0 drivers when
 reloading boot drivers. Use HalDisplayString during phase zero, size
 Inbv's ResourceList for all 18 boot bitmaps so it does not overflow
-into InitIsWinPEMode, and assign C: to the boot volume even when
-mountmgr is absent.
+into InitIsWinPEMode. Ask Mount Manager for the boot volume's letter
+first and report named Mac99 partitions without PDOs on demand.
+Keep a C: fallback for images that lack mountmgr or use a RAM disk.
 
 diff --git a/base/ntos/fstub/drivesup.c b/base/ntos/fstub/drivesup.c
-index b5033c6c328f0d9b11dc08cdca412b0c8598a1f3..c9d9a33d1fafc1bc4aaf40279efe639c9477ec1c 100644
+index b5033c6c328f0d9b11dc08cdca412b0c8598a1f3..886298efe53233b7d95c7e94f38ae9029a478b2d 100644
 --- a/base/ntos/fstub/drivesup.c
 +++ b/base/ntos/fstub/drivesup.c
-@@ -1022,9 +1022,17 @@ Return Value:
+@@ -930,6 +930,8 @@ Return Value:
+     IO_STATUS_BLOCK                     ioStatus;
+     NTSTATUS                            status;
+ 
++    BOOLEAN                             reported = FALSE;
++
+     RtlInitUnicodeString(&name, MOUNTMGR_DEVICE_NAME);
+     status = IoGetDeviceObjectPointer(&name, FILE_READ_ATTRIBUTES, &fileObject,
+                                       &deviceObject);
+@@ -951,6 +953,7 @@ Return Value:
+     input->DeviceNameLength = DeviceName->Length;
+     RtlCopyMemory(input->DeviceName, DeviceName->Buffer, DeviceName->Length);
+ 
++requestLetter:
+     KeInitializeEvent(&event, NotificationEvent, FALSE);
+     irp = IoBuildDeviceIoControlRequest(IOCTL_MOUNTMGR_NEXT_DRIVE_LETTER,
+                                         deviceObject, input,
+@@ -970,10 +973,36 @@ Return Value:
+         status = ioStatus.Status;
+     }
+ 
++    // The legacy Mac99 disk drivers expose named partitions without PDOs.
++    // Report a missing volume once, after all boot drivers have initialized.
++    if (status == STATUS_OBJECT_NAME_NOT_FOUND && !reported) {
++        C_ASSERT(FIELD_OFFSET(MOUNTMGR_TARGET_NAME, DeviceName) ==
++                 FIELD_OFFSET(MOUNTMGR_DRIVE_LETTER_TARGET, DeviceName));
++        KeClearEvent(&event);
++        irp = IoBuildDeviceIoControlRequest(
++                  IOCTL_MOUNTMGR_VOLUME_ARRIVAL_NOTIFICATION, deviceObject,
++                  input, sizeof(*input) + DeviceName->Length,
++                  NULL, 0, FALSE, &event, &ioStatus);
++        if (irp) {
++            status = IoCallDriver(deviceObject, irp);
++            if (status == STATUS_PENDING) {
++                KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, NULL);
++                status = ioStatus.Status;
++            }
++            DbgPrint("[mountmgr] arrival %wZ status=%08x\n", DeviceName, status);
++            if (NT_SUCCESS(status)) {
++                reported = TRUE;
++                goto requestLetter;
++            }
++        } else {
++            status = STATUS_INSUFFICIENT_RESOURCES;
++        }
++    }
++
+     ExFreePool(input);
+     ObDereferenceObject(fileObject);
+ 
+-    *DriveLetter = output.CurrentDriveLetter;
++    *DriveLetter = NT_SUCCESS(status) ? output.CurrentDriveLetter : 0;
+ 
+     return status;
+ }
+@@ -1022,9 +1051,17 @@ Return Value:
          return 0xFF;
      }
  
@@ -27,27 +83,35 @@ index b5033c6c328f0d9b11dc08cdca412b0c8598a1f3..c9d9a33d1fafc1bc4aaf40279efe639c
  
      RtlInitUnicodeString(&floppyPrefix, L"\\Device\\Floppy");
      RtlInitUnicodeString(&cdromPrefix, L"\\Device\\CdRom");
-@@ -1662,6 +1670,18 @@ Return Value:
+@@ -1662,6 +1699,26 @@ Return Value:
          diskCount = actualDiskCount;
      }
  
-+    if (!IoRemoteBootClient && NtDeviceName != NULL && NtDeviceName->Length > 0) {
-+        UNICODE_STRING bootDev, bootLink;
-+        RtlAnsiStringToUnicodeString(&bootDev, NtDeviceName, TRUE);
-+        RtlInitUnicodeString(&bootLink, L"\\DosDevices\\C:");
-+        if (NT_SUCCESS(IoCreateSymbolicLink(&bootLink, &bootDev))) {
-+            if (NtSystemPath != NULL) {
++    // The generated hives use C: for Windows, even with another disk present.
++    // Give the boot volume first choice and respect its persisted assignment.
++    if (!IoRemoteBootClient && NtDeviceName && NtDeviceName->Length &&
++        NT_SUCCESS(RtlAnsiStringToUnicodeString(&unicodeString, NtDeviceName, TRUE))) {
++        status = HalpNextMountLetter(&unicodeString, &driveLetter);
++        if (NT_SUCCESS(status) && driveLetter) {
++            NtSystemPath[0] = driveLetter;
++            DbgPrint("[mountmgr] boot %wZ -> %c:\n", &unicodeString, driveLetter);
++        } else if (!NT_SUCCESS(status)) {
++            // Older images and standalone RAM disks may lack Mount Manager.
++            UNICODE_STRING link;
++            RtlInitUnicodeString(&link, L"\\DosDevices\\C:");
++            if (NT_SUCCESS(IoCreateSymbolicLink(&link, &unicodeString))) {
 +                NtSystemPath[0] = 'C';
++                DbgPrint("[mountmgr] boot fallback %wZ status=%08x\n", &unicodeString, status);
 +            }
 +        }
-+        RtlFreeUnicodeString(&bootDev);
++        RtlFreeUnicodeString(&unicodeString);
 +    }
 +
      harddiskDerangementArray = IopComputeHarddiskDerangements(diskCount);
  
      for (k = 0; k < diskCount; k++) {
 diff --git a/base/ntos/init/bootvid.c b/base/ntos/init/bootvid.c
-index f4d2f4c8b1779b30823de5278104e70994d92a3b..625459d209b3a1852f42964ee4c738412eea2e5b 100644
+index f4d2f4c8b1779b30823de5278104e70994d92a3b..df9ad98ae36cb6ca90c806b06f3be293c746f156 100644
 --- a/base/ntos/init/bootvid.c
 +++ b/base/ntos/init/bootvid.c
 @@ -73,7 +73,7 @@ KIRQL InbvOldIrql;
@@ -72,7 +136,7 @@ index f4d2f4c8b1779b30823de5278104e70994d92a3b..625459d209b3a1852f42964ee4c73841
      } else {
  
          return FALSE;
-@@ -974,6 +980,9 @@ Arguments:
+@@ -974,6 +980,9 @@ Routine Description:
          return FALSE;
      }
  

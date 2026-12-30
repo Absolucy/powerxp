@@ -1,13 +1,14 @@
 // Mac99 KeyLargo / Pangea / Intrepid MMIO ATA/IDE block driver for Windows XP SP1 PowerPC.
 // Probes Mac-IO ATA channels (+0x1F000, +0x20000, +0x21000) and optional PCI ATA-6
 // controllers, exposes \Device\HarddiskN\Partition0..M for XP IopCreateArcNames,
-// IoAssignDriveLetters, and fastfat.sys (supporting both IDE mount and direct IDE boot).
+// IoAssignDriveLetters, Mount Manager, Fastfat and NTFS (supporting both IDE mount and direct IDE boot).
 
 #define DEVL 1
 #include <ntddk.h>
 #include <ntdddisk.h>
 #include <ntddstor.h>
 #include <ntddvol.h>
+#include <macvolume.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <runtime.h>
@@ -459,6 +460,10 @@ static VOID MacIdeProcessIrp(PIRP Irp) {
 				numSectors = length >> MACIDE_SECTOR_SHIFT;
 
 				status = IdeReadWriteSectors(disk, startLba, numSectors, (PUCHAR)sysBuf, isWrite);
+				// PIO writes have no FUA bit. Complete write-through IRPs only after the cache drains.
+				if (NT_SUCCESS(status) && isWrite && (stack->Flags & SL_WRITE_THROUGH)) {
+					status = IdeFlushCache(disk);
+				}
 				if (NT_SUCCESS(status)) {
 					info = length;
 					// Flush D-cache to I-cache on real G3/G4 after CPU PIO reads.
@@ -479,6 +484,14 @@ static VOID MacIdeProcessIrp(PIRP Irp) {
 		ULONG outLen = stack->Parameters.DeviceIoControl.OutputBufferLength;
 
 		switch (code) {
+		case IOCTL_MOUNTDEV_QUERY_DEVICE_NAME:
+		case IOCTL_MOUNTDEV_QUERY_UNIQUE_ID:
+			if (part != NULL) {
+				status = MacVolumeQuery(code, Irp->AssociatedIrp.SystemBuffer, outLen, &info,
+					disk->DiskNumber, part->PartitionNumber, disk->DiskSignature, &part->StartingOffset);
+			}
+			break;
+
 		case IOCTL_DISK_CHECK_VERIFY:
 		case IOCTL_STORAGE_CHECK_VERIFY:
 		case IOCTL_STORAGE_CHECK_VERIFY2:

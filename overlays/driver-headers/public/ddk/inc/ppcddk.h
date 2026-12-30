@@ -82,16 +82,7 @@ NTKERNELAPI NTSTATUS NTAPI KeRestoreAltivecState(IN PKALTIVEC_SAVE SaveArea);
 #define ExAcquireSpinLockAtDpcLevel(Lock) KeAcquireSpinLockAtDpcLevel(Lock)
 #define ExReleaseSpinLockFromDpcLevel(Lock) KeReleaseSpinLockFromDpcLevel(Lock)
 
-NTKERNELAPI LONG InterlockedIncrement(IN LONG volatile *Addend);
-NTKERNELAPI LONG InterlockedDecrement(IN LONG volatile *Addend);
-NTKERNELAPI LONG InterlockedExchange(IN OUT LONG volatile *Target, IN LONG Value);
-NTKERNELAPI LONG InterlockedExchangeAdd(IN OUT LONG volatile *Addend, IN LONG Value);
-NTKERNELAPI LONG InterlockedCompareExchange(IN OUT LONG volatile *Destination, IN LONG Exchange, IN LONG Comperand);
-
-#define InterlockedExchangePointer(Target, Value) \
-	((PVOID)InterlockedExchange((LONG volatile *)(Target), (LONG)(Value)))
-#define InterlockedCompareExchangePointer(Destination, Exchange, Comperand) \
-	((PVOID)InterlockedCompareExchange((LONG volatile *)(Destination), (LONG)(Exchange), (LONG)(Comperand)))
+#include <ppcinterlocked.h>
 
 #define KeQueryTickCount(CurrentCount) { \
 	volatile PKSYSTEM_TIME _TickCount = *((volatile PKSYSTEM_TIME *)(&KeTickCount)); \

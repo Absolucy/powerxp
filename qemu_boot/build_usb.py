@@ -10,6 +10,8 @@ Layout (default 148 MiB total, 196 MiB with BYOND, direct USB boot with no RAM d
   Sectors 8192..end: FAT16 volume 'XP_PPC_USB' (partition 1 in ARC/NT) containing
                      \\xp\\osloader.exe, \\xp\\hal.dll, and \\WINDOWS\\... directly
                      (or \\xp.img when --ramdisk is passed).
+With --ntfs, partition 1 is an 8 MiB FAT16 loader volume. Partition 2 holds
+Windows on NTFS. The marker \\xp\\ntfs.p2 selects direct boot from partition 2.
 """
 
 from __future__ import annotations
@@ -33,7 +35,10 @@ sys.path.insert(0, str(QEMU_BOOT_DIR))
 sys.path.insert(0, str(HARNESS_DIR / "third_party"))
 import byond506
 import packages
-from build_disk import DEFAULT_XP_X86_ISO, add_wowppc_options, populate_windows_tree, resolve_wowppc_dll
+from build_disk import (
+	DEFAULT_XP_X86_ISO, add_wowppc_options, boot_driver_services, format_windows_partition,
+	populate_ntfs, populate_windows_tree, require_storage_drivers, resolve_wowppc_dll,
+)
 from mk_system_hive import (
 	REG_EXPAND_SZ,
 	REG_MULTI_SZ,
@@ -49,6 +54,7 @@ from mk_system_hive import (
 HFS_START = 64
 HFS_SECTORS = 8192 - HFS_START  # 8128 sectors (~3.97 MiB)
 FAT_START = 8192
+LOADER_SECTORS = 8 * 2048
 
 
 def run(cmd: list[str], env: dict[str, str] | None = None) -> None:
@@ -57,41 +63,11 @@ def run(cmd: list[str], env: dict[str, str] | None = None) -> None:
 
 def build_gui_hives(
 	hive_dir: Path, *, extra_software: dict | None = None, extra_paths: tuple[str, ...] = (),
+	storage_test: bool = False,
+	service_test: bool = False,
 ) -> None:
 	hive_dir.mkdir(parents=True, exist_ok=True)
-	boot_drivers: list[tuple[str, str, str, int]] = []
-	if (OUT_DIR / "ramdisk.sys").exists():
-		boot_drivers.append(("Ramdisk", "Boot Bus Extender", "system32\\drivers\\ramdisk.sys", 1))
-	if (OUT_DIR / "macide.sys").exists():
-		boot_drivers.append(("macide", "Primary Disk", "system32\\drivers\\macide.sys", 1))
-	if (OUT_DIR / "fastfat.sys").exists():
-		boot_drivers.append(("Fastfat", "Boot File System", "system32\\drivers\\fastfat.sys", 2))
-	if (OUT_DIR / "ksecdd.sys").exists():
-		boot_drivers.append(("KSecDD", "Base", "system32\\drivers\\ksecdd.sys", 1))
-	if (OUT_DIR / "null.sys").exists():
-		boot_drivers.append(("Null", "Base", "system32\\drivers\\null.sys", 1))
-	if (OUT_DIR / "npfs.sys").exists():
-		boot_drivers.append(("Npfs", "File System", "system32\\drivers\\npfs.sys", 2))
-	if (OUT_DIR / "macusb.sys").exists():
-		boot_drivers.append(("macusb", "Keyboard Port", "system32\\drivers\\macusb.sys", 1))
-	if (OUT_DIR / "mouclass.sys").exists():
-		boot_drivers.append(("mouclass", "Pointer Class", "system32\\drivers\\mouclass.sys", 1))
-	if (OUT_DIR / "kbdclass.sys").exists():
-		boot_drivers.append(("kbdclass", "Keyboard Class", "system32\\drivers\\kbdclass.sys", 1))
-	if (OUT_DIR / "r128mp.sys").exists():
-		boot_drivers.append(("r128mp", "Video Init", "system32\\drivers\\r128mp.sys", 1))
-	if (OUT_DIR / "macfb.sys").exists():
-		boot_drivers.append(("macfb", "Video", "system32\\drivers\\macfb.sys", 1))
-	if (OUT_DIR / "macsnd.sys").exists():
-		boot_drivers.append(("macsnd", "Base", "system32\\drivers\\macsnd.sys", 1))
-	if (OUT_DIR / "ndis.sys").exists():
-		boot_drivers.append(("NDIS", "NDIS Wrapper", "system32\\drivers\\ndis.sys", 1))
-	if (OUT_DIR / "gmacdrv.sys").exists():
-		boot_drivers.append(("gmacdrv", "NDIS", "system32\\drivers\\gmacdrv.sys", 1))
-	if (OUT_DIR / "tcpip.sys").exists():
-		boot_drivers.append(("Tcpip", "PNP_TDI", "system32\\drivers\\tcpip.sys", 1))
-	if (OUT_DIR / "afd.sys").exists():
-		boot_drivers.append(("AFD", "TDI", "system32\\drivers\\afd.sys", 1))
+	boot_drivers = boot_driver_services("gui")
 
 	subsystems = {
 		"Kmode": (REG_EXPAND_SZ, utf16le_z("\\SystemRoot\\System32\\win32k.sys")),
@@ -107,7 +83,10 @@ def build_gui_hives(
 		),
 	}
 
-	make_xp_system_hive(hive_dir / "SYSTEM", boot_drivers=boot_drivers, subsystems=subsystems, extra_paths=extra_paths)
+	make_xp_system_hive(
+		hive_dir / "SYSTEM", boot_drivers=boot_drivers, subsystems=subsystems, extra_paths=extra_paths,
+		boot_execute=["stortest"] if storage_test else [], service_test=service_test,
+	)
 	make_xp_software_hive(hive_dir / "SOFTWARE", extra_software=extra_software)
 	make_xp_empty_hive(hive_dir / "DEFAULT", "DEFAULT")
 	make_xp_sam_hive(hive_dir / "SAM")
@@ -126,7 +105,18 @@ def build_usb_image(
 	xp_x86_iso: Path | None = DEFAULT_XP_X86_ISO,
 	byond_zip: Path | None = None,
 	include_third_party: bool = True,
+	ntfs: bool = False,
+	storage_test: bool = False,
+	service_test: bool = False,
 ) -> None:
+	if service_test and use_ramdisk:
+		raise ValueError("--service-test requires a new Windows tree")
+	if storage_test and not ntfs:
+		raise ValueError("--storage-test requires --ntfs")
+	if ntfs:
+		if use_ramdisk or use_zstd:
+			raise ValueError("--ntfs boots directly and cannot be combined with --ramdisk or --zstd")
+		require_storage_drivers("macusb.sys", storage_test)
 	stage1 = MACINTOSH_DIR / "arcloader_unin/stage1.elf"
 	stage2 = MACINTOSH_DIR / "arcunin/stage2.elf"
 	osloader = OUT_DIR / "osloader.exe"
@@ -149,22 +139,25 @@ def build_usb_image(
 		if not p.exists():
 			raise FileNotFoundError(f"Missing required input: {p}")
 
-	fat_sectors = fat_mb * 2048
-	total_sectors = FAT_START + fat_sectors
+	windows_sectors = fat_mb * 2048
+	fat_sectors = LOADER_SECTORS if ntfs else windows_sectors
+	windows_start = FAT_START + (LOADER_SECTORS if ntfs else 0)
+	total_sectors = windows_start + windows_sectors
 
-	# Build hybrid sector 0 (ER Apple block0 + MBR partition 1 covering FAT16).
+	# Apple block 0 and the MBR describe the same partitions as the APM.
 	header = bytearray(512)
 	struct.pack_into(">2sHI", header, 0, b"ER", 512, total_sectors)
 	struct.pack_into("<I", header, 0x1B8, 0x4D414339)  # 'MAC9'
-	# Active FAT16 partition 1 (type 0x06) at LBA 8192.
 	struct.pack_into("<B3xB3xII", header, 0x1BE, 0x80, 0x06, FAT_START, fat_sectors)
 	header[510:512] = b"\x55\xaa"
-
 	entries = [
 		(1, 63, b"Apple", b"Apple_partition_map", 3),
 		(HFS_START, HFS_SECTORS, b"NT_arcfw", b"Apple_HFS", 0x33),
-		(FAT_START, fat_sectors, b"XP_PPC_USB", b"DOS_FAT_16", 0x33),
+		(FAT_START, fat_sectors, b"XP_LOADER" if ntfs else b"XP_PPC_USB", b"DOS_FAT_16", 0x33),
 	]
+	if ntfs:
+		struct.pack_into("<B3xB3xII", header, 0x1CE, 0, 0x07, windows_start, windows_sectors)
+		entries.append((windows_start, windows_sectors, b"XP_PPC_USB", b"Windows_NTFS", 0x33))
 
 	output.parent.mkdir(parents=True, exist_ok=True)
 	tmp_out = output.with_suffix(output.suffix + ".tmp")
@@ -186,10 +179,13 @@ def build_usb_image(
 		shutil.copy2(stage1, iso_dir / "stage1.elf")
 		shutil.copy2(stage2, iso_dir / "stage2.elf")
 
-		# Build FAT16 partition image.
-		with fat_img.open("wb") as f:
-			f.truncate(fat_sectors * 512)
-		run(["mkfs.fat", "-F", "16", "-n", "XP_PPC_USB", str(fat_img)])
+		ntfs_img = td_path / "windows.ntfs" if ntfs else None
+		windows_img = td_path / "stage.fat" if ntfs else fat_img
+		format_windows_partition(windows_img, "XP_PPC_USB", windows_start, windows_sectors, ntfs_img)
+		if ntfs:
+			with fat_img.open("wb") as f:
+				f.truncate(fat_sectors * 512)
+			run(["mkfs.fat", "-F", "16", "-s", "2", "-n", "XP_LOADER", str(fat_img)])
 		run(["mmd", "-i", str(fat_img), "::/xp"])
 		run(["mcopy", "-i", str(fat_img), str(osloader), "::/xp/osloader.exe"])
 		run(["mcopy", "-i", str(fat_img), str(hal), "::/xp/hal.dll"])
@@ -206,14 +202,24 @@ def build_usb_image(
 			bundle = packages.prepare() if include_third_party else packages.Bundle()
 			if app:
 				_merge_tree(bundle.software, byond506.software_keys())
-			build_gui_hives(hive_dir, extra_software=bundle.software, extra_paths=bundle.paths)
+			build_gui_hives(
+				hive_dir, extra_software=bundle.software, extra_paths=bundle.paths,
+				storage_test=storage_test, service_test=service_test,
+			)
 			populate_windows_tree(
-				str(fat_img), hive_dir, profile="gui", include_wowppc=include_wowppc,
+				str(windows_img), hive_dir, profile="gui", include_wowppc=include_wowppc,
 				wowppc_dll=wowppc_dll, syswow32_dir=syswow32_dir, xp_x86_iso=xp_x86_iso,
-				byond506=app is not None, bundle=bundle,
+				byond506=app is not None, bundle=bundle, service_test=service_test,
 			)
 			if app is not None:
-				byond506.install(fat_img, app)
+				byond506.install(windows_img, app)
+			if storage_test:
+				run(["mcopy", "-i", str(windows_img), str(OUT_DIR / "stortest.exe"), "::/WINDOWS/system32/"])
+			if ntfs_img:
+				marker = td_path / "ntfs.p2"
+				marker.touch()
+				run(["mcopy", "-i", str(fat_img), str(marker), "::/xp/ntfs.p2"])
+				populate_ntfs(windows_img, ntfs_img)
 			if use_zstd:
 				zst_img = td_path / "xp.zst"
 				run(["zstd", f"-{zstd_level}", "-T0", "-f", "-o", str(zst_img), str(fat_img)])
@@ -242,6 +248,10 @@ def build_usb_image(
 			f.seek(FAT_START * 512)
 			with fat_img.open("rb") as ff:
 				shutil.copyfileobj(ff, f)
+			if ntfs_img:
+				f.seek(windows_start * 512)
+				with ntfs_img.open("rb") as src:
+					shutil.copyfileobj(src, f)
 			f.truncate(total_sectors * 512)
 
 		# Format and populate HFS partition 1 (first Apple_HFS partition in APM, Open Firmware :2).
@@ -265,6 +275,9 @@ def build_usb_image(
 			run(["humount"], env=hfs_env)
 
 	tmp_out.replace(output)
+	if ntfs:
+		print(f"[usb] built {output} (4 MiB HFS + 8 MiB FAT16 loader + {fat_mb} MiB NTFS)")
+		return
 	if use_ramdisk:
 		mode = "zstd ramdisk" if use_zstd else "ramdisk"
 	else:
@@ -275,8 +288,11 @@ def build_usb_image(
 def main() -> int:
 	ap = argparse.ArgumentParser(description="Build bootable Mac99 XP SP1 PowerPC hybrid USB image")
 	ap.add_argument("output", nargs="?", type=Path, default=OUT_DIR / "xp_usb.img")
-	ap.add_argument("--fat-mb", type=int, help="FAT16 partition size in MiB (default 144, or 192 with BYOND)")
+	ap.add_argument("--fat-mb", type=int, help="Windows partition size in MiB (default 144, or 192 with BYOND)")
 	ap.add_argument("--byond506", type=Path, metavar="ZIP", help="Install and AOT-compile Windows 506.1251_byond.zip")
+	ap.add_argument("--ntfs", action="store_true", help="Direct USB boot from NTFS with a separate FAT16 loader partition")
+	ap.add_argument("--service-test", action="store_true", help="Run the SCM and LSA smoke test on GUI boot")
+	ap.add_argument("--storage-test", action="store_true", help="Run stortest.exe from BootExecute on --ntfs images")
 	ap.add_argument("--ramdisk", action="store_true", help="Pack xp.img RAM disk instead of direct \\WINDOWS layout")
 	ap.add_argument("--zstd", action="store_true", help="Compress RAM disk image with zstd (::/xp.zst)")
 	ap.add_argument("--zstd-level", type=int, default=19, help="zstd compression level when --zstd is set (default 19)")
@@ -291,6 +307,9 @@ def main() -> int:
 		args.output,
 		args.fat_mb,
 		use_ramdisk=args.ramdisk,
+		ntfs=args.ntfs,
+		storage_test=args.storage_test,
+		service_test=args.service_test,
 		include_wowppc=not args.no_wowppc,
 		include_third_party=not args.no_third_party,
 		wowppc_dll=args.wowppc_dll,

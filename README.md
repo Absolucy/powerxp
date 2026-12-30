@@ -19,7 +19,7 @@ PowerXP boots directly from a hybrid APM+MBR USB stick image (`out/xp_usb.img`, 
 ### Working
 
 - **Boot and Kernel:** `osloader.exe`, `ntkrnlmp.exe` (with G4 AltiVec support: lazy user-mode activation and context switching, `KeSaveAltivecState` / `KeRestoreAltivecState` for kernel-mode code including nesting, preemption, and DPCs/ISRs, and `PF_PPC_ALTIVEC_INSTRUCTIONS_AVAILABLE`), `hal.dll` (Mac99 Uni-North + MPIC), `bootvid.dll`, `kdcom.dll`, `libcntpr.lib`
-- **Storage, Filesystem, Input, Security, and Video Drivers:** `fastfat.sys`, `ksecdd.sys` (XP kernel security provider with PowerPC `rsa32k` crypto, Time Base RNG entropy, `\Device\KsecDD` RNG and DES-X memory encryption IOCTLs, and 38 kernel exports), `npfs.sys` (named pipes), `null.sys`, `ramdisk.sys`, `wmilib.sys`, `kbdclass.sys`, `mouclass.sys`, `macusb.sys` (OHCI USB keyboard, mouse, hub, and mass storage), `macide.sys`, `macfb.sys` / `framebuf.dll`, `r128mp.sys` / `r128disp.dll`
+- **Storage, Filesystem, Input, Security, and Video Drivers:** [`ntfs.sys` and `mountmgr.sys`](#ntfs-and-mount-manager), `fastfat.sys`, `ksecdd.sys` (XP kernel security provider with PowerPC `rsa32k` crypto, Time Base RNG entropy, `\Device\KsecDD` RNG and DES-X memory encryption IOCTLs, and 38 kernel exports), `npfs.sys` (named pipes), `null.sys`, `ramdisk.sys`, `wmilib.sys`, `kbdclass.sys`, `mouclass.sys`, `macusb.sys` (OHCI USB keyboard, mouse, hub, and mass storage), `macide.sys`, `macfb.sys` / `framebuf.dll`, `r128mp.sys` / `r128disp.dll`
 - **Win32 Subsystem and Core DLLs:** `ntdll.dll`, `smss.exe`, `csrsrv.dll`, `csrss.exe`, `basesrv.dll`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll`, `advapi32.dll`, `msvcrt.dll`, `rpcrt4.dll`, `ole32.dll`, `oleaut32.dll` (full Wine/ReactOS OLE Automation + `ITypeLib`/`ITypeInfo` + PowerPC `DispCallFunc` + `stdole2.tlb`), `sxs.dll`, `msimg32.dll`, `winmm.dll`, `macsnd.dll`, `usp10.dll` (Uniscribe), `riched20.dll` (RichEdit 3.0) + `riched32.dll`, `gdiplus.dll` (GDI+ 1.0 + WinSxS `Microsoft.Windows.GdiPlus` 1.0.10.0)
 - **WOWPPC.** The optional maciNTosh runtime runs 32-bit x86 applications with retail XP SP1 DLLs in `C:\WINDOWS\SysWOW32`. It links precompiled PowerPC blocks from `wx86-aot --wowppc` sidecars to JIT code at runtime. Tested in QEMU with x86 Notepad, locale queries, threads, Winsock UDP loopback and BYOND 334 single-player movement. The [BYOND 506.1251 USB image](#byond-5061251-for-g3-and-g4) runs the x86 compiler, Dream Maker, Dream Daemon and Dream Seeker with AOT translations on QEMU 750 and 7400.
 - **Services and local security.** Native PowerPC `services.exe` runs the XP Service Control Manager (SCM). Winlogon starts `lsass.exe`, which hosts full XP `lsasrv.dll` (SRM command ports, `SECURITY` hive with `RtlInitializeRXact` and SysKey, `msprivs.dll`, `ncacn_np` `lsarpc`/`efsrpc` RPC server, `\LsaAuthenticationPort` LPC with built-in `Negotiate`, `\Device\KsecDD` `IOCTL_KSEC_CONNECT_LSA`, and `SamSs`) and full XP `samsrv.dll` (registry-backed `SAM` hive with `Builtin` and Account domains, built-in `Administrator`/`Guest`/`Administrators` accounts, and `ncacn_np` `samr` RPC server), alongside `samlib.dll`, `secur32.dll`, `msasn1.dll`, `cryptdll.dll`, and the real XP `lsaclient.dll` RPC client forwarded from `advapi32.dll`. The XP `sc.exe` utility can query, configure, start and stop local services. Tested in QEMU on G4.
@@ -53,6 +53,7 @@ The build scripts currently reference local paths at the top of each script (`XP
 | mbedTLS 3.6.8 | The TLS builder expects its source tree under `ie/tls/third_party/mbedtls-3.6.8/`. |
 | Mac99 ARC firmware ISO and driver sources (`maciNTosh`) | Provides `arcloader_unin`/`arcunin` boot ISO for USB image assembly and Mac99 driver sources (`macfb`, `r128`, `macusb`, `macide`, `macsnd`) |
 | Python 3, Ninja, Wine, `mtools`, `xorriso`, `hfsutils` (`hformat`/`hmount`/`hcopy`/`humount`), `dosfstools` (`mkfs.fat`) | Build orchestration, resource/IDL compilation (`rc.exe` / `midl.exe` under Wine), and hybrid HFS+FAT16 image creation |
+| `mkntfs` and `ntfscp` from ntfs-3g, `guestfish` from libguestfs | Optional NTFS image creation and persistence tests. The builder uses a private appliance without a host mount. |
 | `qemu-system-ppc-nt` | Little-endian PowerPC Mac99 QEMU build for local testing |
 
 > [!NOTE]
@@ -250,6 +251,22 @@ python3 -P qemu_boot/build_usb.py
 python3 -P qemu_boot/build_disk.py --profile gui out/xp_disk.img
 ```
 
+#### NTFS and Mount Manager
+
+Both image builders include the native XP SP1 PowerPC `ntfs.sys` and `mountmgr.sys` boot drivers when built. FAT16 remains the default Windows partition. Use `--ntfs` for a persistent NTFS 3.1 Windows volume. To update an existing PowerXP build, rebuild the kernel, loader and storage drivers together, then assemble a fresh image.
+
+```bash
+python3 -P build.py --link
+python3 -P osloader/build_osloader.py
+python3 -P drivers/build_drivers.py ntfs mountmgr fastfat macide macusb
+python3 -P qemu_boot/build_disk.py --profile gui --ntfs out/xp_disk_ntfs.img
+python3 -P qemu_boot/build_usb.py --ntfs out/xp_usb_ntfs.img
+```
+
+On IDE, ARC loads `osloader.exe` from FAT16 partition 3 and XP boots from NTFS partition 2. On USB, the hybrid image keeps the Open Firmware HFS volume and adds an 8 MiB FAT16 loader partition. The marker `\xp\ntfs.p2` on partition 1 tells the loader to boot partition 2 on the same device directly. USB `--fat-mb` sets the Windows partition size in either format. The split USB image skips the RAM disk prompt and is incompatible with `--ramdisk`, `--zstd` and the current single-partition NetFlash layout. Use the default FAT16 image for NetFlash.
+
+The kernel reports the named Mac99 partitions present at boot to Mount Manager. It requests the Windows volume's drive letter first. Mount Manager stores the letter and volume GUID against the MBR disk signature and 64-bit partition byte offset in `HKLM\SYSTEM\MountedDevices`. On a fresh single-disk image Windows gets `C:` and the FAT loader volume gets `D:`. IDE and USB serialize cache flushes with disk writes, including write-through requests. Devices without flush support cannot guarantee persistence across power loss.
+
 #### Bundled third-party applications
 
 Both image builders build and install these packages by default when assembling a new GUI Windows tree. Use `--no-third-party` to omit them. The smaller disk profiles skip them automatically. USB `--ramdisk` carries the packages already present in `out/xp.img`. The separate `--byond506` option works with either selection.
@@ -363,6 +380,21 @@ cd /d "C:\Program Files\BYOND\demo"
 
 A separate WOWPPC build with the `profile` feature logs `[wowppc] AOT guest/native/entries` when a module registers and `[wowppc] AOT blocks/eip` when a translated block is used. On QEMU 7400, the guest compiler produced a byte-identical DMB and the client completed the same walk over loopback. Both CPU models also displayed a local HTML page from `browse()`. The registry builder now marks `%SystemRoot%` paths in COM `InProcServer32` default values as expandable so the WebBrowser control loads.
 
+### NTFS persistence test
+
+The optional [native BootExecute test](tests/stortest.c) queries the mounted device ID, checks that both the letter and GUID match in Mount Manager, and asks NTFS for the volume geometry. It writes more than 8 KiB through `C:`, flushes and renames the file, then reads it through the GUID path. After the service test powers off XP, the second boot verifies the payload, device ID, letter and GUID and deletes the file. Use fresh test images. The runner stops QEMU after collecting the second log.
+
+```bash
+python3 -P tests/build_stortest.py
+python3 -P qemu_boot/build_disk.py --ntfs --profile gui --storage-test --service-test out/ntfs-test.img
+python3 -P qemu_boot/boot_qemu.py out/ntfs-test.img --cpu 7400 --no-net --seconds 50 --case-dir /tmp/xp-ide --check-persistence
+python3 -P tests/check_storage.py /tmp/xp-ide/boot{1,2}/serial.log
+
+python3 -P qemu_boot/build_usb.py --ntfs --storage-test --service-test --no-wowppc --no-third-party out/ntfs-test-usb.img
+python3 -P qemu_boot/boot_qemu.py --usb-disk out/ntfs-test-usb.img --arc-setup 6 --cpu 750 --no-net --seconds 95 --case-dir /tmp/xp-usb --check-persistence
+python3 -P tests/check_storage.py /tmp/xp-usb/boot{1,2}/serial.log
+```
+
 ### Service controller and LSASS
 
 On a normal GUI boot, Winlogon launches both system processes after creating the desktops, waits up to 15 seconds for SCM autostart, and checks that the running `SamSs` PID matches the LSASS process it launched. The serial log reports the result before Explorer starts. Use `sc qc SamSs` and `sc queryex SamSs` from the guest command prompt to inspect the configuration and process ID.
@@ -391,6 +423,7 @@ Write `out/xp_usb.img` to a USB flash drive (`dd if=out/xp_usb.img of=/dev/sdX b
 
 ## Known Limitations
 
+- **NTFS and Mount Manager.** QEMU Mac99 passed the two-boot test on IDE (7400) and direct USB (750). Physical hardware and crash recovery remain unverified. EFS is omitted. USB devices attached after boot retain the existing driver-managed letters. The build disables forced conversion of NTFS 1.x volumes unless they carry the upgrade flag. Legacy volumes remain writable and untested, so keep original NT4 disks disconnected during testing.
 - **7-Zip.** The native network provider (MPR) is unavailable, so File Manager cannot browse network shares. The package is installed offline and has no guest uninstaller. Physical Mac testing is pending.
 - **WOWPPC.** Use matching XP SP1 x86 core DLLs (5.1.2600.1106). SP2 and SP3 expect an indirect syscall entry point and different shared USER structures.
 - **BYOND 506.1251.** Physical G3/G4 runs and online services are unverified. The pager can stay at "Loading game information..." offline. Start the local demo or Dream Seeker directly to play without the pager.

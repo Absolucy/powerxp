@@ -1,0 +1,14 @@
+diff --git a/base/fs/ntfs/fsctrl.c b/base/fs/ntfs/fsctrl.c
+index 8ca55f658241c307265e0e3da55d77e12213a32d..9f1306fd9bbafa2e21f90f0544b79fec418388a4 100644
+--- a/base/fs/ntfs/fsctrl.c
++++ b/base/fs/ntfs/fsctrl.c
+@@ -34,7 +34,8 @@ BOOLEAN NtfsDisableSyscacheLogFile = FALSE;
+ 
+ ULONG SkipNtOfs = FALSE;
+ 
+-BOOLEAN NtfsForceUpgrade = TRUE;
++// Preserve NT 4.0 dual-boot volumes unless explicitly flagged for upgrade.
++BOOLEAN NtfsForceUpgrade = FALSE;
+ 
+ VOID
+ NtOfsIndexTest (

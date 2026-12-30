@@ -7,8 +7,11 @@ import argparse
 import json
 import re
 import socket
+import shutil
+import struct
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -289,6 +292,45 @@ def run_qemu(args: argparse.Namespace, case: Path) -> str:
 	return log
 
 
+def arm_shutdown(disk: Path, case: Path, *, usb: bool = False) -> None:
+	"""Ask svctest to power off once on a fresh IDE or split USB image."""
+	case.mkdir(parents=True, exist_ok=True)
+	with tempfile.TemporaryDirectory(dir=case) as directory, disk.open("r+b") as image:
+		flag = Path(directory) / "poweroff.flg"
+		flag.touch()
+		mbr = image.read(512)
+		kind, start, count = struct.unpack_from("<B3xII", mbr, 0x1CE + 4)
+		offset, length = start * 512, count * 512
+		if usb and (mbr[:2] != b"ER" or kind != 7):
+			raise ValueError("USB persistence requires a split --ntfs image")
+		if (mbr[510:] != b"\x55\xaa" or start != (24576 if usb else 2048) or not count
+				or offset + length > disk.stat().st_size):
+			raise ValueError("Expected a PowerXP image with Windows on partition 2")
+		if kind == 6:
+			subprocess.run(["mcopy", "-o", "-i", f"{disk}@@{offset}", str(flag),
+							"::/WINDOWS/Temp/poweroff.flg"], check=True)
+		elif kind == 7:
+			# ntfscp takes a volume, and the hybrid MBR isn't a Linux partition map.
+			part = Path(directory) / "windows.ntfs"
+			image.seek(offset)
+			with part.open("wb") as out:
+				remaining = length
+				while remaining:
+					chunk = image.read(min(1024 * 1024, remaining))
+					if not chunk:
+						raise ValueError("Truncated NTFS partition")
+					out.write(chunk)
+					remaining -= len(chunk)
+			subprocess.run(["ntfscp", str(part), str(flag), "/WINDOWS/Temp/poweroff.flg"], check=True)
+			if part.stat().st_size != length:
+				raise ValueError("Unexpected NTFS partition length")
+			image.seek(offset)
+			with part.open("rb") as src:
+				shutil.copyfileobj(src, image)
+		else:
+			raise ValueError(f"Unknown Windows partition type 0x{kind:02x}")
+
+
 def main() -> int:
 	ap = argparse.ArgumentParser()
 	ap.add_argument("disk", type=Path, nargs="?", default=None, help="Optional IDE disk image (index=0)")
@@ -310,17 +352,9 @@ def main() -> int:
 	args = ap.parse_args()
 
 	if args.check_persistence:
-		if args.disk is None:
-			print("[qemu] --check-persistence requires a disk image path", file=sys.stderr)
-			return 1
-		flag = args.case_dir / "poweroff.flg"
-		args.case_dir.mkdir(parents=True, exist_ok=True)
-		flag.write_bytes(b"")
-		subprocess.run(
-			["mcopy", "-o", "-i", f"{args.disk}@@1048576", str(flag), "::/WINDOWS/TEMP/poweroff.flg"],
-			check=True,
-		)
-		flag.unlink(missing_ok=True)
+		if args.disk is None and args.usb_disk is None:
+			ap.error("--check-persistence requires an IDE or USB disk image")
+		arm_shutdown(args.disk or args.usb_disk, args.case_dir, usb=args.disk is None)
 		print("[qemu] persistence boot 1 (seed + clean shutdown)...")
 		log1 = run_qemu(args, args.case_dir / "boot1")
 		print("[qemu] persistence boot 2 (verify persisted hives)...")

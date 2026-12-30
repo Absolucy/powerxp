@@ -45,7 +45,7 @@ from mk_system_hive import make_xp_empty_hive, make_xp_sam_hive, make_xp_softwar
 
 SECTOR = 512
 P1_LBA, P1_CNT = 64, 1984          # 992 KiB PReP (NVRAM at sector 1345)
-P2_LBA, P2_CNT = 2048, 294912      # 144 MiB FAT16 (OS partition)
+P2_LBA, P2_CNT = 2048, 294912      # 144 MiB FAT16 or NTFS (OS partition)
 P3_LBA, P3_CNT = P2_LBA + P2_CNT, 65536  # 32 MiB FAT16 (ARC system partition)
 TOTAL_SECTORS = P3_LBA + P3_CNT    # 362,496 sectors = 177 MiB
 NVRAM_SECTOR = 1345
@@ -384,13 +384,9 @@ def populate_windows_tree(
 
 	# Boot / system drivers
 	if include_drivers:
-		drv_list = ["ramdisk.sys", "macide.sys", "fastfat.sys", "ksecdd.sys", "null.sys", "npfs.sys"]
+		drv_list = [f"{name.lower()}.sys" for name, _, _, _ in boot_driver_services(profile)]
 		if profile == "gui":
-			drv_list.extend([
-				"r128mp.sys", "macfb.sys", "wmilib.sys", "macusb.sys", "mouclass.sys", "kbdclass.sys", "macsnd.sys",
-				"dxgthk.sys", "dxg.sys",
-				"ndis.sys", "tdi.sys", "gmacdrv.sys", "tcpip.sys", "afd.sys",
-			])
+			drv_list.extend(["wmilib.sys", "dxgthk.sys", "dxg.sys", "tdi.sys"])
 		for drv in drv_list:
 			p = OUT_DIR / drv
 			if p.exists():
@@ -927,6 +923,71 @@ def populate_windows_tree(
 				pass
 
 
+def boot_driver_services(profile: str) -> list[tuple[str, str, str, int]]:
+	# Service names also give the lowercase .sys filenames in both image layouts.
+	drivers = [
+		("Ramdisk", "Boot Bus Extender", 1),
+		("macide", "Primary Disk", 1),
+		("MountMgr", "System Bus Extender", 1),
+		("Ntfs", "Boot File System", 2),
+		("Fastfat", "Boot File System", 2),
+		("KSecDD", "Base", 1),
+		("Null", "Base", 1),
+		("Npfs", "File System", 2),
+	]
+	if profile == "gui":
+		drivers.extend([
+			("macusb", "Keyboard Port", 1),
+			("mouclass", "Pointer Class", 1),
+			("kbdclass", "Keyboard Class", 1),
+			("r128mp", "Video Init", 1),
+			("macfb", "Video", 1),
+			("macsnd", "Base", 1),
+			("NDIS", "NDIS Wrapper", 1),
+			("gmacdrv", "NDIS", 1),
+			("Tcpip", "PNP_TDI", 1),
+			("AFD", "TDI", 1),
+		])
+	return [
+		(name, group, rf"system32\drivers\{name.lower()}.sys", kind)
+		for name, group, kind in drivers if (OUT_DIR / f"{name.lower()}.sys").is_file()
+	]
+
+
+def format_windows_partition(
+	fat: Path, label: str, start: int, sectors: int, ntfs: Path | None,
+) -> None:
+	"""Use the existing FAT tools for staging and keep shortcut volume IDs valid."""
+	serial = []
+	if ntfs:
+		with ntfs.open("wb") as image:
+			image.truncate(sectors * SECTOR)
+		run(["mkntfs", "-FQ", "-L", label, "-s", str(SECTOR), "-H", "16", "-S", "63",
+			 "-p", str(start), str(ntfs)])
+		with ntfs.open("rb") as image:
+			image.seek(0x48)  # XP reports the low 32 bits of the NTFS serial.
+			serial = ["-i", f"{int.from_bytes(image.read(4), 'little'):08x}"]
+	with fat.open("wb") as image:
+		image.truncate(sectors * SECTOR)
+	run(["mkfs.fat", "-F", "16", "-n", label, *serial, str(fat)])
+
+
+def populate_ntfs(fat: Path, ntfs: Path) -> None:
+	# Use a private appliance. No host mount, loop devices or root required.
+	with tempfile.TemporaryDirectory(dir=fat.parent) as directory:
+		run(["mcopy", "-s", "-i", str(fat), "::/*", directory])
+		files = sorted(str(path) for path in Path(directory).iterdir())
+		run(["guestfish", "--format=raw", "-a", str(ntfs), "-m", "/dev/sda", "copy-in", *files, "/"])
+
+
+def require_storage_drivers(bus_driver: str, storage_test: bool) -> None:
+	for name in ("ntfs.sys", "mountmgr.sys", bus_driver, "fastfat.sys"):
+		if not (OUT_DIR / name).is_file():
+			raise FileNotFoundError(f"Missing {name}, run drivers/build_drivers.py")
+	if storage_test and not (OUT_DIR / "stortest.exe").is_file():
+		raise FileNotFoundError("Missing stortest.exe, run tests/build_stortest.py")
+
+
 def build_disk(
 	disk_path: Path,
 	mode: str = "disk",
@@ -939,7 +1000,15 @@ def build_disk(
 	xp_x86_iso: Path | None = DEFAULT_XP_X86_ISO,
 	service_test: bool = False,
 	include_third_party: bool = True,
+	ntfs: bool = False,
+	storage_test: bool = False,
 ) -> None:
+	if storage_test and (not ntfs or profile == "probe"):
+		raise ValueError("--storage-test requires --ntfs and a profile that launches smss.exe")
+	if ntfs:
+		if mode != "disk":
+			raise ValueError("--ntfs requires --mode disk")
+		require_storage_drivers("macide.sys", storage_test)
 	if service_test and profile != "gui":
 		raise ValueError("--service-test requires --profile gui")
 	bundle = packages.prepare() if profile == "gui" and include_third_party else packages.Bundle()
@@ -951,42 +1020,10 @@ def build_disk(
 	hive_dir = tmp_dir / "_hives"
 	hive_dir.mkdir(parents=True, exist_ok=True)
 
-	boot_drivers: list[tuple[str, str, str, int]] = []
-	if (OUT_DIR / "ramdisk.sys").exists():
-		boot_drivers.append(("Ramdisk", "Boot Bus Extender", "system32\\drivers\\ramdisk.sys", 1))
-	if (OUT_DIR / "macide.sys").exists():
-		boot_drivers.append(("macide", "Primary Disk", "system32\\drivers\\macide.sys", 1))
-	if (OUT_DIR / "fastfat.sys").exists():
-		boot_drivers.append(("Fastfat", "Boot File System", "system32\\drivers\\fastfat.sys", 2))
-	if (OUT_DIR / "ksecdd.sys").exists():
-		boot_drivers.append(("KSecDD", "Base", "system32\\drivers\\ksecdd.sys", 1))
-	if (OUT_DIR / "null.sys").exists():
-		boot_drivers.append(("Null", "Base", "system32\\drivers\\null.sys", 1))
-	if (OUT_DIR / "npfs.sys").exists():
-		boot_drivers.append(("Npfs", "File System", "system32\\drivers\\npfs.sys", 2))
-	if profile == "gui":
-		if (OUT_DIR / "macusb.sys").exists():
-			boot_drivers.append(("macusb", "Keyboard Port", "system32\\drivers\\macusb.sys", 1))
-		if (OUT_DIR / "mouclass.sys").exists():
-			boot_drivers.append(("mouclass", "Pointer Class", "system32\\drivers\\mouclass.sys", 1))
-		if (OUT_DIR / "kbdclass.sys").exists():
-			boot_drivers.append(("kbdclass", "Keyboard Class", "system32\\drivers\\kbdclass.sys", 1))
-		if (OUT_DIR / "r128mp.sys").exists():
-			boot_drivers.append(("r128mp", "Video Init", "system32\\drivers\\r128mp.sys", 1))
-		if (OUT_DIR / "macfb.sys").exists():
-			boot_drivers.append(("macfb", "Video", "system32\\drivers\\macfb.sys", 1))
-		if (OUT_DIR / "macsnd.sys").exists():
-			boot_drivers.append(("macsnd", "Base", "system32\\drivers\\macsnd.sys", 1))
-		if (OUT_DIR / "ndis.sys").exists():
-			boot_drivers.append(("NDIS", "NDIS Wrapper", "system32\\drivers\\ndis.sys", 1))
-		if (OUT_DIR / "gmacdrv.sys").exists():
-			boot_drivers.append(("gmacdrv", "NDIS", "system32\\drivers\\gmacdrv.sys", 1))
-		if (OUT_DIR / "tcpip.sys").exists():
-			boot_drivers.append(("Tcpip", "PNP_TDI", "system32\\drivers\\tcpip.sys", 1))
-		if (OUT_DIR / "afd.sys").exists():
-			boot_drivers.append(("AFD", "TDI", "system32\\drivers\\afd.sys", 1))
-
+	boot_drivers = boot_driver_services(profile)
 	boot_execute = ["ppcprobe"] if profile == "smss" else []
+	if storage_test:
+		boot_execute.insert(0, "stortest")
 	subsystems = None
 	if profile == "win32-base":
 		from mk_system_hive import REG_EXPAND_SZ, REG_MULTI_SZ, utf16le_multi, utf16le_z
@@ -1050,10 +1087,9 @@ def build_disk(
 		print(f"[disk] built standalone RAM disk {disk_path} ({disk_path.stat().st_size // (1024*1024)} MiB)")
 		return
 
-	# Build Partition 2 (FAT16, 144 MiB)
-	with open(p2_img, "wb") as f:
-		f.truncate(P2_CNT * SECTOR)
-	run(["mkfs.fat", "-F", "16", "-n", "WINXP", str(p2_img)])
+	# Stage the Windows partition using the shared FAT builder.
+	ntfs_img = tmp_dir / "_part2.ntfs" if ntfs else None
+	format_windows_partition(p2_img, "WINXP", P2_LBA, P2_CNT, ntfs_img)
 	populate_windows_tree(
 		str(p2_img),
 		hive_dir,
@@ -1065,6 +1101,13 @@ def build_disk(
 		syswow32_dir=syswow32_dir,
 		xp_x86_iso=xp_x86_iso,
 	)
+
+	if storage_test:
+		mcopy(str(p2_img), OUT_DIR / "stortest.exe", "::/WINDOWS/system32/stortest.exe")
+	if ntfs_img:
+		populate_ntfs(p2_img, ntfs_img)
+		p2_img.unlink()
+		p2_img = ntfs_img
 
 	if mode == "ramdisk":
 		ram_sectors = ram_mb * 1024 * 1024 // SECTOR
@@ -1102,8 +1145,8 @@ def build_disk(
 		struct.pack_into("<I", mbr, 0x1B8, 0x58505043)  # 'CPXP'
 		# Part 1: 0x41 PReP
 		struct.pack_into("<BBBBBBBBII", mbr, 0x1BE, 0x00, 0, 1, 0, 0x41, 0, 1, 0, P1_LBA, P1_CNT)
-		# Part 2: 0x06 FAT16 OS partition
-		struct.pack_into("<BBBBBBBBII", mbr, 0x1CE, 0x00, 0, 1, 0, 0x06, 0, 1, 0, P2_LBA, P2_CNT)
+		# Part 2: NTFS or FAT16 Windows partition
+		struct.pack_into("<BBBBBBBBII", mbr, 0x1CE, 0x00, 0, 1, 0, 0x07 if ntfs else 0x06, 0, 1, 0, P2_LBA, P2_CNT)
 		# Part 3: 0x06 FAT16 ARC system partition
 		struct.pack_into("<BBBBBBBBII", mbr, 0x1DE, 0x00, 0, 1, 0, 0x06, 0, 1, 0, P3_LBA, P3_CNT)
 		# Part 4: 0xEE active 0x7F magic marker for arcunin NVRAM
@@ -1163,6 +1206,8 @@ def main() -> int:
 	ap.add_argument("--ram-mb", type=int, default=12)
 	add_wowppc_options(ap)
 	ap.add_argument("--no-third-party", action="store_true", help="Skip bundled applications on GUI images")
+	ap.add_argument("--ntfs", action="store_true", help="Format the IDE Windows partition as NTFS (requires mkntfs and guestfish)")
+	ap.add_argument("--storage-test", action="store_true", help="Run stortest.exe from BootExecute on --ntfs images")
 	ap.add_argument("--service-test", action="store_true", help="Run the SCM and LSA smoke test on GUI boot")
 	args = ap.parse_args()
 	build_disk(
@@ -1177,6 +1222,8 @@ def main() -> int:
 		syswow32_dir=args.syswow32_dir,
 		xp_x86_iso=args.xp_x86_iso,
 		service_test=args.service_test,
+		ntfs=args.ntfs,
+		storage_test=args.storage_test,
 	)
 	return 0
 

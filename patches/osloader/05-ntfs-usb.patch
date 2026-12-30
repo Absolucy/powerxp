@@ -1,0 +1,29 @@
+diff --git a/base/boot/bldr/osloader.c b/base/boot/bldr/osloader.c
+index f13d4a0691ec2a0d210831e6644b5ca0e4cfd2b6..81fa3e644908a20a1e3239008f31f6df789517a2 100644
+--- a/base/boot/bldr/osloader.c
++++ b/base/boot/bldr/osloader.c
+@@ -1117,10 +1117,23 @@ Return Value:
+                 }
+                 sprintf(SynthOsLoader, "OSLOADER=%s", Argv[0]);
+                 sprintf(SynthSysPart, "SYSTEMPARTITION=%s", AutoPartBuf);
++                AutoDirectPrompt = directBoot;
++
++                // A split USB stick keeps the ARC loader on FAT partition 1.
++                // Only the marked layout puts Windows on a separate partition.
++                if (partLen >= sizeof("partition(1)") - 1 &&
++                    !_stricmp(AutoPartBuf + partLen - (sizeof("partition(1)") - 1), "partition(1)")) {
++                    sprintf(probePath, "%s\\xp\\ntfs.p2", AutoPartBuf);
++                    if (ArcOpen(probePath, ArcOpenReadOnly, &probeFid) == ESUCCESS) {
++                        ArcClose(probeFid);
++                        AutoPartBuf[partLen - 2] = '2';
++                        directBoot = TRUE;
++                        AutoDirectPrompt = FALSE;
++                    }
++                }
+                 if (directBoot) {
+                     sprintf(SynthLoadPart, "OSLOADPARTITION=%s", AutoPartBuf);
+                     sprintf(SynthOptions, "OSLOADOPTIONS=%s", AutoExtraOpts);
+-                    AutoDirectPrompt = TRUE;
+                 } else {
+                     const CHAR *rdFile = AutoHasZstd ? "xp.zst" : "xp.img";
+                     strcpy(SynthLoadPart, "OSLOADPARTITION=ramdisk(0)");

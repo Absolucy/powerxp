@@ -1,11 +1,13 @@
-Expose USB boot disks during driver initialization so the XP boot volume is
-visible in time.
+Expose USB disks during boot and return device names and MBR identities
+to XP Mount Manager. Serialize write-through requests and disk cache flushes
+in the USB mass-storage worker. Unsupported flushes follow the XP file
+system convention, while failed commands remain errors after retries.
 
 diff --git a/@macintosh/macusbdrv/source/usbms.c b/@macintosh/macusbdrv/source/usbms.c
-index b8d47b2ada9b3676ee2fe031fcf4afb05e909ad2..90dcccdbb260cd6b09ea476016c7caa9f56bdcea 100644
+index b8d47b2ada9b3676ee2fe031fcf4afb05e909ad2..4969a9fbc61895b2d1a0a023e76157635302004a 100644
 --- a/@macintosh/macusbdrv/source/usbms.c
 +++ b/@macintosh/macusbdrv/source/usbms.c
-@@ -4,6 +4,8 @@
+@@ -4,8 +4,11 @@
  #define DEVL 1
  #include <ntddk.h>
  #include <ntdddisk.h>
@@ -13,17 +15,121 @@ index b8d47b2ada9b3676ee2fe031fcf4afb05e909ad2..90dcccdbb260cd6b09ea476016c7caa9
 +#include <ntddvol.h>
  #include <ntddcdrm.h>
  #include <stdio.h>
++#include <macvolume.h>
  #include "usbms.h"
-@@ -652,6 +654,8 @@ static VOID UsbMsProcessIrp(PIRP Irp) {
+ #include "ramdisk.h"
+ 
+@@ -26,8 +29,10 @@
+ #define SCSI_READ_CAPACITY      0x25u
+ #define SCSI_READ_10            0x28u
+ #define SCSI_WRITE_10           0x2Au
++#define SCSI_SYNC_CACHE_10      0x35u
+ 
+ #define SCSI_SENSE_NOT_READY    0x02u
++#define SCSI_SENSE_ILLEGAL_REQUEST 0x05u
+ #define SCSI_SENSE_UNIT_ATTN    0x06u
+ 
+ #define USBMS_MAX_DEVICES       8
+@@ -132,6 +137,7 @@ static LIST_ENTRY s_IrpQueue;
+ static KEVENT s_QueueEvent;
+ static volatile BOOLEAN s_StopWorker = FALSE;
+ static PVOID s_WorkerThread = NULL;
++static PDRIVER_DISPATCH s_DefaultFlush;
+ 
+ static VOID UsbMsWriteBe32(UCHAR *p, ULONG v) {
+     p[0] = (UCHAR)((v >> 24) & 0xFFu);
+@@ -408,11 +414,25 @@ static NTSTATUS UsbMsScsiExec(
+ 
+             if (NT_SUCCESS(UsbMsBotTransactionLocked(
+                     Target, Lun, senseCdb, 6, senseBuf, sizeof(senseBuf), TRUE,
+-                    &senseGot, &senseCsw)) && senseCsw == 0 && senseGot >= 13) {
+-                senseKey = senseBuf[2] & 0x0Fu;
+-                asc = senseBuf[12];
++                    &senseGot, &senseCsw)) && senseCsw == 0) {
++                UCHAR response = senseBuf[0] & 0x7Fu;
++                if ((response == 0x72 || response == 0x73) && senseGot >= 8) {
++                    senseKey = senseBuf[1] & 0x0Fu;
++                    asc = senseBuf[2];
++                } else if (senseGot >= 13) {
++                    senseKey = senseBuf[2] & 0x0Fu;
++                    asc = senseBuf[12];
++                }
+             }
+ 
++            // Fastfat and NTFS handle an unsupported flush themselves. Preserve
++            // media and transport errors, including exhausted retries.
++            if (Cdb[0] == SCSI_SYNC_CACHE_10 && senseKey == SCSI_SENSE_ILLEGAL_REQUEST &&
++                (asc == 0x20 || asc == 0x24)) {
++                status = STATUS_INVALID_DEVICE_REQUEST;
++                break;
++            }
++            status = STATUS_IO_DEVICE_ERROR;
+             if (senseKey == SCSI_SENSE_UNIT_ATTN) {
+                 continue;
+             }
+@@ -425,7 +445,6 @@ static NTSTATUS UsbMsScsiExec(
+                 continue;
+             }
+ 
+-            status = STATUS_IO_DEVICE_ERROR;
+             break;
+         }
+     }
+@@ -481,6 +500,13 @@ static NTSTATUS UsbMsReadCapacity(
+     return STATUS_SUCCESS;
+ }
+ 
++// Run on the same FIFO as data transfers. LBA and block count zero cover
++// the entire LUN, with IMMED clear to wait for media.
++static NTSTATUS UsbMsSynchronizeCache(PUSBMS_TARGET Target, ULONG Generation, UCHAR Lun) {
++    UCHAR cdb[10] = { SCSI_SYNC_CACHE_10 };
++    return UsbMsScsiExec(Target, Generation, Lun, cdb, sizeof(cdb), NULL, 0, FALSE, NULL);
++}
++
+ static NTSTATUS UsbMsReadWriteBlocks(
+     PUSBMS_DISK_EXT Disk,
+     PUSBMS_TARGET Target,
+@@ -625,6 +651,13 @@ static VOID UsbMsProcessIrp(PIRP Irp) {
+                 startLba = (ULONG)(absOff >> disk->SectorShift);
+                 numBlocks = length >> disk->SectorShift;
+                 status = UsbMsReadWriteBlocks(disk, target, targetGen, startLba, numBlocks, sysBuf, isWrite);
++                if (NT_SUCCESS(status) && isWrite && (stack->Flags & SL_WRITE_THROUGH)) {
++                    NTSTATUS flush = UsbMsSynchronizeCache(target, targetGen, disk->Lun);
++                    // USB sticks without cache commands still accept WRITE(10).
++                    if (flush != STATUS_INVALID_DEVICE_REQUEST) {
++                        status = flush;
++                    }
++                }
+                 if (NT_SUCCESS(status)) {
+                     info = length;
+                     // The CPU copied this in, so it may still sit in the D-cache, and
+@@ -646,12 +679,25 @@ static VOID UsbMsProcessIrp(PIRP Irp) {
+             DbgPrint("[macusb] USBMS IRP %s err off=%08x len=%u lim=%08x st=%08x\n",
+                 isWrite ? "WR" : "RD", byteOff.LowPart, length, (ULONG)devLimit, status);
+         }
++    } else if (stack->MajorFunction == IRP_MJ_FLUSH_BUFFERS) {
++        status = UsbMsSynchronizeCache(target, targetGen, disk->Lun);
+     } else if (stack->MajorFunction == IRP_MJ_DEVICE_CONTROL) {
+         ULONG code = stack->Parameters.DeviceIoControl.IoControlCode;
+         ULONG outLen = stack->Parameters.DeviceIoControl.OutputBufferLength;
  
          switch (code) {
++        case IOCTL_MOUNTDEV_QUERY_DEVICE_NAME:
++        case IOCTL_MOUNTDEV_QUERY_UNIQUE_ID:
++            if (part != NULL) {
++                status = MacVolumeQuery(code, Irp->AssociatedIrp.SystemBuffer, outLen, &info,
++                                        disk->DiskNumber, part->PartitionNumber,
++                                        disk->DiskSignature, &part->StartingOffset);
++            }
++            break;
++
          case IOCTL_DISK_CHECK_VERIFY:
 +        case IOCTL_STORAGE_CHECK_VERIFY:
 +        case IOCTL_STORAGE_CHECK_VERIFY2:
          case IOCTL_CDROM_CHECK_VERIFY:
              if ((devObj->Flags & DO_VERIFY_VOLUME) &&
                  !(stack->Flags & SL_OVERRIDE_VERIFY_VOLUME)) {
-@@ -684,6 +688,7 @@ static VOID UsbMsProcessIrp(PIRP Irp) {
+@@ -684,6 +730,7 @@ static VOID UsbMsProcessIrp(PIRP Irp) {
  
          case IOCTL_DISK_GET_DRIVE_GEOMETRY:
          case IOCTL_DISK_GET_MEDIA_TYPES:
@@ -31,7 +137,7 @@ index b8d47b2ada9b3676ee2fe031fcf4afb05e909ad2..90dcccdbb260cd6b09ea476016c7caa9
          case IOCTL_CDROM_GET_DRIVE_GEOMETRY:
              if (outLen < sizeof(DISK_GEOMETRY)) {
                  status = STATUS_BUFFER_TOO_SMALL;
-@@ -707,9 +712,95 @@ static VOID UsbMsProcessIrp(PIRP Irp) {
+@@ -707,9 +754,95 @@ static VOID UsbMsProcessIrp(PIRP Irp) {
              break;
  
          case IOCTL_DISK_VERIFY:
@@ -127,7 +233,22 @@ index b8d47b2ada9b3676ee2fe031fcf4afb05e909ad2..90dcccdbb260cd6b09ea476016c7caa9
          case IOCTL_DISK_GET_PARTITION_INFO:
              if (disk->IsCdRom) {
                  status = STATUS_INVALID_DEVICE_REQUEST;
-@@ -1274,7 +1365,7 @@ static NTSTATUS UsbMsCreateLunDevice(PUSBMS_TARGET Target, UCHAR Lun) {
+@@ -829,6 +962,14 @@ BOOLEAN UsbMsIsDevice(PDEVICE_OBJECT DeviceObject) {
+     return (BOOLEAN)(sig == SIGNATURE_USBMS_DISK || sig == SIGNATURE_USBMS_PART);
+ }
+ 
++static NTSTATUS UsbMsFlushBuffers(PDEVICE_OBJECT DeviceObject, PIRP Irp) {
++    if (DeviceObject->DeviceType == FILE_DEVICE_DISK &&
++        DeviceObject != RamdiskDeviceObject && UsbMsIsDevice(DeviceObject)) {
++        return UsbMsEnqueueIrp(Irp);
++    }
++    return s_DefaultFlush(DeviceObject, Irp);
++}
++
+ NTSTATUS UsbMsReadWrite(PDEVICE_OBJECT DeviceObject, PIRP Irp) {
+     (VOID)DeviceObject;
+     return UsbMsEnqueueIrp(Irp);
+@@ -1274,7 +1415,7 @@ static NTSTATUS UsbMsCreateLunDevice(PUSBMS_TARGET Target, UCHAR Lun) {
      }
  
      // 512-byte disk / USB flash drive: \Device\HarddiskN\Partition0..M.
@@ -136,3 +257,12 @@ index b8d47b2ada9b3676ee2fe031fcf4afb05e909ad2..90dcccdbb260cd6b09ea476016c7caa9
          // Defer boot-time 512-byte USB disks until after IoAssignDriveLetters
          // runs so the internal SSD always claims Harddisk0 / C:. Skip deferral
          // when the Setup ramdisk is loaded (text-mode Setup needs the USB stick
+@@ -1539,6 +1680,8 @@ NTSTATUS UsbMsInit(PDRIVER_OBJECT Driver) {
+             NULL
+             );
+         ZwClose(threadHandle);
++        s_DefaultFlush = Driver->MajorFunction[IRP_MJ_FLUSH_BUFFERS];
++        Driver->MajorFunction[IRP_MJ_FLUSH_BUFFERS] = UsbMsFlushBuffers;
+     }
+     return status;
+ }
