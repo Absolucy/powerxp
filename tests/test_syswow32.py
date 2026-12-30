@@ -1,4 +1,4 @@
-"""PowerXP must not combine SP1 Win32 structures with SP3 guest DLLs."""
+"""PowerXP SysWOW32 media and native USER32 layout checks."""
 
 import shutil
 import struct
@@ -12,6 +12,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "qemu_boot"))
 import build_disk as disk
 
 
+def write_pe32(path, base, size, machine=0x14C):
+	image = bytearray(0x200)
+	image[:2] = b"MZ"
+	struct.pack_into("<I", image, 0x3C, 0x80)
+	struct.pack_into("<4sH14xH2xH", image, 0x80, b"PE\0\0", machine, 0xE0, 0x10B)
+	struct.pack_into("<I", image, 0x98 + 28, base)
+	struct.pack_into("<I", image, 0x98 + 56, size)
+	path.write_bytes(image)
+
+
 class SysWow32Tests(unittest.TestCase):
 	def setUp(self):
 		self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -21,6 +31,46 @@ class SysWow32Tests(unittest.TestCase):
 		for name in disk.SYSWOW32_FILES:
 			(self.cache / name).write_bytes(b"old")
 		self.iso = self.root / "xp.iso"
+
+	def test_native_user32_must_not_alias_x86_button_proc(self):
+		# 0x77D6072C was both a native USER32 descriptor and a branch
+		# target in the SP1 x86 button procedure during WM_SETTEXT.
+		native = self.root / "user32.dll"
+		guest = self.cache / "USER32.DLL"
+		write_pe32(native, 0x77CC0000, 0xEE000, machine=0x1F0)
+		write_pe32(guest, 0x77D40000, 0x8C000)
+		with (
+			patch.object(disk, "OUT_DIR", self.root),
+			patch.object(disk, "mcopy"),
+			patch.object(disk, "mmd"),
+			patch.object(disk, "check_syswow32", return_value=[guest]),
+		):
+			(self.root / "wowppc.dll").touch()
+			with self.assertRaisesRegex(ValueError, "0x77CC0000.*overlaps.*USER32.DLL"):
+				disk.populate_windows_tree("", self.root, profile="gui", syswow32_dir=self.cache)
+			disk.populate_windows_tree("", self.root, profile="win32-base", syswow32_dir=self.cache)
+		write_pe32(native, 0x7C700000, 0xEE000, machine=0x1F0)
+		disk.check_wowppc_user32(native, [guest])
+
+	def test_other_guest_dlls_can_touch_but_not_overlap_native_user32(self):
+		native = self.root / "user32.dll"
+		guest = self.cache / "extra.dll"
+		write_pe32(native, 0x7C700000, 0xEE000, machine=0x1F0)
+		write_pe32(guest, 0x7C6F0000, 0x10000)
+		disk.check_wowppc_user32(native, [guest])
+		write_pe32(guest, 0x7C6F0000, 0x11000)
+		with self.assertRaisesRegex(ValueError, "extra.dll"):
+			disk.check_wowppc_user32(native, [guest])
+
+	@unittest.skipUnless(
+		(disk.OUT_DIR / "user32.dll").is_file() and all(
+			(disk.SYSWOW32_CACHE_DIR / name).is_file() for name in disk.SYSWOW32_FILES
+		),
+		"Built PowerPC USER32 and XP SP1 x86 cache required",
+	)
+	def test_built_user32_and_x86_images_have_separate_ranges(self):
+		files = disk.check_syswow32(disk.SYSWOW32_CACHE_DIR, complete=True)
+		disk.check_wowppc_user32(disk.OUT_DIR / "user32.dll", files)
 
 	def test_legacy_cache_is_not_an_offline_fallback(self):
 		with self.assertRaises(FileNotFoundError):

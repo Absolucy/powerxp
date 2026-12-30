@@ -688,7 +688,6 @@ def write_ninja(gen: dict[str, Path]) -> Path:
 		f"{' '.join(ninja_esc(x) for x in gdi_link_inputs)} | {ninja_esc(gen['gdi32.def'])}"
 	)
 	lines.append(f"  def_file = {ninja_esc(gen['gdi32.def'])}")
-	# 0x77C00000..0x77C7E000 leaves clean headroom below user32.dll (0x77CC0000) and advapi32.dll (0x77DD0000).
 	lines.append(f"  link_flags = /subsystem:windows,5.01 /version:5.01 /base:0x77C00000 /noentry /merge:.reldata=.rdata /noimplib")
 	lines.append("  desc = gdi32.dll")
 	lines.append("")
@@ -777,9 +776,11 @@ def write_ninja(gen: dict[str, Path]) -> Path:
 		f"{' '.join(ninja_esc(x) for x in user_link_inputs)} | {ninja_esc(gen['user32.def'])}"
 	)
 	lines.append(f"  def_file = {ninja_esc(gen['user32.def'])}")
-	# PPC user32.dll is ~0xEE000 bytes; 0x77CC0000 avoids overlapping advapi32.dll at 0x77DD0000.
+	# win32k shares native USER32 callback addresses with WOWPPC. Keep
+	# these descriptors outside the x86 DLLs. At the old base (0x77CC0000)
+	# one occupied 0x77D6072C, a branch target in SP1 x86 ButtonWndProc.
 	lines.append(
-		"  link_flags = /subsystem:windows,5.01 /version:5.01 /base:0x77CC0000 "
+		"  link_flags = /subsystem:windows,5.01 /version:5.01 /base:0x7C700000 "
 		"/entry:UserClientDllInitialize /merge:.reldata=.rdata /noimplib"
 	)
 	lines.append("  desc = user32.dll")

@@ -21,7 +21,7 @@ PowerXP boots directly from a hybrid APM+MBR USB stick image (`out/xp_usb.img`, 
 - **Boot and Kernel:** `osloader.exe`, `ntkrnlmp.exe`, `hal.dll` (Mac99 Uni-North + MPIC), `bootvid.dll`, `kdcom.dll`, `libcntpr.lib`
 - **Storage, Filesystem, Input, and Video Drivers:** `fastfat.sys`, `npfs.sys` (named pipes), `null.sys`, `ramdisk.sys`, `wmilib.sys`, `kbdclass.sys`, `mouclass.sys`, `macusb.sys` (OHCI USB keyboard, mouse, hub, and mass storage), `macide.sys`, `macfb.sys` / `framebuf.dll`, `r128mp.sys` / `r128disp.dll`
 - **Win32 Subsystem and Core DLLs:** `ntdll.dll`, `smss.exe`, `csrsrv.dll`, `csrss.exe`, `basesrv.dll`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll`, `advapi32.dll`, `msvcrt.dll`, `rpcrt4.dll`, `ole32.dll`, `oleaut32.dll` (full Wine/ReactOS OLE Automation + `ITypeLib`/`ITypeInfo` + PowerPC `DispCallFunc` + `stdole2.tlb`), `sxs.dll`, `msimg32.dll`, `winmm.dll`, `macsnd.dll`, `usp10.dll` (Uniscribe), `riched20.dll` (RichEdit 3.0) + `riched32.dll`, `gdiplus.dll` (GDI+ 1.0 + WinSxS `Microsoft.Windows.GdiPlus` 1.0.10.0)
-- **WOWPPC.** The optional maciNTosh runtime runs 32-bit x86 applications with retail XP SP1 DLLs in `C:\WINDOWS\SysWOW32`. Tested in QEMU with x86 Notepad, locale queries, threads and Winsock UDP loopback.
+- **WOWPPC.** The optional maciNTosh runtime runs 32-bit x86 applications with retail XP SP1 DLLs in `C:\WINDOWS\SysWOW32`. Tested in QEMU with x86 Notepad, locale queries, threads, Winsock UDP loopback and BYOND 334 single-player movement.
 - **Services and local security.** Native PowerPC `services.exe` runs the XP Service Control Manager (SCM). Winlogon starts `lsass.exe`, which connects to the kernel security reference monitor and hosts `SamSs`. The XP `sc.exe` utility can query, configure, start and stop local services. Tested in QEMU on G4 and G3 (750).
 - **Internet Explorer 6, Scripting, and XML:** `iexplore.exe`, `mshtml.dll`, `mshtmled.dll`, `msls31.dll`, `mlang.dll`, `wininet.dll`, `urlmon.dll`, `version.dll`, `schannel.dll` (TLS 1.2/1.3 via mbedTLS), `wintrust.dll`, `imgutil.dll`, `pngfilt.dll`, `inetcpl.cpl` + `inetcplc.dll`, `jscript.dll`, `vbscript.dll`, `msxml3.dll` (full DOM, XPath, XSLPattern, XSLT via static `libxml2` + `libxslt`, SAX2, MXWriter, XSD schema cache, and `XMLHTTP`)
 - **Shell, Theming, and Common Controls:** `winlogon.exe` (with built-in theme service), `uxtheme.dll`, `luna.msstyles`, `Bliss.bmp`, `comctl32.dll` (v5.82 and WinSxS v6.0), `comdlg32.dll`, `shlwapi.dll`, `shell32.dll` (48x48 XP Luna drive and folder icons), `shdocvw.dll` / `shdoclc.dll`, `browseui.dll` / `browselc.dll`, `shimgvw.dll` (Windows Picture and Fax Viewer), `explorer.exe`
@@ -231,6 +231,10 @@ python3 -P win32gui/build_win32_gui.py
 make -C "$MACINTOSH_DIR/wx86cpu" wowppc.dll
 ```
 
+Native `user32.dll` links at `0x7C700000`. Win32k shares its PowerPC callback descriptors with WOWPPC. The old image at `0x77CC0000` placed one descriptor at `0x77D6072C`, also a valid branch target in the XP SP1 x86 button procedure. WOWPPC mistook a `WM_SETTEXT` branch for a callback and Dream Seeker stayed at "Connecting". The GUI image builders now reject overlaps between native USER32 and the selected x86 DLLs.
+
+For an existing SP1 install, run `python3 -P win32gui/build_win32_gui.py` and replace `C:\WINDOWS\system32\user32.dll` offline with `out/user32.dll`, or rebuild the boot image. Keep the retail x86 `C:\WINDOWS\SysWOW32\user32.dll`. This address change needs no new `wowppc.dll`.
+
 Both builders accept `--xp-x86-iso PATH`, `--syswow32-dir DIR` and `--wowppc-dll PATH` for newly assembled Windows trees. The default CD is `~/Documents/References/other-crap/en_windows_xp_sp1.iso`. The first run replaces the old `out/syswow32` cache, including the copied Winsock provider, with 45 files from the CD. The builders check the SP1 core DLL versions and the `msafd.dll` forwarder. USB `--ramdisk` packages an existing `out/xp.img`, so rebuild that image first if you use this mode.
 
 ```bash
@@ -273,6 +277,8 @@ qemu-system-ppc-nt \
 ### WOWPPC smoke test
 
 Boot a GUI image, press Windows+R and run `C:\WINDOWS\SysWOW32\notepad.exe`. Type a line of text to exercise the x86 syscall path, window creation and keyboard callbacks. The desktop shortcut opens the native PowerPC Notepad.
+
+For a callback regression check on a 750, start Dream Seeker 334 with the late-2003 `cellautomata.dmb` on the command line. Cancel key creation and log in as Guest. Wait for the map and "Running world in single-user mode", then use the arrow keys to check movement. The file connection exercises the button handler when updating the Host controls. A standalone server launch skips that UI path.
 
 ### Service controller and LSASS
 

@@ -68,6 +68,41 @@ def resolve_wowppc_dll(wowppc_dll: Path | None) -> Path | None:
 	return None
 
 
+def _pe32_image_range(path: Path) -> tuple[int, int]:
+	"""Return the preferred [ImageBase, ImageBase + SizeOfImage) from a PE32 image."""
+	with path.open("rb") as f:
+		dos = f.read(64)
+		if len(dos) != 64 or dos[:2] != b"MZ":
+			raise ValueError(f"Invalid DOS header in {path}")
+		f.seek(struct.unpack_from("<I", dos, 0x3C)[0])
+		header = f.read(24)  # PE signature and COFF header
+		if len(header) != 24 or header[:4] != b"PE\0\0" or struct.unpack_from("<H", header, 20)[0] < 60:
+			raise ValueError(f"Invalid PE header in {path}")
+		optional = f.read(60)  # through SizeOfImage
+	if len(optional) != 60 or struct.unpack_from("<H", optional)[0] != 0x10B:
+		raise ValueError(f"Invalid PE32 header in {path}")
+	base = struct.unpack_from("<I", optional, 28)[0]
+	size = struct.unpack_from("<I", optional, 56)[0]
+	if not size or base + size > 1 << 32:
+		raise ValueError(f"Invalid PE32 image range in {path}")
+	return base, base + size
+
+
+def check_wowppc_user32(native: Path, files: list[Path]) -> None:
+	# win32k shares native USER32 callback addresses with WOWPPC. A guest
+	# branch to the same address would be mistaken for a native callback.
+	start, end = _pe32_image_range(native)
+	for guest in files:
+		if guest.suffix.lower() not in (".dll", ".drv"):
+			continue
+		low, high = _pe32_image_range(guest)
+		if start < high and low < end:
+			raise ValueError(
+				f"WOWPPC native {native} [0x{start:08X}, 0x{end:08X}) overlaps "
+				f"x86 {guest} [0x{low:08X}, 0x{high:08X}). Rebuild native USER32 with win32gui/build_win32_gui.py."
+			)
+
+
 def check_syswow32(directory: Path, *, complete: bool = False) -> list[Path]:
 	core = ("ntdll.dll", "kernel32.dll", "user32.dll", "gdi32.dll")
 	if complete:
@@ -335,6 +370,8 @@ def populate_windows_tree(
 						files = [sw_dir / name for name in SYSWOW32_FILES]
 					else:
 						files = check_syswow32(syswow32_dir)
+					if profile == "gui":
+						check_wowppc_user32(OUT_DIR / "user32.dll", files)
 					mcopy(part_img, wp_dll, "::/WINDOWS/system32/wowppc.dll")
 					mmd(part_img, "::/WINDOWS/SysWOW32")
 					for swf in files:
