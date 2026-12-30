@@ -15,7 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 
-BOOT_ISO = Path("/home/lucy/Code/compiler-stuff/nt5-kernel-build/out/arc_boot.img")
+BOOT_ISO = Path(__file__).resolve().parents[1] / "out/arc_boot.img"
 
 
 class SimpleQmp:
@@ -41,7 +41,14 @@ class SimpleQmp:
 		if arguments:
 			req["arguments"] = arguments
 		self.fp.write((json.dumps(req) + "\n").encode("utf-8"))
-		return self._recv()
+		reply = self._recv()
+		if "error" in reply:
+			raise ValueError(f"{execute}: {reply['error']['desc']}")
+		return reply
+
+	def close(self) -> None:
+		self.fp.close()
+		self.sock.close()
 
 	def screenshot(self, path: Path) -> None:
 		self.cmd("screendump", filename=str(path), format="png")
@@ -67,7 +74,7 @@ class SimpleQmp:
 		except Exception:
 			pass
 		try:
-			self.sock.close()
+			self.close()
 		except Exception:
 			pass
 
@@ -152,21 +159,26 @@ def check_persistence(boot1_log: str, boot2_log: str) -> None:
 		raise ValueError(f"persisted SAM user RID mismatch across reboot: {rid1} != {rid2}")
 
 
-def run_qemu(args: argparse.Namespace, case: Path) -> str:
-	case.mkdir(parents=True, exist_ok=True)
-	qmp_path = case / "qmp.sock"
-	qmp_path.unlink(missing_ok=True)
-	serial_path = case / "serial.log"
-	serial_path.unlink(missing_ok=True)
-	qemu_log = case / "qemu.log"
+def add_machine_options(ap: argparse.ArgumentParser) -> None:
+	ap.add_argument("disk", type=Path, nargs="?", default=None, help="Optional IDE disk image (index=0)")
+	ap.add_argument("--usb-disk", type=Path, default=None, help="Optional USB mass storage disk image")
+	ap.add_argument("--mem", type=int, default=512)
+	ap.add_argument("--boot-iso", type=Path, default=BOOT_ISO)
+	ap.add_argument("--cpu", default="", help="Optional QEMU -cpu model (e.g. 750 for G3)")
+	ap.add_argument("--gdb", type=int, default=0, help="Optional GDB TCP port (0 = disabled)")
+	ap.add_argument("--ati", action="store_true", help="Attach QEMU ati-vga Rage 128 Pro instead of default VGA")
+	ap.add_argument("--net", action="store_true", help="Attach QEMU user-mode SLIRP networking on Mac99 SunGEM NIC")
+	ap.add_argument("--no-net", action="store_true", help="Disable QEMU's default Mac99 SunGEM NIC (-nic none)")
 
+
+def qemu_command(args: argparse.Namespace, case: Path) -> list[str]:
 	cmd = [
 		"qemu-system-ppc-nt",
 		"-M", "mac99,via=pmu",
 		"-m", str(args.mem),
 		"-display", "none",
-		"-qmp", f"unix:{qmp_path},server=on,wait=off",
-		"-serial", f"file:{serial_path}",
+		"-qmp", f"unix:{case / 'qmp.sock'},server=on,wait=off",
+		"-serial", f"file:{case / 'serial.log'}",
 	]
 	if args.ati:
 		cmd += ["-vga", "none", "-device", "ati-vga,model=rage128p,vgamem_mb=16,guest_hwcursor=on"]
@@ -190,6 +202,18 @@ def run_qemu(args: argparse.Namespace, case: Path) -> str:
 	if args.gdb:
 		cmd += ["-gdb", f"tcp::127.0.0.1:{args.gdb}"]
 
+	return cmd
+
+
+def run_qemu(args: argparse.Namespace, case: Path) -> str:
+	case.mkdir(parents=True, exist_ok=True)
+	qmp_path = case / "qmp.sock"
+	qmp_path.unlink(missing_ok=True)
+	serial_path = case / "serial.log"
+	serial_path.unlink(missing_ok=True)
+	qemu_log = case / "qemu.log"
+
+	cmd = qemu_command(args, case)
 	print(f"[qemu] launching: {' '.join(cmd)}")
 	proc = subprocess.Popen(cmd, stdout=open(qemu_log, "w"), stderr=subprocess.STDOUT)
 
@@ -333,20 +357,12 @@ def arm_shutdown(disk: Path, case: Path, *, usb: bool = False) -> None:
 
 def main() -> int:
 	ap = argparse.ArgumentParser()
-	ap.add_argument("disk", type=Path, nargs="?", default=None, help="Optional IDE disk image (index=0)")
-	ap.add_argument("--usb-disk", type=Path, default=None, help="Optional USB mass storage disk image")
+	add_machine_options(ap)
 	ap.add_argument("--arc-setup", type=int, default=0, help="If >0, select 'Start Windows NT Setup' in ARC menu at this second")
 	ap.add_argument("--case-dir", type=Path, default=Path("/tmp/nt5_qemu"))
 	ap.add_argument("--seconds", type=int, default=35)
-	ap.add_argument("--mem", type=int, default=512)
-	ap.add_argument("--boot-iso", type=Path, default=BOOT_ISO)
-	ap.add_argument("--cpu", default="", help="Optional QEMU -cpu model (e.g. 750 for G3)")
 	ap.add_argument("--shots", default="10,16,22,30", help="Comma-separated screenshot timestamps")
-	ap.add_argument("--gdb", type=int, default=0, help="Optional GDB TCP port (0 = disabled)")
 	ap.add_argument("--test-input", type=int, default=0, help="If >0, send USB mouse/kbd events at this second")
-	ap.add_argument("--ati", action="store_true", help="Attach QEMU ati-vga Rage 128 Pro instead of default VGA")
-	ap.add_argument("--net", action="store_true", help="Attach QEMU user-mode SLIRP networking on Mac99 SunGEM NIC")
-	ap.add_argument("--no-net", action="store_true", help="Disable QEMU's default Mac99 SunGEM NIC (-nic none)")
 	ap.add_argument("--check-services", action="store_true", help="Require the GUI --service-test image to pass")
 	ap.add_argument("--check-persistence", action="store_true", help="Run a two-boot SAM/SECURITY/SYSTEM hive persistence check on a fresh --service-test disk")
 	args = ap.parse_args()

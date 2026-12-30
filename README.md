@@ -321,6 +321,42 @@ The USB builder accepts the same two WOWPPC options. For an existing installatio
 
 ### QEMU (Mac99)
 
+#### Live sessions
+
+Use [live.py](qemu_boot/live.py) for tests where the next action depends on what XP displays. It starts a detached, headless Mac99 with the same firmware and device options as the timed runner. Each command reconnects over a private QMP socket. Disk writes go to temporary overlays and disappear when QEMU exits. Keep the backing images unchanged while running. Networking is off unless you pass `--net`.
+
+```bash
+vm=qemu_boot/live.py
+$vm start out/xp_disk_ntfs.img --cpu 7400 --ati
+$vm status
+$vm shot                         # prints the PNG path to open
+$vm log 10                       # last ten serial lines
+$vm wait '[winlogon] shell started pid=' --timeout 90
+$vm shot                         # check that the taskbar is visible
+$vm key meta_l-r
+$vm shot                         # check for Run
+$vm type notepad
+$vm key ret
+$vm shot /tmp/notepad.png
+$vm quit
+```
+
+Run these individually. Repeat `shot` whenever the screen is still loading. The shell process can start before Explorer accepts shortcuts. A serial wait searches from the beginning of the current run and leaves the VM alive on timeout. Use QEMU qcodes for chords (`alt-f4`, `ctrl-alt-delete`) and space-separated arguments for successive keys. `type` expects US keyboard ASCII and leaves Return to you. `move 30 -10` sends relative motion subject to XP mouse acceleration. Check the pointer with `shot` before `click`, `click right` or `click --double`.
+
+For short-lived prompts, start paused or use `pause`. Each `step` resumes the VM, sends any listed keys, runs for the specified additional host seconds, pauses again and prints the screenshot path. Inspect each PNG before choosing the next action.
+
+```bash
+$vm start --paused --usb-disk out/xp_usb_ntfs.img --cpu 750 --ati
+$vm step 1                       # repeat until the ARC menu appears
+$vm step 0.3 down down           # from Run a program, check Start Windows NT Setup
+$vm step 1 ret
+$vm resume                       # run continuously once past the prompt
+```
+
+Use `quit` to end the session. Add `-s NAME` before each subcommand to keep multiple VMs separate. The session directory printed by `start` contains `serial.log`, `qemu.log` and the latest `screen.png`. Save anything you need before reusing the name.
+
+#### Timed runs
+
 For a Win32 smoke test, build the `win32-base` disk and check the serial log for the probe's memory, thread and timer results. The runner uses `out/arc_boot.img` by default.
 
 ```bash
