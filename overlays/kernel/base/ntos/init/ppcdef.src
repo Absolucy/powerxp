@@ -47,6 +47,8 @@
     KeIpiInterrupt
     KeSaveFloatingPointState
     KeRestoreFloatingPointState
+    KeSaveAltivecState
+    KeRestoreAltivecState
     KeGetInterruptTrapFrame
 
     KiGetPcr

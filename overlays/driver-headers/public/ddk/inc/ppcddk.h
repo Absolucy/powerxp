@@ -51,6 +51,30 @@ NTKERNELAPI KIRQL KeGetCurrentIrql(VOID);
 NTKERNELAPI struct _KTHREAD *KeGetCurrentThread(VOID);
 NTKERNELAPI VOID KeFlushIoBuffers(IN PMDL Mdl, IN BOOLEAN ReadOperation, IN BOOLEAN DmaOperation);
 
+#ifndef PF_PPC_ALTIVEC_INSTRUCTIONS_AVAILABLE
+#define PF_PPC_ALTIVEC_INSTRUCTIONS_AVAILABLE 63
+#endif
+
+typedef struct _KALTIVEC_STATE {
+	ULONG Vr[32][4];
+	ULONG Vscr[4];
+	ULONG Vrsave;
+	ULONG Reserved;
+	PVOID RawAllocation;
+	ULONG Pad;
+} KALTIVEC_STATE, *PKALTIVEC_STATE;
+
+typedef struct _KALTIVEC_SAVE {
+	struct _KALTIVEC_SAVE *Previous;
+	PKALTIVEC_STATE State;
+	ULONG SavedMsr;
+	ULONG Flags;
+	UCHAR Buffer[sizeof(KALTIVEC_STATE) + 16];
+} KALTIVEC_SAVE, *PKALTIVEC_SAVE;
+
+NTKERNELAPI NTSTATUS NTAPI KeSaveAltivecState(OUT PKALTIVEC_SAVE SaveArea);
+NTKERNELAPI NTSTATUS NTAPI KeRestoreAltivecState(IN PKALTIVEC_SAVE SaveArea);
+
 #define KfLowerIrql(a) KeLowerIrql(a)
 
 #define ExAcquireSpinLock(Lock, OldIrql) KeAcquireSpinLock((Lock), (OldIrql))

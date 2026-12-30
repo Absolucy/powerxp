@@ -632,6 +632,28 @@ th_ok:
 
         DISABLE_INTERRUPTS(r.15, r.6)
 
+        lbz     r.5, ThNpxState(OTH)            // outgoing thread has AltiVec state?
+        cmpwi   r.5, 0
+        beq+    ksc_no_save_vmx
+        lwz     r.6, ThKernelAltivecSave(OTH)   // active kernel save frame?
+        cmpwi   r.6, 0
+        beq+    ksc_save_user_vmx
+        lwz     r.7, AvsFlags(r.6)
+        rlwinm  r.7, r.7, 0, ~KALTIVEC_SAVE_SWAP_VEC
+        andis.  r.8, r.15, 0x0200               // voluntary wait with MSR[VEC]=1?
+        beq     ksc_save_kflags
+        ori     r.7, r.7, KALTIVEC_SAVE_SWAP_VEC
+        rlwinm  r.15, r.15, 0, 7, 5             // clear MSR[VEC] before switching
+ksc_save_kflags:
+        stw     r.7, AvsFlags(r.6)
+        lwz     r.5, AvsState(r.6)
+        b       ksc_do_save_vmx
+ksc_save_user_vmx:
+        lwz     r.5, ThAltivecState(OTH)
+ksc_do_save_vmx:
+        bl      ..KiSaveAltivecRegsR5
+ksc_no_save_vmx:
+
         lwz     r.13, ThTeb(NTH)
         lwz     r.24, ThStackLimit(NTH)
         lwz     r.23, ThInitialStack(NTH)
@@ -720,7 +742,27 @@ ksc20:
         addi    r.7,  r.7, 1
         stw     r.7,  ThContextSwitches(NTH)
 
+        lbz     r.5, ThNpxState(NTH)            // incoming thread has AltiVec state?
+        cmpwi   r.5, 0
+        beq+    ksc_no_restore_vmx
+        lwz     r.6, ThKernelAltivecSave(NTH)   // active kernel save frame?
+        cmpwi   r.6, 0
+        beq+    ksc_restore_user_vmx
+        lwz     r.7, AvsFlags(r.6)
+        andi.   r.8, r.7, KALTIVEC_SAVE_SWAP_VEC
+        beq     ksc_restore_kstate
+        oris    r.15, r.15, 0x0200              // restore MSR[VEC]=1 for voluntary wait
+ksc_restore_kstate:
+        lwz     r.5, AvsState(r.6)
+        b       ksc_do_restore_vmx
+ksc_restore_user_vmx:
+        lwz     r.5, ThAltivecState(NTH)
+ksc_do_restore_vmx:
+        bl      ..KiRestoreAltivecRegsR5
+ksc_no_restore_vmx:
+
         ENABLE_INTERRUPTS(r.15)
+        isync
 
         lwz     r.0,  swFrame + SwSwapReturn(r.sp)
         lwz     r.5,  swFrame + SwConditionRegister(r.sp)
@@ -1489,3 +1531,225 @@ kdiscFrameLength:
         blt     ..KiDispatchSoftwareInterrupt
 
         LEAF_EXIT(KiRequestSoftwareInterrupt)
+
+//
+// AltiVec register save/restore/init helpers. Kept at the end of the file so
+// .machine altivec does not affect any 603/G3 code above.
+//
+        .machine altivec
+
+// C-callable KiSaveAltivecRegs(PKALTIVEC_STATE State) (r.3) and SwapContext
+// internal entry KiSaveAltivecRegsR5 (r.5). Must be called with interrupts
+// disabled. Preserves r.3, r.4, r.15, r.27-r.31, and all CR fields.
+        LEAF_ENTRY(KiSaveAltivecRegs)
+        ori     r.5, r.3, 0
+        ALTERNATE_ENTRY(KiSaveAltivecRegsR5)
+
+        mfmsr   r.9
+        oris    r.10, r.9, 0x0200               // enable MSR[VEC]
+        mtmsr   r.10
+        isync
+        dssall                                  // stop active data stream prefetches
+        sync
+        li      r.6, 16
+        li      r.7, 32
+        li      r.8, 48
+        stvx    0, 0, r.5
+        stvx    1, r.6, r.5
+        stvx    2, r.7, r.5
+        stvx    3, r.8, r.5
+        addi    r.5, r.5, 64
+        stvx    4, 0, r.5
+        stvx    5, r.6, r.5
+        stvx    6, r.7, r.5
+        stvx    7, r.8, r.5
+        addi    r.5, r.5, 64
+        stvx    8, 0, r.5
+        stvx    9, r.6, r.5
+        stvx    10, r.7, r.5
+        stvx    11, r.8, r.5
+        addi    r.5, r.5, 64
+        stvx    12, 0, r.5
+        stvx    13, r.6, r.5
+        stvx    14, r.7, r.5
+        stvx    15, r.8, r.5
+        addi    r.5, r.5, 64
+        stvx    16, 0, r.5
+        stvx    17, r.6, r.5
+        stvx    18, r.7, r.5
+        stvx    19, r.8, r.5
+        addi    r.5, r.5, 64
+        stvx    20, 0, r.5
+        stvx    21, r.6, r.5
+        stvx    22, r.7, r.5
+        stvx    23, r.8, r.5
+        addi    r.5, r.5, 64
+        stvx    24, 0, r.5
+        stvx    25, r.6, r.5
+        stvx    26, r.7, r.5
+        stvx    27, r.8, r.5
+        addi    r.5, r.5, 64
+        stvx    28, 0, r.5
+        stvx    29, r.6, r.5
+        stvx    30, r.7, r.5
+        stvx    31, r.8, r.5
+        addi    r.5, r.5, 64                    // r.5 = &State->Vscr (+0x200)
+        mfvscr  0
+        stvx    0, 0, r.5
+        mfspr   r.6, 256                        // VRSAVE
+        stw     r.6, 16(r.5)                    // +0x210
+        li      r.6, 0
+        mtspr   256, r.6                        // clear VRSAVE for next non-VMX thread
+        mtmsr   r.9                             // restore caller MSR
+        isync
+
+        LEAF_EXIT(KiSaveAltivecRegs)
+
+// C-callable KiRestoreAltivecRegs(PKALTIVEC_STATE State) (r.3) and SwapContext
+// internal entry KiRestoreAltivecRegsR5 (r.5). Must be called with interrupts
+// disabled. Preserves r.3, r.4, r.15, r.27-r.31, and all CR fields.
+        LEAF_ENTRY(KiRestoreAltivecRegs)
+        ori     r.5, r.3, 0
+        ALTERNATE_ENTRY(KiRestoreAltivecRegsR5)
+
+        mfmsr   r.9
+        oris    r.10, r.9, 0x0200               // enable MSR[VEC]
+        mtmsr   r.10
+        isync
+        dssall                                  // cancel any active prefetch streams
+        sync
+        lwz     r.6, 0x210(r.5)
+        mtspr   256, r.6                        // VRSAVE
+        li      r.6, 0x200
+        lvx     0, r.6, r.5                     // Vscr
+        mtvscr  0
+        li      r.6, 16
+        li      r.7, 32
+        li      r.8, 48
+        lvx     0, 0, r.5
+        lvx     1, r.6, r.5
+        lvx     2, r.7, r.5
+        lvx     3, r.8, r.5
+        addi    r.5, r.5, 64
+        lvx     4, 0, r.5
+        lvx     5, r.6, r.5
+        lvx     6, r.7, r.5
+        lvx     7, r.8, r.5
+        addi    r.5, r.5, 64
+        lvx     8, 0, r.5
+        lvx     9, r.6, r.5
+        lvx     10, r.7, r.5
+        lvx     11, r.8, r.5
+        addi    r.5, r.5, 64
+        lvx     12, 0, r.5
+        lvx     13, r.6, r.5
+        lvx     14, r.7, r.5
+        lvx     15, r.8, r.5
+        addi    r.5, r.5, 64
+        lvx     16, 0, r.5
+        lvx     17, r.6, r.5
+        lvx     18, r.7, r.5
+        lvx     19, r.8, r.5
+        addi    r.5, r.5, 64
+        lvx     20, 0, r.5
+        lvx     21, r.6, r.5
+        lvx     22, r.7, r.5
+        lvx     23, r.8, r.5
+        addi    r.5, r.5, 64
+        lvx     24, 0, r.5
+        lvx     25, r.6, r.5
+        lvx     26, r.7, r.5
+        lvx     27, r.8, r.5
+        addi    r.5, r.5, 64
+        lvx     28, 0, r.5
+        lvx     29, r.6, r.5
+        lvx     30, r.7, r.5
+        lvx     31, r.8, r.5
+        mtmsr   r.9                             // restore caller MSR
+        isync
+
+        LEAF_EXIT(KiRestoreAltivecRegs)
+
+// C-callable: stops streams and initializes VSCR (NJ=1), VRSAVE=0, v0-v31=0.
+// KiInitAltivecRegsUser preserves VRSAVE because mtspr VRSAVE does not trap
+// 0x0F20 and a user prologue may set VRSAVE before its first vector op.
+        LEAF_ENTRY(KiInitAltivecRegs)
+
+        mfmsr   r.9
+        rlwinm  r.10, r.9, 0, ~MASK_SPR(MSR_EE,1)
+        oris    r.10, r.10, 0x0200              // EE=0, VEC=1
+        mtmsr   r.10
+        isync
+        dssall
+        sync
+        li      r.6, 0
+        mtspr   256, r.6                        // VRSAVE = 0
+        b       kiar_common
+
+        ALTERNATE_ENTRY(KiInitAltivecRegsUser)
+
+        mfmsr   r.9
+        rlwinm  r.10, r.9, 0, ~MASK_SPR(MSR_EE,1)
+        oris    r.10, r.10, 0x0200              // EE=0, VEC=1
+        mtmsr   r.10
+        isync
+        dssall
+        sync
+
+kiar_common:
+        vspltisw 0, 1
+        vspltisw 1, 8
+        vadduwm 1, 1, 1                         // 16 in all 4 words
+        vslw    0, 0, 1                         // 0x00010000 (NJ=1) in all 4 words
+        mtvscr  0
+        vxor    0, 0, 0
+        vxor    1, 1, 1
+        vxor    2, 2, 2
+        vxor    3, 3, 3
+        vxor    4, 4, 4
+        vxor    5, 5, 5
+        vxor    6, 6, 6
+        vxor    7, 7, 7
+        vxor    8, 8, 8
+        vxor    9, 9, 9
+        vxor    10, 10, 10
+        vxor    11, 11, 11
+        vxor    12, 12, 12
+        vxor    13, 13, 13
+        vxor    14, 14, 14
+        vxor    15, 15, 15
+        vxor    16, 16, 16
+        vxor    17, 17, 17
+        vxor    18, 18, 18
+        vxor    19, 19, 19
+        vxor    20, 20, 20
+        vxor    21, 21, 21
+        vxor    22, 22, 22
+        vxor    23, 23, 23
+        vxor    24, 24, 24
+        vxor    25, 25, 25
+        vxor    26, 26, 26
+        vxor    27, 27, 27
+        vxor    28, 28, 28
+        vxor    29, 29, 29
+        vxor    30, 30, 30
+        vxor    31, 31, 31
+        mtmsr   r.9                             // restore caller MSR
+        isync
+
+        LEAF_EXIT(KiInitAltivecRegs)
+
+// C-callable: stops any active AltiVec prefetch streams on thread rundown.
+        LEAF_ENTRY(KiStopAltivecStreams)
+
+        mfmsr   r.9
+        rlwinm  r.10, r.9, 0, ~MASK_SPR(MSR_EE,1)
+        oris    r.10, r.10, 0x0200              // EE=0, VEC=1
+        mtmsr   r.10
+        isync
+        dssall
+        sync
+        mtmsr   r.9
+        isync
+
+        LEAF_EXIT(KiStopAltivecStreams)

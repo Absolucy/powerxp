@@ -1,5 +1,6 @@
 PPC_SOURCES=..\ppc\alignem.c  \
             ..\ppc\allproc.c  \
+            ..\ppc\altivec.c  \
             ..\ppc\apcuser.c  \
             ..\ppc\callback.c \
             ..\ppc\callout.s  \

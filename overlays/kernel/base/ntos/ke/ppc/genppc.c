@@ -50,13 +50,18 @@ STRUC_ELEMENT ElementList[] = {
 #include "../genxx.inc"
 
     //
-    // PowerPC-specific KPROCESS additions.
+    // PowerPC-specific KPROCESS and KTHREAD additions.
     //
 
-    genCom("PowerPC Process Object Extensions")
+    genCom("PowerPC Process and Thread Object Extensions")
     genDef(Pr, KPROCESS, ProcessPid)
     genDef(Pr, KPROCESS, ProcessSequence)
     genDef(Pr, KPROCESS, SessionPid)
+    genDef(Th, KTHREAD, AltivecState)
+    genDef(Th, KTHREAD, KernelAltivecSave)
+    genDef(Avs, KALTIVEC_SAVE, State)
+    genDef(Avs, KALTIVEC_SAVE, Flags)
+    genVal(KALTIVEC_SAVE_SWAP_VEC, KALTIVEC_SAVE_SWAP_VEC)
 
     //
     // Processor Control Region (KPCR) offsets.

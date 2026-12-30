@@ -1,0 +1,50 @@
+Add per-thread AltiVec user/kernel state pointers to KTHREAD and free
+the lazy user save area on thread teardown.
+
+diff --git a/base/ntos/inc/ke.h b/base/ntos/inc/ke.h
+index bb976da4fe24fe13bcf7128ae4d8eb16d57883c5..708e0e300846ce44b6103c424f0143848ada8e84 100644
+--- a/base/ntos/inc/ke.h
++++ b/base/ntos/inc/ke.h
+@@ -746,6 +746,13 @@ typedef struct _KTHREAD {
+     UCHAR IdealProcessor;
+     UCHAR DisableBoost;
+ 
++#if defined(_PPC_)
++
++    PVOID AltivecState;
++    PVOID KernelAltivecSave;
++
++#endif
++
+ } KTHREAD, *PKTHREAD, *RESTRICTED_POINTER PRKTHREAD;
+ 
+ //
+diff --git a/base/ntos/ke/thredobj.c b/base/ntos/ke/thredobj.c
+index fa1f2d8f99d950117735cbe8a678fddc038f856b..19317b96e3e27a713e185b6157aaf292e77326b1 100644
+--- a/base/ntos/ke/thredobj.c
++++ b/base/ntos/ke/thredobj.c
+@@ -383,6 +383,9 @@ Return Value:
+ 
+     MmDeleteKernelStack(Thread->StackBase, FALSE);
+     Thread->InitialStack = NULL;
++#if defined(_PPC_)
++    KiFreeAltivecState(Thread);
++#endif
+     return;
+ }
+ 
+diff --git a/base/ntos/ps/psdelete.c b/base/ntos/ps/psdelete.c
+index b457d2a0daa6ba25bb19819c383b033ef4df413e..c93a733eafa40be7db0f8ae4d1b217614d061907 100644
+--- a/base/ntos/ps/psdelete.c
++++ b/base/ntos/ps/psdelete.c
+@@ -1726,6 +1726,10 @@ PspThreadDelete(
+                             (BOOLEAN)Thread->Tcb.LargeStack);
+     }
+ 
++#if defined(_PPC_)
++    KiFreeAltivecState(&Thread->Tcb);
++#endif
++
+     if (Thread->Cid.UniqueThread != NULL) {
+         if (!ExDestroyHandle (PspCidTable, Thread->Cid.UniqueThread, NULL)) {
+             KeBugCheck(CID_HANDLE_DELETION);

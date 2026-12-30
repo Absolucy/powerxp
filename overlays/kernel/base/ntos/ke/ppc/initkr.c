@@ -20,6 +20,31 @@ Environment:
 
 #include "ki.h"
 
+BOOLEAN KiAltivecPresent = FALSE;
+
+static BOOLEAN
+KiCpuHasAltivec (
+    IN USHORT PvrVersion
+    )
+{
+    switch (PvrVersion) {
+    case 0x000C: // MPC7400
+    case 0x800C: // MPC7410
+    case 0x8000: // MPC7450 / MPC7441 / MPC7451
+    case 0x8001: // MPC7455 / MPC7445
+    case 0x8002: // MPC7457 / MPC7447
+    case 0x8003: // MPC7457A / MPC7447A
+    case 0x8004: // MPC7448
+    case 0x0039: // PPC970
+    case 0x003C: // PPC970FX
+    case 0x0044: // PPC970MP
+    case 0x0045: // PPC970GX
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
 #if defined(ALLOC_PRAGMA)
 
 #pragma alloc_text(INIT, KiInitializeKernel)
@@ -113,13 +138,20 @@ KiInitializeKernel (
     Pcr->ProcessorRevision = KeGetPvr() & 0xFFFF;
     Pcr->ProcessorVersion = (KeGetPvr() >> 16);
 
+    if (Number == 0) {
+        KiAltivecPresent = KiCpuHasAltivec((USHORT)Pcr->ProcessorVersion);
+    } else if (!KiCpuHasAltivec((USHORT)Pcr->ProcessorVersion)) {
+        KiAltivecPresent = FALSE;
+    }
+
     //
     // Set global processor architecture, level and revision. The
     // latter two are the least common denominator on an MP system.
     //
 
     KeProcessorArchitecture = PROCESSOR_ARCHITECTURE_PPC;
-    KeFeatureBits = 0;
+    KeFeatureBits = KiAltivecPresent ? KF_ALTIVEC : 0;
+    Prcb->FeatureBits = KiCpuHasAltivec((USHORT)Pcr->ProcessorVersion) ? KF_ALTIVEC : 0;
     if ((KeProcessorLevel == 0) ||
         (KeProcessorLevel > (USHORT)Pcr->ProcessorVersion)) {
         KeProcessorLevel = (USHORT)Pcr->ProcessorVersion;
@@ -497,6 +529,8 @@ KiInitMachineDependent (
     if (LineSize > KeLargestCacheLine) {
         KeLargestCacheLine = LineSize;
     }
+
+    SharedUserData->ProcessorFeatures[PF_PPC_ALTIVEC_INSTRUCTIONS_AVAILABLE] = KiAltivecPresent;
 
     //
     // Query HAL for processor speed and populate PRCB MHz fields if supported.

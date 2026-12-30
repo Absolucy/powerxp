@@ -184,6 +184,7 @@
         .extern ..KdSetOwedBreakpoints
         .extern ..KeBugCheck
         .extern ..KeBugCheckEx
+        .extern ..KiAltivecUnavailable
         .extern ..KiDeliverApc
         .extern ..KiDispatchException
         .extern ..KiDispatchSoftwareIntDisabled
@@ -370,6 +371,8 @@
         .set    CODE_SYSTEM_MGMT,    56
         .set    CODE_DATA_BREAKPOINT,60
         .set    CODE_PMI,            64
+        .set    CODE_VMX_UNAVAIL,    68
+        .set    CODE_VMX_ASSIST,     72
 
 
 //
@@ -652,6 +655,16 @@ KepSwappingContextAddr:
         .org    0xF00
 
         short_zlih(CODE_PMI)
+
+//--------------------------------------------------------------------------
+//
+//  AltiVec Unavailable Interrupt (G4 / 74xx)
+//
+//--------------------------------------------------------------------------
+
+        .org    0xF20
+
+        short_zlih(CODE_VMX_UNAVAIL)
 
 //--------------------------------------------------------------------------
 //
@@ -765,6 +778,16 @@ tlbld603:
         .org    0x1400
 
         zlih(CODE_SYSTEM_MGMT)
+
+//--------------------------------------------------------------------------
+//
+//  AltiVec Assist Interrupt (G4 / 74xx Java-mode denormals)
+//
+//--------------------------------------------------------------------------
+
+        .org    0x1600
+
+        short_zlih(CODE_VMX_ASSIST)
 
 //--------------------------------------------------------------------------
 //
@@ -3385,6 +3408,9 @@ branch_table:
         b       process_data_breakpoint         // 60
 // 604 Performance Monitor Interupt
         b       process_pmi                     // 64
+// G4 AltiVec Unavailable and Assist
+        b       process_vmx_unavail             // 68
+        b       process_vmx_assist              // 72
 
         DUMMY_EXIT(KiCommonExceptionEntry)
 
@@ -3914,6 +3940,54 @@ process_fp_unavail:
         b       $
 
         DUMMY_EXIT (KiFloatingPointUnavailableDispatch)
+
+//-----------------------------------------------------------------
+//
+// AltiVec Unavailable interrupt (0x0F20) --
+//
+        FN_TABLE(KiVmxUnavailDispatch,0,0)
+
+        DUMMY_ENTRY (KiVmxUnavailDispatch)
+
+        b       common_exception_entry  // use common prologue for unwind
+
+        PROLOGUE_END (KiVmxUnavailDispatch)
+
+process_vmx_unavail:
+        andi.   r.0, r.4, INT_ENA
+        beq-    pvu_no_ee
+        mfmsr   r.0
+        ori     r.0, r.0, INT_ENA
+        mtmsr   r.0
+        cror    0, 0, 0                 // N.B. 603e/ev Errata 15
+pvu_no_ee:
+        la      r.3, TF_BASE(r.sp)      // 1st arg: trap frame
+        bl      ..KiAltivecUnavailable
+        cmpwi   r.3, STATUS_SUCCESS
+        beq+    KiAlternateExit         // handled, resume faulting instruction
+        li      r.4, 0                  // 0 exception parameters
+        b       seter                   // r.3 = NTSTATUS
+
+        DUMMY_EXIT (KiVmxUnavailDispatch)
+
+//-----------------------------------------------------------------
+//
+// AltiVec Assist interrupt (0x1600) --
+//
+        FN_TABLE(KiVmxAssistDispatch,0,0)
+
+        DUMMY_ENTRY (KiVmxAssistDispatch)
+
+        b       common_exception_entry  // use common prologue for unwind
+
+        PROLOGUE_END (KiVmxAssistDispatch)
+
+process_vmx_assist:
+        LWI    (r.3, STATUS_FLOAT_DENORMAL_OPERAND)
+        li      r.4, 0
+        b       seter
+
+        DUMMY_EXIT (KiVmxAssistDispatch)
 
 //-----------------------------------------------------------------
 //

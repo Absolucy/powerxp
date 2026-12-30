@@ -891,6 +891,101 @@ typedef struct _KFLOATING_SAVE {
 } KFLOATING_SAVE, *PKFLOATING_SAVE;
 
 //
+// PowerPC G4 AltiVec (VMX) processor feature and save/restore state.
+//
+
+#define KF_ALTIVEC                              0x00000001UL
+
+#ifndef PF_PPC_ALTIVEC_INSTRUCTIONS_AVAILABLE
+#define PF_PPC_ALTIVEC_INSTRUCTIONS_AVAILABLE   63
+#endif
+
+#define MSR_VEC_MASK            0x02000000UL
+#define MSR_PR_MASK             0x00004000UL
+
+#define KTHREAD_ALTIVEC_USER    0x01
+#define KTHREAD_ALTIVEC_KERNEL  0x02
+
+#define KALTIVEC_SAVE_MAGIC_MASK 0xFFFF0000UL
+#define KALTIVEC_SAVE_MAGIC      0x41560000UL
+#define KALTIVEC_SAVE_THREAD     0x00000001UL
+#define KALTIVEC_SAVE_INTERRUPT  0x00000002UL
+#define KALTIVEC_SAVE_SWAP_VEC   0x00000008UL
+
+typedef struct _KALTIVEC_STATE {
+    ULONG Vr[32][4];
+    ULONG Vscr[4];
+    ULONG Vrsave;
+    ULONG Reserved;
+    PVOID RawAllocation;
+    ULONG Pad;
+} KALTIVEC_STATE, *PKALTIVEC_STATE;
+
+typedef struct _KALTIVEC_SAVE {
+    struct _KALTIVEC_SAVE *Previous;
+    PKALTIVEC_STATE State;
+    ULONG SavedMsr;
+    ULONG Flags;
+    UCHAR Buffer[sizeof(KALTIVEC_STATE) + 16];
+} KALTIVEC_SAVE, *PKALTIVEC_SAVE;
+
+extern BOOLEAN KiAltivecPresent;
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+KeSaveAltivecState (
+    OUT PKALTIVEC_SAVE SaveArea
+    );
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+KeRestoreAltivecState (
+    IN PKALTIVEC_SAVE SaveArea
+    );
+
+VOID
+KiInitAltivecRegs (
+    VOID
+    );
+
+VOID
+KiInitAltivecRegsUser (
+    VOID
+    );
+
+VOID
+KiSaveAltivecRegs (
+    OUT PKALTIVEC_STATE State
+    );
+
+VOID
+KiRestoreAltivecRegs (
+    IN PKALTIVEC_STATE State
+    );
+
+VOID
+KiStopAltivecStreams (
+    VOID
+    );
+
+NTSTATUS
+KiAltivecUnavailable (
+    IN struct _KTRAP_FRAME *TrapFrame
+    );
+
+VOID
+KiRundownAltivec (
+    IN struct _KTHREAD *Thread
+    );
+
+VOID
+KiFreeAltivecState (
+    IN struct _KTHREAD *Thread
+    );
+
+//
 // Expanded AdditionalParameters from NT4's 8 words to 10 words (40 bytes)
 // so XP's 17-word syscall #7 (8 reg + 9 stack = 36 bytes) fits while keeping
 // TrapFrame 16-byte aligned at offset 0x60.
@@ -1137,7 +1232,7 @@ DSISR KiGetDsisr(VOID);
 void  KiSetDsisr(DSISR Value);
 
 #define KiIsThreadNumericStateSaved(a) TRUE
-#define KiRundownThread(a)
+#define KiRundownThread(a) KiRundownAltivec((a))
 #define Isx86FeaturePresent(_f_) TRUE
 
 #define ppc_machine_check               1
