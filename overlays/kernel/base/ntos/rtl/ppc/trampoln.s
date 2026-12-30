@@ -32,6 +32,8 @@
                 .extern ..RtlDispatchException
                 .extern ..RtlRaiseException
                 .extern ..RtlRaiseStatus
+                .extern UseWowPpc
+                .extern ..LdrpWowPpcUserApc
                 .extern ..LdrpWowPpcUserCallback
                 .extern ..LdrpWowPpcDispatchException
                 .extern ZwCallbackReturn
@@ -129,11 +131,23 @@ UserApcDispatcherScopeTable:
 
         ALTERNATE_ENTRY (KiUserApcDispatcher)
 
+        lwz     r.11, [toc] UseWowPpc (r.2)     // WOWPPC process?
+        lwz     r.11, 0 (r.11)
+        cmpwi   r.11, 0
+        beq     KiUserApcNative
+        lwz     r.11, 0x0f18 (r.13)             // NtCurrentTeb()->Vdm initialized?
+        cmpwi   r.11, 0
+        beq     KiUserApcNative
+        bl      ..LdrpWowPpcUserApc             // dispatch x86 APC
+        b       KiUserApcContinue
+
+KiUserApcNative:
         lwz     r.0, 0 (r.6)                    // fetch address of APC entry point
         mtlr    r.0                             // move into Link Reg
         lwz     r.2, 4 (r.6)                    // fetch TOC address for APC
         blrl                                    // call specified APC routine
 
+KiUserApcContinue:
         lwz     r.2, ADToc (r.sp)               // reload our own TOC pointer
         la      r.3, ADContext (r.sp)           // 1st parm = addr of Context Frame
         lwz     r.5, [toc] ZwContinue (r.2)     // fetch ptr to function descriptor

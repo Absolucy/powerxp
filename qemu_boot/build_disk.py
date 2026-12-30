@@ -105,6 +105,10 @@ def ensure_syswow32(cache_dir: Path, iso_path: Path | None) -> Path | None:
 		and (cache_dir / "ntdll.dll").is_file()
 		and sum(1 for p in cache_dir.iterdir() if p.is_file()) >= len(SYSWOW32_ISO_MEMBERS)
 	):
+		mswsock = cache_dir / "mswsock.dll"
+		msafd = cache_dir / "msafd.dll"
+		if mswsock.is_file() and not msafd.is_file():
+			shutil.copy2(mswsock, msafd)
 		return cache_dir
 	if iso_path is None or not iso_path.is_file():
 		return None
@@ -126,6 +130,11 @@ def ensure_syswow32(cache_dir: Path, iso_path: Path | None) -> Path | None:
 				)
 			else:
 				shutil.copy2(f, cache_dir / f.name.lower())
+	# XP SP1 Protocol_Catalog9 loads msafd.dll, which XP SP3 merged into mswsock.dll.
+	mswsock = cache_dir / "mswsock.dll"
+	msafd = cache_dir / "msafd.dll"
+	if mswsock.is_file() and not msafd.is_file():
+		shutil.copy2(mswsock, msafd)
 	return cache_dir
 
 
@@ -326,6 +335,8 @@ def populate_windows_tree(
 						for swf in sorted(sw_dir.iterdir()):
 							if swf.is_file():
 								mcopy(part_img, swf, f"::/WINDOWS/SysWOW32/{swf.name}")
+						if not (sw_dir / "msafd.dll").is_file() and (sw_dir / "mswsock.dll").is_file():
+							mcopy(part_img, sw_dir / "mswsock.dll", "::/WINDOWS/SysWOW32/msafd.dll")
 
 		if profile == "gui":
 			required = ["services.exe", "scclient.dll", "lsass.exe", "sc.exe"]

@@ -17,6 +17,7 @@ PVOID WowPpcHandle = NULL;
 VOID (*WowPpcLdrpInitialize)(IN PCONTEXT Context) = NULL;
 BOOLEAN (*WowPpcPrepareForException)(IN PEXCEPTION_RECORD ExceptionRecord, IN PCONTEXT ContextRecord) = NULL;
 NTSTATUS (*WowPpcUserCallback)(IN ULONG ApiNumber, IN PVOID InputBuffer, IN ULONG InputLength) = NULL;
+VOID (*WowPpcUserApc)(IN PVOID NormalContext, IN PVOID SystemArgument1, IN PVOID SystemArgument2, IN PVOID NormalRoutine) = NULL;
 
 NTSTATUS
 LdrpLoadWowPpc(
@@ -27,6 +28,7 @@ LdrpLoadWowPpc(
 	static const ANSI_STRING InitName = RTL_CONSTANT_STRING("WowPpcLdrpInitialize");
 	static const ANSI_STRING ExName = RTL_CONSTANT_STRING("WowPpcPrepareForException");
 	static const ANSI_STRING CbName = RTL_CONSTANT_STRING("WowPpcUserCallback");
+	static const ANSI_STRING ApcName = RTL_CONSTANT_STRING("WowPpcUserApc");
 	NTSTATUS st;
 
 	st = LdrLoadDll(NULL, NULL, &WowPpcDllName, &WowPpcHandle);
@@ -44,8 +46,32 @@ LdrpLoadWowPpc(
 	/* Optional until Stage 2 wires exception and GUI callback dispatch. */
 	LdrGetProcedureAddress(WowPpcHandle, (PANSI_STRING)&ExName, 0, (PVOID *)&WowPpcPrepareForException);
 	LdrGetProcedureAddress(WowPpcHandle, (PANSI_STRING)&CbName, 0, (PVOID *)&WowPpcUserCallback);
+	LdrGetProcedureAddress(WowPpcHandle, (PANSI_STRING)&ApcName, 0, (PVOID *)&WowPpcUserApc);
 
 	return STATUS_SUCCESS;
+}
+
+extern VOID NTAPI LdrInitializeThunk(
+	IN PVOID NormalContext,
+	IN PVOID SystemArgument1,
+	IN PVOID SystemArgument2
+	);
+
+VOID
+LdrpWowPpcUserApc(
+	IN PVOID NormalContext,
+	IN PVOID SystemArgument1,
+	IN PVOID SystemArgument2,
+	IN PVOID NormalRoutine
+	)
+{
+	if (UseWowPpc && WowPpcUserApc != NULL &&
+		NormalRoutine != (PVOID)LdrInitializeThunk &&
+		NtCurrentTeb()->Vdm != NULL) {
+		(*WowPpcUserApc)(NormalContext, SystemArgument1, SystemArgument2, NormalRoutine);
+		return;
+	}
+	((PKNORMAL_ROUTINE)NormalRoutine)(NormalContext, SystemArgument1, SystemArgument2);
 }
 
 typedef NTSTATUS (*PUSER_CALLBACK_ROUTINE)(PVOID InputBuffer, ULONG InputLength);
