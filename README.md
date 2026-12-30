@@ -385,6 +385,10 @@ python3 -P qemu_boot/boot_qemu.py /tmp/powerxp-persist.img --no-net --seconds 45
 
 Write `out/xp_usb.img` to a USB flash drive (`dd if=out/xp_usb.img of=/dev/sdX bs=4M status=progress && sync`) and boot the ARC firmware from Open Firmware (`boot usb0/disk@1:,\\:tbxi` or whichever USB port the stick enumerates on).
 
+### Flash the iMac G3 SSD over Ethernet
+
+[PowerXP Ethernet recovery](netflash/README.md) installs a 16 MiB recovery area and reserves 2 GiB for XP. **Initial installation replaces the SSD partition map.** Boot the new USB stick once with `python3 netflash/serve.py HOST_LAN_IP --install-recovery` running on the host. After verifying a recovery install or update, the installer sets `boot-device` to `hd:4,\xp-menu` and enables automatic boot. XP starts after five seconds. For later flashes, omit the flag and select **2. Ethernet Recovery** at startup. Use `--update-recovery` from the new USB stick to add the menu to an existing 2 GiB NetFlash layout. The G3 displays the negotiated Ethernet speed and duplex, discovers the host on UDP 8075 and asks for **Y** and Enter before writing. Repeat XP flashes compare 4 MiB blocks with xxHash32 and use BLAKE3 for transfer and readback checks on changed blocks. Install the [host dependencies](netflash/README.md) before launching the server. Tested on QEMU Mac99 only.
+
 ## Known Limitations
 
 - **7-Zip.** The native network provider (MPR) is unavailable, so File Manager cannot browse network shares. The package is installed offline and has no guest uninstaller. Physical Mac testing is pending.

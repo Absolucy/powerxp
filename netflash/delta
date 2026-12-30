@@ -1,0 +1,56 @@
+#!/bin/sh
+# Caller supplies dev, offset, marker, mib and url.
+# shellcheck disable=SC2154
+scan_blocks() {
+    tail -n "+$((marker + 1))" /ram/manifest >/ram/blocks || return 1
+    : >/ram/changes
+    block=0
+    changed=0
+    download=0
+    echo "Comparing $mib MiB with the SSD..."
+    # One sequential disk pass. Do not trust a previous flash or cached hashes.
+    nfhash scan "$dev" "$offset" "$mib" >/ram/scanned || return 1
+    while read -r kind quick expected; do
+        read -r actual <&3 || return 1
+        [ "${#quick}" = 8 ] || return 1
+        [ "$block" -lt "$mib" ] && [ "${#expected}" = 64 ] || return 1
+        case "$quick$expected" in *[!0-9a-f]*) return 1 ;; esac
+        case "$kind" in data|zero) ;; *) return 1 ;; esac
+        length=$((mib - block))
+        [ "$length" -le 4 ] || length=4
+        if [ "$actual" != "$quick" ]; then
+            echo "$block $length $kind $expected" >>/ram/changes || return 1
+            changed=$((changed + length))
+            if [ "$kind" = data ]; then download=$((download + length)); fi
+        fi
+        block=$((block + length))
+    done </ram/blocks 3</ram/scanned
+    [ "$block" = "$mib" ] || return 1
+    echo "Unchanged: $((mib - changed)) MiB. Write: $changed MiB ($download MiB before compression from server)."
+}
+
+write_changes() {
+    written=0
+    while read -r block length kind expected; do
+        echo "Updating $length MiB at $block MiB ($written of $changed MiB done)"
+        if [ "$kind" = zero ]; then
+            dd if=/dev/zero of=/ram/xp bs=1M count="$length" 2>/dev/null || return 1
+        else
+            wget -q -O - "$url/block/$block.zst" | zstd -dc >/ram/xp || return 1
+        fi
+        # Exact size is required so even a bad server cannot extend a write.
+        [ "$(stat -c %s /ram/xp)" = "$((length * 1048576))" ] || return 1
+        actual=$(nfhash b3 /ram/xp) || return 1
+        [ "$actual" = "$expected" ] || { echo "Bad block at $block MiB"; return 1; }
+        dd if=/ram/xp of="$dev" bs=1M seek="$((offset + block))" conv=notrunc 2>/dev/null || return 1
+        written=$((written + length))
+    done </ram/changes
+    [ "$written" = "$changed" ] || return 1
+    echo 'Flushing and checking changed blocks...'
+    sync
+    blockdev --flushbufs "$dev" || return 1
+    while read -r block length kind expected; do
+        actual=$(nfhash b3 "$dev" "$((offset + block))" "$length") || return 1
+        [ "$actual" = "$expected" ] || { echo "Readback failed at $block MiB"; return 1; }
+    done </ram/changes
+}

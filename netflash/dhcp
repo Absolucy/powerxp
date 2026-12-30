@@ -1,0 +1,10 @@
+#!/bin/sh
+# udhcpc exports the lease fields.
+# shellcheck disable=SC2154
+case "$1" in
+    bound|renew)
+        ifconfig "$interface" "$ip" netmask "$subnet" up
+        [ -z "$router" ] || route add default gw "${router%% *}"
+        echo "G3 address: $ip"
+        ;;
+esac
