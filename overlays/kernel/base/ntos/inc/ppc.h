@@ -950,6 +950,48 @@ KiInitAltivecRegs (
     VOID
     );
 
+//
+// PowerXP kernel-owned user helper block (top 1 KiB of KIPCR2 at 0xFFFFE000,
+// clear of KUSER_SHARED_DATA through XP SP2/SP3 and later NT releases) and
+// extension system service table (Table 3: 0x3000..0x3FFF).
+//
+
+#define POWERXP_USER_HELPER_OFFSET      0x0C00UL
+#define POWERXP_USER_HELPER_VA          (KIPCR2 + POWERXP_USER_HELPER_OFFSET)
+#define POWERXP_USER_HELPER_CODE_VA     (POWERXP_USER_HELPER_VA + 0x0040UL)
+#define POWERXP_USER_HELPER_MAX_SIZE    0x0400UL
+#define POWERXP_USER_HELPER_MAGIC       0x50585048UL // "PXPH"
+#define POWERXP_USER_HELPER_VERSION     1UL
+
+#define POWERXP_UHF_CMPXCHG64_SYSCALL   0x00000001UL
+#define POWERXP_UHF_CMPXCHG64_RAS       0x00000002UL
+
+#define POWERXP_SERVICE_TABLE_INDEX     3UL
+#define POWERXP_SYS_CMPXCHG64           0x3000UL
+
+#define POWERXP_CAS64_RAISE_ON_FAULT    0x00000001UL
+
+typedef struct _POWERXP_USER_HELPER_HEADER {
+    ULONG Magic;
+    ULONG Version;
+    ULONG HeaderSize;
+    ULONG Features;
+    ULONG Cmpxchg64Entry;
+    ULONG Cmpxchg64Syscall;
+    ULONG RasStart;
+    ULONG RasCommit;
+    ULONG HelperEnd;
+    ULONG Cmpxchg64SyscallEntry;
+    ULONG Reserved[6];
+} POWERXP_USER_HELPER_HEADER, *PPOWERXP_USER_HELPER_HEADER;
+
+extern BOOLEAN KiPowerXpDisableRas;
+
+VOID
+KiPowerXpInitUserHelpers (
+    VOID
+    );
+
 VOID
 KiInitAltivecRegsUser (
     VOID

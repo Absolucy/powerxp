@@ -451,6 +451,12 @@ KiInitializeKernel (
     Thread->Affinity = AFFINITY_MASK(Number);
     Thread->WaitIrql = DISPATCH_LEVEL;
 
+    if ((Number == 0) && (LoaderBlock != NULL) && (LoaderBlock->LoadOptions != NULL)) {
+        if (strstr(LoaderBlock->LoadOptions, "NOPOWERXPRAS") != NULL) {
+            KiPowerXpDisableRas = TRUE;
+        }
+    }
+
     if (Number == 0) {
         SetMember(Number, Process->ActiveProcessors);
     }
@@ -531,6 +537,8 @@ KiInitMachineDependent (
     }
 
     SharedUserData->ProcessorFeatures[PF_PPC_ALTIVEC_INSTRUCTIONS_AVAILABLE] = KiAltivecPresent;
+
+    KiPowerXpInitUserHelpers();
 
     //
     // Query HAL for processor speed and populate PRCB MHz fields if supported.

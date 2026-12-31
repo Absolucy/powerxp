@@ -25,4 +25,6 @@ PPC_SOURCES=..\ppc\alignem.c  \
             ..\ppc\threadbg.s \
             ..\ppc\thredini.c \
             ..\ppc\timindex.s \
+            ..\ppc\userhlp.c  \
+            ..\ppc\userhlpasm.s \
             ..\ppc\zero.s

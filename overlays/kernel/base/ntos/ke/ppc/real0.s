@@ -681,7 +681,7 @@ KepSwappingContextAddr:
         lwz     r.2,PcPgDirRa(r.1)      // get process' PDE page
         mfsrin  r.3,r.0                 // get sreg of failing addr
         andis.  r.3,r.3,SREG_INVAL      // sreg invalid?
-        bne     stgerr603               // branch if yes
+        bne     istgerr603              // branch if yes
         rlwimi  r.2,r.0,12,0x00000ffc   // calculate effective PDE address
         lwz     r.2,0(r.2)              // get effective PDE
         andi.   r.3,r.2,PTE_VALID       // check for valid PDE
@@ -1078,6 +1078,20 @@ dstgerr603:
         rlwinm  r.3, r.3, 4, 0xf        // Check sreg #
         cmpwi   r.3, 0xf                // sreg 15
         beq     s15ok603
+
+istgerr603:
+        clrrwi  r.3,r.0,PAGE_SHIFT      // get page address of fault
+        lwz     r.2, PcPcrPage2(r.1)    // get phys addr of PCR2
+        cmpwi   r.3,0xffffe000          // is fault in PCR2 page?
+        ori     r.2, r.2, 1             // user readonly (executable)
+        bne     stgerr603
+        ori     r.2,r.2,PTE_CHANGE|PTE_COHERENCY
+        INC_CTR(CTR_ITLB_MISS_VALID_PTE,r1,r3)
+        mtspr   rpa,r.2
+        mfsrr1  r.2
+        tlbli   r.0
+        mtcrf   0x80,r.2
+        rfi
 
 stgerr603:
         INC_CTR (CTR_STORAGE_ERROR,r1,r3)
@@ -3473,6 +3487,26 @@ process_page_fault:
         cmpwi   r.3,STATUS_SUCCESS      // mem mgmt handled fault?
         lbz     r.5,0(r5)               // get working set watch enable flag
         blt     xcptn                   // branch if fault not handled
+
+        // Rewind UP RAS if a recoverable user-mode fault (e.g. COW or demand
+        // page-in) fired inside (RasStart, RasCommit]. MmAccessFault ran with
+        // interrupts enabled, so another thread may have modified the target.
+        lwz     r.4,TrIar+TF_BASE(r.1)
+        addi    r.6,r.4,0x1400          // [0xFFFFEC00..0xFFFFEFFF] -> [0..0x3FF]
+        cmplwi  r.6,0x400
+        bge+    pf_no_ras
+        lwz     r.6,TrMsr+TF_BASE(r.1)
+        andi.   r.6,r.6,0x4000          // MSR_PR (UserMode)?
+        beq     pf_no_ras
+        lwz     r.6,KiPcr2+0xc18(r.0)   // RasStart (0 if disabled/SMP)
+        lwz     r.7,KiPcr2+0xc1c(r.0)   // RasCommit (inclusive)
+        cmplw   r.4,r.6
+        ble     pf_no_ras
+        cmplw   r.4,r.7
+        bgt     pf_no_ras
+        stw     r.6,TrIar+TF_BASE(r.1)  // restart from RasStart
+pf_no_ras:
+
         cmpwi   r.5,0                   // watch enabled?
         lwz     r.5,ErExceptionInformation+4+ER_BASE(r.1)// set bad addr
         beq     owdbkp                  // jif watch disabled
@@ -4093,6 +4127,22 @@ process_external:
 //      Exits to KiAlternateExit.
 
 KiInterruptException10:
+        // Rewind UP RAS if an async interrupt preempted user mode inside
+        // (RasStart, RasCommit], before any DPC, context switch, or user APC.
+        bf+     WAS_USER_MODE, kie_no_ras
+        lwz     r.4, TF_BASE+TrIar(r.sp)
+        addi    r.5, r.4, 0x1400        // [0xFFFFEC00..0xFFFFEFFF] -> [0..0x3FF]
+        cmplwi  r.5, 0x400
+        bge+    kie_no_ras
+        lwz     r.5, KiPcr2+0xc18(r.0)  // RasStart (0 if disabled/SMP)
+        lwz     r.6, KiPcr2+0xc1c(r.0)  // RasCommit (inclusive)
+        cmplw   r.4, r.5
+        ble     kie_no_ras
+        cmplw   r.4, r.6
+        bgt     kie_no_ras
+        stw     r.5, TF_BASE+TrIar(r.sp) // restart from RasStart
+kie_no_ras:
+
         lwz     r.7, KiPcr(r.3)                 // get address of fn descr
         lwz     r.8, KiPcr+PcPrcb(r.0)          // get processor block address
         lwz     r.12,KiPcr+PcOnInterruptStack(r.0) // get stack indicator
