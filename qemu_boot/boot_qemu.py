@@ -200,7 +200,7 @@ def qemu_command(args: argparse.Namespace, case: Path) -> list[str]:
 	if args.cpu:
 		cmd += ["-cpu", args.cpu]
 	if args.gdb:
-		cmd += ["-gdb", f"tcp::127.0.0.1:{args.gdb}"]
+		cmd += ["-gdb", f"tcp:127.0.0.1:{args.gdb}"]
 
 	return cmd
 

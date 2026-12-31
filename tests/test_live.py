@@ -47,12 +47,13 @@ class LiveTests(unittest.TestCase):
 			return Mock(returncode=0)
 
 		with patch.object(live.subprocess, "run", side_effect=launch) as run:
-			self.run_live("start", "--usb-disk", "usb.img", "--paused")
+			self.run_live("start", "--usb-disk", "usb.img", "--paused", "--gdb", "1234")
 			cmd = run.call_args.args[0]
 			self.assertIn("-snapshot", cmd)
 			self.assertIn("-S", cmd)
 			self.assertIn("usb-storage,drive=usbstick", cmd)
 			self.assertEqual(cmd[cmd.index("-nic") + 1], "none")
+			self.assertEqual(cmd[cmd.index("-gdb") + 1], "tcp:127.0.0.1:1234")
 
 	def test_wait_across_reads(self):
 		with tempfile.TemporaryDirectory() as root:
