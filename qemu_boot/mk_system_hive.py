@@ -1597,6 +1597,20 @@ def make_xp_software_hive(
 						"FONTS.FON": (REG_SZ, utf16le_z("vgasys.fon")),
 						"OEMFONT.FON": (REG_SZ, utf16le_z("vgaoem.fon")),
 					},
+					"Time Zones": {
+						"Eastern Standard Time": {
+							# Post-2007 US DST rules: 2nd Sunday in March, 1st Sunday in November at 02:00.
+							"TZI": (
+								REG_BINARY,
+								struct.pack(
+									"<3i8H8H",
+									300, 0, -60,
+									0, 11, 0, 1, 2, 0, 0, 0,
+									0, 3, 0, 2, 2, 0, 0, 0,
+								),
+							),
+						},
+					},
 					"Winlogon": {
 						"Shell": (REG_SZ, utf16le_z(shell)),
 						"Userinit": (REG_SZ, utf16le_z("C:\\WINDOWS\\system32\\userinit.exe,")),
@@ -2126,12 +2140,16 @@ def make_xp_system_hive(
 			},
 			"Session Manager": session_mgr,
 			"TimeZoneInformation": {
-				"Bias": (REG_DWORD, struct.pack("<I", 0)),
-				"ActiveTimeBias": (REG_DWORD, struct.pack("<I", 0)),
-				"StandardBias": (REG_DWORD, struct.pack("<I", 0)),
-				"DaylightBias": (REG_DWORD, struct.pack("<I", 0)),
-				"StandardName": (REG_SZ, utf16le_z("UTC")),
-				"DaylightName": (REG_SZ, utf16le_z("UTC")),
+				"Bias": (REG_DWORD, struct.pack("<i", 300)),
+				"ActiveTimeBias": (REG_DWORD, struct.pack("<i", 300)),
+				"StandardBias": (REG_DWORD, struct.pack("<i", 0)),
+				"DaylightBias": (REG_DWORD, struct.pack("<i", -60)),
+				"StandardName": (REG_SZ, utf16le_z("Eastern Standard Time")),
+				"DaylightName": (REG_SZ, utf16le_z("Eastern Daylight Time")),
+				# TIME_FIELDS (Year, Month, Day, Hour, Minute, Second, Milliseconds, Weekday).
+				"StandardStart": (REG_BINARY, struct.pack("<8h", 0, 11, 1, 2, 0, 0, 0, 0)),
+				"DaylightStart": (REG_BINARY, struct.pack("<8h", 0, 3, 2, 2, 0, 0, 0, 0)),
+				"RealTimeIsUniversal": (REG_DWORD, struct.pack("<I", 1)),
 			},
 			"ComputerName": {
 				"ComputerName": {
