@@ -455,7 +455,7 @@ Write `out/xp_usb.img` to a USB flash drive (`dd if=out/xp_usb.img of=/dev/sdX b
 
 ### Flash the iMac G3 SSD over Ethernet
 
-[NetFlash v3](netflash/README.md) reserves 16 MiB for recovery and a 2 GiB slot for a FAT16 or split NTFS image. To update recovery, run `python3 netflash/serve.py 10.0.0.5 --update-recovery` and choose **2** on the SSD menu. This leaves the partition map and XP files intact.
+[NetFlash v3](netflash/README.md) reserves 16 MiB for recovery and a 2 GiB slot for a FAT16 or split NTFS image. Recovery ignores removable ATA devices such as Zip drives when checking for a single writable installation disk. To update recovery, run `python3 netflash/serve.py 10.0.0.5 --update-recovery` and choose **2** on the SSD menu. This leaves the partition map and XP files intact.
 
 **Switching to NTFS replaces the XP installation.** Back up your files, then run `python3 netflash/serve.py 10.0.0.5 --ntfs --switch-layout` and select Ethernet Recovery. For later NTFS builds use `--ntfs` alone. The [installation instructions](netflash/README.md#fresh-installation) cover new disks, where `--install-recovery` replaces the whole map.
 

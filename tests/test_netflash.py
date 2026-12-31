@@ -16,6 +16,44 @@ import serve
 
 
 class NetFlashTests(unittest.TestCase):
+    def test_target(self):
+        script = (NETFLASH / "init").read_text()
+        target = script[script.index("target() {"):script.index("geometry() {")]
+        target = target.replace("/sys/block/", "./block/").replace("-b ", "-f ").replace("/dev/", "./dev/")
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (work / "dev").mkdir()
+
+        def disk(name, bus="ata1", removable=0, ro=0, sector=512):
+            block = work / "block" / name
+            (block / "queue").mkdir(parents=True)
+            device = work / bus / name
+            device.mkdir(parents=True)
+            (block / "device").symlink_to(device)
+            (device / "model").write_text(name)
+            (block / "removable").write_text(str(removable))
+            (block / "ro").write_text(str(ro))
+            (block / "queue/logical_block_size").write_text(str(sector))
+            (work / "dev" / name).touch()
+
+        def check(expected=None):
+            result = subprocess.run(["sh", "-c", target + "target"], cwd=work,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, int(expected is None), result.stderr)
+            self.assertEqual(result.stdout.strip(), expected or "")
+
+        check()
+        disk("sda", removable=1)
+        check()
+        disk("sdb", bus="ata2")
+        check("sdb")
+        disk("sdc", bus="usb1/ata3")
+        disk("sdd", bus="scsi")
+        disk("sde", ro=1)
+        disk("sdf", sector=4096)
+        check("sdb")
+        disk("sdg")
+        check()
+
     def test_confirmation(self):
         script = (NETFLASH / "init").read_text()
         confirm = script[script.index("confirm_write() {"):script.index("flash() {")]

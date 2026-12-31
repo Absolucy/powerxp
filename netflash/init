@@ -10,16 +10,30 @@ set -o pipefail
 . /delta
 
 target() {
-    set -- /sys/block/sd?
-    [ "$#" = 1 ] && [ -b "/dev/${1##*/}" ] || return 1
-    case "$(readlink -f "$1/device")" in
-        *usb*) return 1 ;;
-        */ata[0-9]*/*) ;;
-        *) return 1 ;;
-    esac
-    [ "$(cat "$1/removable")" = 0 ] && [ "$(cat "$1/ro")" = 0 ] &&
-        [ "$(cat "$1/queue/logical_block_size")" = 512 ] || return 1
-    echo "${1##*/}"
+    # ATAPI Zip drives also appear as sd disks, even without media.
+    set --
+    for block in /sys/block/sd*; do
+        [ -d "$block" ] || continue
+        name=${block##*/}
+        path=$(readlink -f "$block/device") || return 1
+        case "$path" in
+            *usb*) continue ;;
+            */ata[0-9]*/*) ;;
+            *) continue ;;
+        esac
+        removable=$(cat "$block/removable") || return 1
+        ro=$(cat "$block/ro") || return 1
+        size=$(cat "$block/queue/logical_block_size") || return 1
+        echo "$name: $(cat "$block/device/model") removable=$removable ro=$ro sector=$size" >&2
+        [ "$removable" = 0 ] && [ "$ro" = 0 ] && [ "$size" = 512 ] || continue
+        [ -b "/dev/$name" ] || return 1
+        set -- "$@" "$name"
+    done
+    if [ "$#" != 1 ]; then
+        echo "Found $# eligible ATA disks." >&2
+        return 1
+    fi
+    echo "$1"
 }
 
 # Compare the required MBR partitions and APM entries, ignoring disk size

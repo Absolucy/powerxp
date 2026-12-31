@@ -10,6 +10,8 @@ Use a wired LAN with DHCP, a G3 with 1 GiB RAM and one internal ATA disk of at l
 uv pip install --python "$(command -v python3)" --target out/netflash/python -r netflash/requirements.txt
 ```
 
+The recovery client lists internal ATA models and their removable, read-only and sector-size flags. It requires exactly one writable, non-removable ATA disk with 512-byte logical sectors. An ATAPI Zip drive marked removable can stay connected. If an older stick stops at **Expected exactly one writable internal ATA disk**, rebuild and rewrite the [USB stick](#prepare-a-usb-stick). The disk check runs before any recovery update.
+
 The server takes one snapshot at startup. Stop it with Ctrl+C before changing images or operations. Use a trusted LAN. The server offers the build over plain HTTP to anyone who can reach TCP 8075. Allow UDP 8075 for discovery. The G3 displays link speed and duplex, discovers the server, and checks the HTTP manifest against the advertised BLAKE3 digest. Enter the IPv4 address manually if discovery fails or finds multiple builds. Discovery and checksums do not authenticate the host.
 
 For every write, compare the displayed server, operation, disk model, capacity and digest with the host. Press **Y** and Enter to proceed. Enter alone cancels. Leave the server running until **Verified disk contents** appears. Do not interrupt power during a write.
