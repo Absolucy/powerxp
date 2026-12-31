@@ -1,0 +1,51 @@
+Resolve native PPC ntdll.dll and wowppc.dll in RtlPcToFileHeader under WOWPPC.
+
+Under WOWPPC, Peb->Ldr holds x86 modules rather than native PPC ntdll.dll or
+wowppc.dll. Check those two immutable native modules before walking Peb->Ldr so
+native PPC SEH unwinds cleanly through native PPC ntdll calls and wowppc bridges.
+
+diff --git a/base/ntos/rtl/pctohdr.c b/base/ntos/rtl/pctohdr.c
+index 8ecbd3a..c11187f 100644
+--- a/base/ntos/rtl/pctohdr.c
++++ b/base/ntos/rtl/pctohdr.c
+@@ -35,6 +35,10 @@ Revision History:
+ 
+ #if !defined(NTOS_KERNEL_RUNTIME)
+ extern PVOID NtDllBase;             // defined in ntdll\ldrinit.c
++#if defined(_PPC_)
++extern ULONG UseWowPpc;
++extern PVOID WowPpcHandle;
++#endif
+ #endif
+ 
+ PVOID
+@@ -136,6 +140,29 @@ Return Value:
+     ULONG LoaderLockDisposition;
+     PVOID LockCookie = NULL;
+ 
++#if defined(_PPC_)
++    if (UseWowPpc) {
++        PVOID NativeModules[2];
++        ULONG i;
++
++        NativeModules[0] = NtDllBase;
++        NativeModules[1] = WowPpcHandle;
++        for (i = 0; i < 2; i++) {
++            Base = NativeModules[i];
++            if (Base != NULL) {
++                NtHeaders = RtlImageNtHeader(Base);
++                if (NtHeaders != NULL) {
++                    Bounds = (ULONG_PTR)Base + NtHeaders->OptionalHeader.SizeOfImage;
++                    if (((ULONG_PTR)PcValue >= (ULONG_PTR)Base) && ((ULONG_PTR)PcValue < Bounds)) {
++                        *BaseOfImage = Base;
++                        return Base;
++                    }
++                }
++            }
++        }
++    }
++#endif
++
+     //
+     // Acquire the Loader lock for the current process and scan the loaded
+     // module list for the specified PC value if all the data structures

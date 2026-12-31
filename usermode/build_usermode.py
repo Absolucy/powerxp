@@ -97,6 +97,13 @@ NTDLL_C_FLAGS = BASE_C_FLAGS + [
 	"-DUSE_RTL_ASSERT2=1",
 ]
 
+# Hot heap units are clean under -Wuninitialized; skipping zero-init removes an
+# unconditional 80-byte memset(&ExceptionRecord) + ~20 stack stores per call.
+HEAP_NO_AUTOINIT_SRCS = {"heap.c", "heapdll.c", "lookasid.c"}
+NTDLL_HEAP_C_FLAGS = [f for f in NTDLL_C_FLAGS if f != "-ftrivial-auto-var-init=zero"] + [
+	"-Werror=uninitialized",
+]
+
 ASM_FLAGS = [
 	"--target=powerpcle-pc-windows-msvc",
 	"-mcpu=603",
@@ -679,7 +686,8 @@ def main() -> int:
 	for fname in USER_RTL_C_SRCS:
 		src = user_source("base/ntos/rtl", fname, SRC_DIR)
 		obj = OBJ_DIR / "rtl" / f"{Path(fname).stem}.obj"
-		jobs.append((src, obj, NTDLL_C_FLAGS + c_incs))
+		flags = NTDLL_HEAP_C_FLAGS if fname in HEAP_NO_AUTOINIT_SRCS else NTDLL_C_FLAGS
+		jobs.append((src, obj, flags + c_incs))
 
 	for fname in XP_NTDLL_C_SRCS:
 		src = user_source("base/ntdll", fname)

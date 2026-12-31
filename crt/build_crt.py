@@ -266,14 +266,12 @@ STRING_SRCS = [
 	"wcstok.c",
 	"wcsupr.c",
 	"wcsxfrm.c",
-	# Portable C memory/string routines (AMD64_SOURCES equivalent)
+	# Portable C memory/string routines (AMD64_SOURCES equivalent).
+	# memcpy/memmove/memset live in crt/ppc/ as word-aligned unrolled loops.
 	"memccpy.c",
 	"memchr.c",
 	"memcmp.c",
-	"memcpy.c",
 	"memicmp.c",
-	"memmove.c",
-	"memset.c",
 	"strcat.c",
 	"strchr.c",
 	"strcmp.c",
@@ -323,6 +321,9 @@ FP_TRAN_SRCS = [
 PPC_CRT_C_SRCS = [
 	"i64div.c",
 	"chandler.c",
+	"memcpy.c",
+	"memmove.c",
+	"memset.c",
 ]
 
 PPC_FP_C_SRCS = [
