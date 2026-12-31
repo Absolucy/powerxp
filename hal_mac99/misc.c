@@ -46,18 +46,6 @@ NTHALAPI VOID HalRequestIpi(IN ULONG Mask) {
     UNREFERENCED_PARAMETER(Mask);
 }
 
-NTHALAPI VOID HalStartProfileInterrupt(IN KPROFILE_SOURCE ProfileSource) {
-    UNREFERENCED_PARAMETER(ProfileSource);
-}
-
-NTHALAPI VOID HalStopProfileInterrupt(IN KPROFILE_SOURCE ProfileSource) {
-    UNREFERENCED_PARAMETER(ProfileSource);
-}
-
-NTHALAPI ULONG HalSetProfileInterval(IN ULONG Interval) {
-    return Interval;
-}
-
 NTHALAPI VOID HalCalibratePerformanceCounter(
     IN LONG volatile *Number,
     IN ULONGLONG NewCount

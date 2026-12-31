@@ -402,6 +402,26 @@ Boot a GUI image, press Windows+R and run `C:\WINDOWS\SysWOW32\notepad.exe`. Typ
 
 For a callback regression check on a 750, start Dream Seeker 334 with the late-2003 `cellautomata.dmb` on the command line. Cancel key creation and log in as Guest. Wait for the map and "Running world in single-user mode", then use the arrow keys to check movement. The file connection exercises the button handler when updating the Host controls. A standalone server launch skips that UI path.
 
+### WOWPPC hardware profiling
+
+The Mac99 HAL samples ProfileTime at most once per system tick (normally 10 ms) with the PowerPC decrementer. It skips interrupted IRQLs at or above PROFILE_LEVEL and leaves the timer unchanged. Run `python3 -P build.py --link` for the HAL and the kernel's corrected profile bucket walker. Build the separate diagnostic DLL in maciNTosh with `make -C wx86cpu wowppc-profile` and pass `--wowppc-dll "$MACINTOSH_DIR/wx86cpu/build/wowppc.dll"` to either image builder.
+
+Boot a persistent image, exercise the x86 program and close it. Copy `C:\WP*.WPF` to the host and run `python3 "$MACINTOSH_DIR/wx86cpu/tools/wpf.py" --timeline captures/*.WPF`. Keep the matching `wx86cpu/build/wowppc.map`. The maciNTosh wx86cpu README explains the counters and sampling limits. The standard runtime creates no profiles.
+
+#### G4 PMU polling
+
+To add the diagnostic driver to a freshly assembled USB Windows tree, use the profiling runtime above and run these commands.
+
+```sh
+python3 -P drivers/build_drivers.py g4pmu
+python3 -P qemu_boot/build_usb.py --ntfs --g4-pmu --wowppc-dll "$MACINTOSH_DIR/wx86cpu/build/wowppc.dll" out/xp-pmu.img
+cc -O2 -Wall -Wextra -Werror tests/g4pmu.c -o out/test-g4pmu && out/test-g4pmu
+```
+
+Only `--g4-pmu` installs the driver. The diagnostic desktop runs as SYSTEM. The read-only `\Device\G4Pmu` endpoint checks SeTcbPrivilege on open. The first reader claims idle counters on a single physical MPC7400 or MPC7410. The final cleanup cancels the timer and restores the original counter values and idle control state if ownership is intact. Other readers share CPU-wide user-mode counts. Direct hardware counter aliases may also expose CPU activity while profiling. Reserve this image for local testing.
+
+A kernel timer DPC polls every 10 ms and rotates four fixed groups. The driver also drains the current group at snapshot boundaries. It rejects windows longer than 250 ms and high-bit counter values. No PMU exceptions are enabled, in accordance with [MPC7400 erratum 19](https://www.nxp.com/docs/en/errata/MPC7400CE.pdf#page=31) and [MPC7410 erratum 10](https://www.nxp.com/docs/en/errata/MPC7410CE.pdf#page=17). The HAL clock and QPC stay independent. On emulators and unsupported processors only the status and PVR are reported. The maciNTosh wx86cpu README documents event order and capture format.
+
 ### BYOND 506.1251 smoke test
 
 Open **BYOND 506 Demo** on the desktop. Wait for Floppy Meadow and the starting coordinates `(6, 6)`. Tap Right three times and Down twice. The client should reach `(9, 4)` and print `Disk found!`. The world runs locally without a BYOND account. This passed on QEMU 750 and 7400 with 512 MiB, Rage 128 Pro, Direct USB and no network adapter.

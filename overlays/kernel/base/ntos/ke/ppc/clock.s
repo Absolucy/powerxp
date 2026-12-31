@@ -391,16 +391,16 @@ l.10:   lhz     r.0,  PfSource - PfProfileListEntry(r.6)
         cmplw   cr.1, r.7, r.9
         and.    r.11, r.11, r.12
         blt     cr.7, l.20
-        bgt     cr.1, l.20
+        bge     cr.1, l.20                  // RangeLimit is exclusive
         beq     cr.0, l.20
         sub     r.8,  r.7, r.8
         lwz     r.9,  PfBucketShift - PfProfileListEntry(r.6)
         lwz     r.10, PfBuffer - PfProfileListEntry(r.6)
         srw     r.8,  r.8, r.9
         rlwinm  r.8,  r.8, 0, 0xfffffffc
-        lwzx    r.7,  r.8, r.10
-        addi    r.7,  r.7, 1
-        stwx    r.7,  r.8, r.10
+        lwzx    r.9,  r.8, r.10                 // keep interrupted IAR for next profile
+        addi    r.9,  r.9, 1
+        stwx    r.9,  r.8, r.10
 l.20:   lwz     r.6,  LsFlink(r.6)
         cmplw   r.5,  r.6
         bne     l.10

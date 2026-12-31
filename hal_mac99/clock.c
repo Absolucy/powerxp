@@ -7,6 +7,31 @@ ULONG HalpFullTickClockCount = 0;
 ULONG HalpCurrentTimeIncrement = MAXIMUM_INCREMENT;
 ULONG HalpNewTimeIncrement = MAXIMUM_INCREMENT;
 
+// ProfileTime shares the decrementer on this uniprocessor HAL. Never
+// reprogram the system timer for a profiler. Short intervals sample each tick.
+static volatile BOOLEAN HalpProfileEnabled;
+static volatile ULONG HalpProfileInterval = MINIMUM_INCREMENT;
+static ULONG HalpProfileRemaining;
+
+NTHALAPI VOID HalStartProfileInterrupt(IN KPROFILE_SOURCE Source) {
+    if (Source == ProfileTime) {
+        HalpProfileRemaining = HalpProfileInterval;
+        HalpProfileEnabled = TRUE;
+    }
+}
+
+NTHALAPI VOID HalStopProfileInterrupt(IN KPROFILE_SOURCE Source) {
+    if (Source == ProfileTime) {
+        HalpProfileEnabled = FALSE;
+    }
+}
+
+NTHALAPI ULONG HalSetProfileInterval(IN ULONG Interval) {
+    HalpProfileInterval = Interval < MINIMUM_INCREMENT ? MINIMUM_INCREMENT : Interval;
+    HalpProfileRemaining = HalpProfileInterval;
+    return HalpProfileInterval;
+}
+
 static inline ULONG HalpReadDec(void) {
     ULONG v;
     __asm__ __volatile__("mfdec %0" : "=r"(v));
@@ -47,6 +72,16 @@ BOOLEAN HalpHandleDecrementerInterrupt(
 
     HalpUpdateDecrementer(HalpClockCount);
 
+    // CLOCK2_LEVEL can interrupt the kernel while it holds KiProfileLock
+    // at PROFILE_LEVEL. Never try to reacquire it on that path.
+    if (HalpProfileEnabled && oldIrql < PROFILE_LEVEL && TrapFrame != NULL) {
+        if (HalpProfileRemaining <= HalpCurrentTimeIncrement) {
+            HalpProfileRemaining = HalpProfileInterval;
+            KeProfileInterrupt(TrapFrame);
+        } else {
+            HalpProfileRemaining -= HalpCurrentTimeIncrement;
+        }
+    }
     KeUpdateSystemTime(TrapFrame, HalpCurrentTimeIncrement);
     HalpCurrentTimeIncrement = HalpNewTimeIncrement;
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Windows XP SP1 PowerPC boot/system drivers (ramdisk, fastfat, ntfs, mountmgr, npfs, null, wmilib, kbdclass, mouclass, macusb, macide, macsnd)."""
+"""Build Windows XP SP1 PowerPC boot/system drivers (ramdisk, fastfat, ntfs, mountmgr, npfs, null, wmilib, kbdclass, mouclass, macusb, macide, macsnd, g4pmu)."""
 
 from __future__ import annotations
 
@@ -277,6 +277,8 @@ def compile_c(src: Path, obj: Path, extra_flags: list[str], force: bool = False)
 	if src.parent.name in {"ntfs", "lfs"}:
 		inputs.extend(src.parent.glob("*.h"))
 		inputs.extend([SRC_DIR / "base/ntos/inc/lfs.h", SRC_DIR / "public/internal/base/inc/ntfsexp.h"])
+	if src.name == "g4pmu.c":
+		inputs.extend([src.parent / "counters.h", MACINTOSH_DIR / "inc/runtime.h"])
 	if src.name == "mountmgr.c":
 		inputs.extend([src.parent / "mntmgr.h", OUT_DIR / "components/drivers/inc/ntosp.h"])
 	if src.name in {"macide.c", "usbms.c"}:
@@ -454,7 +456,7 @@ def build_one(
 
 
 def main() -> int:
-	all_targets = ["ramdisk", "fastfat", "ntfs", "mountmgr", "npfs", "null", "wmilib", "kbdclass", "mouclass", "macusb", "macide", "macsnd"]
+	all_targets = ["ramdisk", "fastfat", "ntfs", "mountmgr", "npfs", "null", "wmilib", "kbdclass", "mouclass", "macusb", "macide", "macsnd", "g4pmu"]
 	parser = argparse.ArgumentParser(description="Build XP SP1 PPC boot/system drivers")
 	parser.add_argument("--force", action="store_true", help="Recompile all objects")
 	parser.add_argument("targets", nargs="*", choices=all_targets, help="Drivers to build (default: all)")
@@ -614,6 +616,11 @@ def main() -> int:
 				args.force,
 			)
 		)
+
+	if "g4pmu" in targets:
+		pmu_dir = DRV_DIR / "g4pmu"
+		flags = ["-D_NTDRIVER_", "-Werror=implicit-function-declaration"] + driver_include_flags([MACINTOSH_DIR / "inc"])
+		built.append(build_one("g4pmu", [pmu_dir / "g4pmu.c"], pmu_dir / "g4pmu.rc", flags, [], intrin_obj, args.force))
 
 	if "macsnd" in targets:
 		snd_dir = MACINTOSH_DIR / "macsnddrv/sys"

@@ -65,9 +65,12 @@ def build_gui_hives(
 	hive_dir: Path, *, extra_software: dict | None = None, extra_paths: tuple[str, ...] = (),
 	storage_test: bool = False,
 	service_test: bool = False,
+	g4_pmu: bool = False,
 ) -> None:
 	hive_dir.mkdir(parents=True, exist_ok=True)
 	boot_drivers = boot_driver_services("gui")
+	if g4_pmu:
+		boot_drivers.append(("G4Pmu", "Base", r"system32\drivers\g4pmu.sys", 1))
 
 	subsystems = {
 		"Kmode": (REG_EXPAND_SZ, utf16le_z("\\SystemRoot\\System32\\win32k.sys")),
@@ -108,7 +111,12 @@ def build_usb_image(
 	ntfs: bool = False,
 	storage_test: bool = False,
 	service_test: bool = False,
+	g4_pmu: bool = False,
 ) -> None:
+	if g4_pmu and use_ramdisk:
+		raise ValueError("--g4-pmu requires a new Windows tree")
+	if g4_pmu and not (OUT_DIR / "g4pmu.sys").is_file():
+		raise FileNotFoundError("Run python3 -P drivers/build_drivers.py g4pmu first")
 	if service_test and use_ramdisk:
 		raise ValueError("--service-test requires a new Windows tree")
 	if storage_test and not ntfs:
@@ -204,7 +212,7 @@ def build_usb_image(
 				_merge_tree(bundle.software, byond506.software_keys())
 			build_gui_hives(
 				hive_dir, extra_software=bundle.software, extra_paths=bundle.paths,
-				storage_test=storage_test, service_test=service_test,
+				storage_test=storage_test, service_test=service_test, g4_pmu=g4_pmu,
 			)
 			populate_windows_tree(
 				str(windows_img), hive_dir, profile="gui", include_wowppc=include_wowppc,
@@ -213,6 +221,8 @@ def build_usb_image(
 			)
 			if app is not None:
 				byond506.install(windows_img, app)
+			if g4_pmu:
+				run(["mcopy", "-i", str(windows_img), str(OUT_DIR / "g4pmu.sys"), "::/WINDOWS/system32/drivers/"])
 			if storage_test:
 				run(["mcopy", "-i", str(windows_img), str(OUT_DIR / "stortest.exe"), "::/WINDOWS/system32/"])
 			if ntfs_img:
@@ -292,6 +302,7 @@ def main() -> int:
 	ap.add_argument("--byond506", type=Path, metavar="ZIP", help="Install and AOT-compile Windows 506.1251_byond.zip")
 	ap.add_argument("--ntfs", action="store_true", help="Direct USB boot from NTFS with a separate FAT16 loader partition")
 	ap.add_argument("--service-test", action="store_true", help="Run the SCM and LSA smoke test on GUI boot")
+	ap.add_argument("--g4-pmu", action="store_true", help="Install the diagnostic MPC7400/7410 polling driver")
 	ap.add_argument("--storage-test", action="store_true", help="Run stortest.exe from BootExecute on --ntfs images")
 	ap.add_argument("--ramdisk", action="store_true", help="Pack xp.img RAM disk instead of direct \\WINDOWS layout")
 	ap.add_argument("--zstd", action="store_true", help="Compress RAM disk image with zstd (::/xp.zst)")
@@ -308,6 +319,7 @@ def main() -> int:
 		args.fat_mb,
 		use_ramdisk=args.ramdisk,
 		ntfs=args.ntfs,
+		g4_pmu=args.g4_pmu,
 		storage_test=args.storage_test,
 		service_test=args.service_test,
 		include_wowppc=not args.no_wowppc,
