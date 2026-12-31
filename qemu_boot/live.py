@@ -45,11 +45,11 @@ def start(args, case):
 				raise ValueError("session already running, use shot or quit")
 		except ConnectionRefusedError:
 			sock.unlink()
-	if args.net and args.no_net:
-		raise ValueError("choose only one of --net and --no-net")
+	if (args.net or args.hostfwd) and args.no_net:
+		raise ValueError("choose only one of --net/--hostfwd and --no-net")
 	if not args.disk and not args.usb_disk:
 		raise ValueError("provide an IDE disk or --usb-disk")
-	args.no_net = not args.net
+	args.no_net = not (args.net or args.hostfwd)
 	cmd = qemu_command(args, case) + ["-daemonize", "-snapshot", "-pidfile", str(case / "pid")]
 	if args.paused:
 		cmd.append("-S")

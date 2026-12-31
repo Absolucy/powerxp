@@ -25,7 +25,7 @@ PowerXP boots directly from a hybrid APM+MBR USB stick image (`out/xp_usb.img`, 
 - **Services and local security.** Native PowerPC `services.exe` runs the XP Service Control Manager (SCM). Winlogon starts `lsass.exe`, which hosts full XP `lsasrv.dll` (SRM command ports, `SECURITY` hive with `RtlInitializeRXact` and SysKey, `msprivs.dll`, `ncacn_np` `lsarpc`/`efsrpc` RPC server, `\LsaAuthenticationPort` LPC with built-in `Negotiate`, `\Device\KsecDD` `IOCTL_KSEC_CONNECT_LSA`, and `SamSs`) and full XP `samsrv.dll` (registry-backed `SAM` hive with `Builtin` and Account domains, built-in `Administrator`/`Guest`/`Administrators` accounts, and `ncacn_np` `samr` RPC server), alongside `samlib.dll`, `secur32.dll`, `msasn1.dll`, `cryptdll.dll`, and the real XP `lsaclient.dll` RPC client forwarded from `advapi32.dll`. The XP `sc.exe` utility can query, configure, start and stop local services. Tested in QEMU on G4.
 - **Internet Explorer 6, Scripting, and XML:** `iexplore.exe`, `mshtml.dll`, `mshtmled.dll`, `msls31.dll`, `mlang.dll`, `wininet.dll`, `urlmon.dll`, `version.dll`, `schannel.dll` (TLS 1.2/1.3 via mbedTLS), `wintrust.dll`, `imgutil.dll`, `pngfilt.dll`, `inetcpl.cpl` + `inetcplc.dll`, `jscript.dll`, `vbscript.dll`, `msxml3.dll` (full DOM, XPath, XSLPattern, XSLT via static `libxml2` + `libxslt`, SAX2, MXWriter, XSD schema cache, and `XMLHTTP`)
 - **Shell, Theming, and Common Controls:** `winlogon.exe` (with built-in theme service), `uxtheme.dll`, `luna.msstyles`, `Bliss.bmp`, `comctl32.dll` (v5.82 and WinSxS v6.0), `comdlg32.dll`, `shlwapi.dll`, `shell32.dll` (48x48 XP Luna drive and folder icons), `shdocvw.dll` / `shdoclc.dll`, `browseui.dll` / `browselc.dll`, `shimgvw.dll` (Windows Picture and Fax Viewer), `explorer.exe`
-- **Networking Stack:** `ndis.sys`, `tdi.sys`, `tcpip.sys`, `afd.sys`, `gmacdrv.sys` (Apple GMAC / SunGEM Ethernet), `ws2help.dll`, `ws2_32.dll`, `wshtcpip.dll`, `msafd.dll`, `mswsock.dll`, `wsock32.dll`, `iphlpapi.dll`, `icmp.dll`, `dnsapi.dll`, plus `dhcpc.exe` (auto-launched by `winlogon.exe`), `ipconfig.exe`, `ping.exe`, `tracert.exe`, `netstat.exe`, and `nettest.exe`
+- **Networking Stack:** `ndis.sys`, `tdi.sys`, `tcpip.sys`, `afd.sys`, `gmacdrv.sys` (Apple GMAC / SunGEM Ethernet), `ws2help.dll`, `ws2_32.dll`, `wshtcpip.dll`, `msafd.dll`, `mswsock.dll`, `wsock32.dll`, `iphlpapi.dll`, `icmp.dll`, `dnsapi.dll`, plus `dhcpc.exe` (auto-launched by `winlogon.exe`), `reminput.exe` (TCP 5950 `SendInput` daemon, auto-launched by `winlogon.exe`), `ipconfig.exe`, `ping.exe`, `tracert.exe`, `netstat.exe`, and `nettest.exe`
 - **Bundled third-party applications.** [7-Zip 26.06](#bundled-third-party-applications) runs natively on PowerPC, including File Manager, the console tool, Explorer integration and self-extracting archives.
 - **Applications:** `cmd.exe`, `calc.exe`, `notepad.exe`, `wordpad.exe`, `mspaint.exe`, `regedit.exe`, `taskmgr.exe`, `winver.exe`, `charmap.exe` (with RichEdit 3.0 enabled), `sndvol32.exe`, `mplay32.exe`, `sol.exe`, `freecell.exe`, `winmine.exe` (plus `cards.dll`, `getuname.dll`), and 3D Pinball asset extraction (`apps/extract_pinball.py`)
 - **Control Panel:** `control.exe`, `rundll32.exe`, `desk.cpl` + `themeui.dll` (all 5 Display Properties tabs), `sysdm.cpl`, `main.cpl` (Mouse and Keyboard), `mmsys.cpl`, `intl.cpl`, `access.cpl`, `timedate.cpl`, `powercfg.cpl` + `powrprof.dll` + `batmeter.dll`, `inetcpl.cpl` + `inetcplc.dll`
@@ -472,6 +472,28 @@ python3 -P qemu_boot/boot_qemu.py /tmp/powerxp-persist.img --no-net --seconds 45
 ### Real Mac99 Hardware (USB Boot)
 
 Write `out/xp_usb.img` to a USB flash drive (`dd if=out/xp_usb.img of=/dev/sdX bs=4M status=progress && sync`) and boot the ARC firmware from Open Firmware (`boot usb0/disk@1:,\\:tbxi` or whichever USB port the stick enumerates on).
+
+### Remote Input on Physical Hardware
+
+GUI images include `C:\WINDOWS\system32\reminput.exe`, which `winlogon.exe` launches silently on `WinSta0\Default` listening on TCP port 5950. It accepts plain-text keyboard, mouse, file transfer, and process control commands (`PING`, `MOVE`, `REL`, `BTN`, `WHEEL`, `KEY`, `UNI`, `PUT`, `REPLACE`, `GET`, `PS`, `START`, `EXEC`, `KILL`, `QUIT`), releases any held keys or buttons on disconnect, and is intended for trusted LAN testing only (no authentication).
+
+Use [g4.py](qemu_boot/g4.py) from the host to drive a booted Mac, transfer or replace files (including locked running EXEs/DLLs with `--replace`), list/launch/run/end processes, and grab frames from a V4L2 capture card (defaults: `G4_HOST=10.0.0.241`, `G4_PORT=5950`, `G4_VIDEO=/dev/v4l/by-id/usb-MACROSILICON_2109-video-index0`). Pass `--hostfwd tcp:127.0.0.1:15950-:5950` to `live.py start` or `boot_qemu.py` to test the same path against QEMU.
+
+```bash
+g4=qemu_boot/g4.py
+$g4 ping
+$g4 shot /tmp/g4.png
+$g4 key meta_l-r
+$g4 type notepad --enter
+$g4 click left --at 40 752
+$g4 click left --at 960 540 --from 1920x1080
+$g4 push --replace out/winlogon.exe 'C:\WINDOWS\system32\winlogon.exe'
+$g4 pull 'C:\WINDOWS\system32\winlogon.exe' /tmp/winlogon.exe
+$g4 ps
+$g4 run notepad.exe
+$g4 exec 'ver & ipconfig'
+$g4 kill notepad.exe
+```
 
 ### Flash the iMac G3 SSD over Ethernet
 

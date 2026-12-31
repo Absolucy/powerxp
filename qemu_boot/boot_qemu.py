@@ -168,6 +168,7 @@ def add_machine_options(ap: argparse.ArgumentParser) -> None:
 	ap.add_argument("--gdb", type=int, default=0, help="Optional GDB TCP port (0 = disabled)")
 	ap.add_argument("--ati", action="store_true", help="Attach QEMU ati-vga Rage 128 Pro instead of default VGA")
 	ap.add_argument("--net", action="store_true", help="Attach QEMU user-mode SLIRP networking on Mac99 SunGEM NIC")
+	ap.add_argument("--hostfwd", action="append", default=[], help="Optional QEMU user-net hostfwd rule (implies --net), e.g. tcp:127.0.0.1:15950-:5950")
 	ap.add_argument("--no-net", action="store_true", help="Disable QEMU's default Mac99 SunGEM NIC (-nic none)")
 
 
@@ -182,8 +183,12 @@ def qemu_command(args: argparse.Namespace, case: Path) -> list[str]:
 	]
 	if args.ati:
 		cmd += ["-vga", "none", "-device", "ati-vga,model=rage128p,vgamem_mb=16,guest_hwcursor=on"]
-	if args.net:
-		cmd += ["-nic", "user,model=sungem"]
+	hostfwd = getattr(args, "hostfwd", None) or []
+	if args.net or hostfwd:
+		nic = "user,model=sungem"
+		for rule in hostfwd:
+			nic += f",hostfwd={rule}"
+		cmd += ["-nic", nic]
 	elif args.no_net:
 		cmd += ["-nic", "none"]
 	if args.disk is not None:

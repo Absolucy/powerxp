@@ -348,6 +348,27 @@ StartDhcpClient(
 }
 
 static VOID
+StartRemoteInput(
+	VOID
+	)
+{
+	STARTUPINFOW si;
+	PROCESS_INFORMATION pi;
+	WCHAR cmdLine[128];
+
+	RtlZeroMemory(&si, sizeof(si));
+	RtlZeroMemory(&pi, sizeof(pi));
+	si.cb = sizeof(si);
+	si.lpDesktop = L"WinSta0\\Default";
+	lstrcpynW(cmdLine, L"C:\\WINDOWS\\system32\\reminput.exe /quiet", 128);
+	if (CreateProcessW(NULL, cmdLine, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+		WlLog("[winlogon] reminput started pid=%lu\n", pi.dwProcessId);
+		CloseHandle(pi.hThread);
+		CloseHandle(pi.hProcess);
+	}
+}
+
+static VOID
 WinlogonMain(
 	HINSTANCE hInstance
 	)
@@ -446,6 +467,7 @@ WinlogonMain(
 	WatchSystemProcess(&g_Lsa);
 	PlayStartupSound();
 	StartDhcpClient();
+	StartRemoteInput();
 
 	WlLog("[winlogon] WinSta0\\Default active; launching shell...\n");
 

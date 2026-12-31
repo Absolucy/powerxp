@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build Windows XP SP1 PowerPC networking CLI tools:
-dhcpc.exe, ipconfig.exe, ping.exe, tracert.exe, netstat.exe, nettest.exe.
+dhcpc.exe, ipconfig.exe, ping.exe, tracert.exe, netstat.exe, nettest.exe, reminput.exe.
 """
 
 from __future__ import annotations
@@ -222,7 +222,7 @@ def main() -> int:
 	TOOL_OBJ.mkdir(parents=True, exist_ok=True)
 	TOOL_SRC.mkdir(parents=True, exist_ok=True)
 
-	all_targets = ["dhcpc", "ipconfig", "ping", "tracert", "netstat", "nettest"]
+	all_targets = ["dhcpc", "ipconfig", "ping", "tracert", "netstat", "nettest", "reminput"]
 	targets = args.targets or all_targets
 	built: list[Path] = []
 
@@ -295,6 +295,16 @@ def main() -> int:
 			[LIB_DIR / "icmp.lib", LIB_DIR / "iphlpapi.lib", LIB_DIR / "ws2_32.lib", LIB_DIR / "advapi32.lib", LIB_DIR / "kernel32.lib", LIB_DIR / "msvcrt.lib", LIB_DIR / "ntdll.lib", LIB_DIR / "libcntpr.lib"],
 		)
 		built.append(OUT_DIR / "nettest.exe")
+
+	if "reminput" in targets:
+		src = NET_DIR / "src/reminput/reminput.c"
+		obj = compile_c(src, TOOL_OBJ / "reminput/reminput.obj", inc_flags([]), args.force)
+		link_exe(
+			OUT_DIR / "reminput.exe",
+			[obj],
+			[LIB_DIR / "ws2_32.lib", LIB_DIR / "user32.lib", LIB_DIR / "kernel32.lib", LIB_DIR / "msvcrt.lib", LIB_DIR / "ntdll.lib", LIB_DIR / "libcntpr.lib"],
+		)
+		built.append(OUT_DIR / "reminput.exe")
 
 	export_tables: dict[str, set[str]] = {}
 	for mod in ("ntdll.dll", "kernel32.dll", "advapi32.dll", "user32.dll", "msvcrt.dll", "ws2_32.dll", "mswsock.dll", "iphlpapi.dll", "icmp.dll"):

@@ -446,7 +446,7 @@ def populate_windows_tree(
 				"winmm.dll", "macsnd.dll", "mciwave.dll",
 				"ws2help.dll", "ws2_32.dll", "wshtcpip.dll", "dnsapi.dll",
 				"msafd.dll", "mswsock.dll", "wsock32.dll", "iphlpapi.dll", "icmp.dll",
-				"dhcpc.exe", "ipconfig.exe", "ping.exe", "tracert.exe", "netstat.exe", "nettest.exe",
+				"dhcpc.exe", "ipconfig.exe", "ping.exe", "tracert.exe", "netstat.exe", "nettest.exe", "reminput.exe",
 				"version.dll", "msls31.dll", "usp10.dll", "mlang.dll", "wininet.dll", "urlmon.dll",
 				"riched20.dll", "riched32.dll", "gdiplus.dll", "shimgvw.dll",
 				"schannel.dll", "wintrust.dll", "w32time.dll",
