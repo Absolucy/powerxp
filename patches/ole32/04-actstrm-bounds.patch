@@ -1,0 +1,19 @@
+diff --git a/com/ole32/actprops/actstrm.cxx b/com/ole32/actprops/actstrm.cxx
+index 9c93b9d75292dd4df779f8389f2ba73ce4895f93..68b5e1cc00ec6ba2f96f99956c780ddffa8d78d3 100644
+--- a/com/ole32/actprops/actstrm.cxx
++++ b/com/ole32/actprops/actstrm.cxx
+@@ -92,9 +92,12 @@ STDMETHODIMP ActivationStream::Read(
+         *pcbRead = 0L;
+     }
+ 
+-    if (cb + _lOffset > _cbData)
++    if (_lOffset < 0 || (ULONG)_lOffset > _cbData)
++        return STG_E_READFAULT;
++
++    if (cb > _cbData - (ULONG)_lOffset)
+     {
+-        cb = _cbData - _lOffset;
++        cb = _cbData - (ULONG)_lOffset;
+         //CairoleDebugOut((DEB_ERROR, "ActivationStream read past end of stream %x\n", cb+_lOffset));
+         hresult = STG_E_READFAULT;
+     }

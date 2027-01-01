@@ -1,0 +1,13 @@
+diff --git a/com/ole32/dcomss/objex/process.cxx b/com/ole32/dcomss/objex/process.cxx
+index 69a7b32c78cd4821a24c9e2683295bade11e78d3..57d2beade5ef56f807e090b8702604221949c934 100644
+--- a/com/ole32/dcomss/objex/process.cxx
++++ b/com/ole32/dcomss/objex/process.cxx
+@@ -180,7 +180,7 @@ Return Value:
+     FreeSPIFromCProcess(&_pSCMProcessInfo);
+ 
+     // Flip the rundown and dirty bit
+-    _dwFlags |= (PROCESS_RUNDOWN & PROCESS_SPI_DIRTY);
++    _dwFlags |= (PROCESS_RUNDOWN | PROCESS_SPI_DIRTY);
+ 
+     gpClientLock->UnlockExclusive();
+ 

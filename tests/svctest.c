@@ -27,6 +27,10 @@ BOOL TestSvchost(SC_HANDLE manager);
 BOOL TestEventLog(BOOL secondBoot);
 BOOL TestRpcSs(void);
 BOOL TestAudit(void);
+BOOL TestComProtocol(void);
+BOOL TestComProtocolClient(void);
+BOOL TestComApartments(void);
+BOOL TestWowCom(void);
 BOOL TestComClient(void);
 BOOL TestComServer(void);
 
@@ -705,8 +709,22 @@ static BOOL TestServices(void)
 		goto done;
 	if (!CheckSharedService(manager, L"EventLog", L"EventLog running pid") ||
 	    !CheckSharedService(manager, L"RpcSs", L"RpcSs running pid") ||
-	    !TestSvchost(manager) || !TestAudit() || !TestEventLog(secondBoot) || !TestRpcSs())
+	    !TestSvchost(manager) || !TestAudit() || !TestEventLog(secondBoot))
 		goto done;
+	{
+		BOOL com_ok = TRUE;
+		if (!TestRpcSs())
+			com_ok = FALSE;
+		if (!TestComProtocol())
+			com_ok = FALSE;
+		if (!TestComApartments())
+			com_ok = FALSE;
+		if (GetFileAttributesW(L"C:\\WINDOWS\\SysWOW32\\wowcom_x86.exe") != INVALID_FILE_ATTRIBUTES &&
+		    !TestWowCom())
+			com_ok = FALSE;
+		if (!com_ok)
+			goto done;
+	}
 	missing = OpenServiceW(manager, L"PowerXpMissing", SERVICE_QUERY_STATUS);
 	if (missing || GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST) {
 		Log(L"wrong missing-service result", GetLastError());
@@ -783,6 +801,8 @@ VOID WINAPI WinMainCRTStartup(void)
 		ExitProcess(TestComServer() ? 0 : 1);
 	if (!lstrcmpW(GetCommandLineW(), L"svctest.exe --com-client"))
 		ExitProcess(TestComClient() ? 0 : 1);
+	if (wcsstr(GetCommandLineW(), L" --com-protocol-client"))
+		ExitProcess(TestComProtocolClient() ? 0 : 1);
 	if (!StartServiceCtrlDispatcherW(table)) {
 		Log(L"dispatcher failed", GetLastError());
 		ExitProcess(1);

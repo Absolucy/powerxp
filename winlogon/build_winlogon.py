@@ -123,7 +123,7 @@ def main() -> int:
 	wl_obj = OBJ_DIR / "winlogon.obj"
 	ts_obj = OBJ_DIR / "themesrv_min.obj"
 	demo_obj = OBJ_DIR / "xpgui_demo.obj"
-	test_units = ("svctest", "svchost_test", "eventlog_test", "audit_test", "rpcss_test")
+	test_units = ("svctest", "svchost_test", "eventlog_test", "audit_test", "rpcss_test", "com_protocol_test", "com_apartment_test", "wowcom_native")
 	test_objects = " ".join(esc(str(OBJ_DIR / f"{name}.obj")) for name in test_units)
 	test_out = OUT_DIR / "svctest.exe"
 	wl_out = OUT_DIR / "winlogon.exe"

@@ -117,6 +117,11 @@ class PersistenceLogTests(unittest.TestCase):
 			"[svctest] EventLog registry and rollover OK 63",
 			"[svctest] EventLog notify, Unicode, ANSI, backup and clear OK 1",
 			"[svctest] RPC endpoint roundtrip OK 0",
+			"[svctest] COM GIT register and revoke OK 3",
+			"[svctest] COM marshal and release OK 4",
+			"[svctest] COM ROT lifecycle OK 5",
+			"[svctest] COM ROT cross-process lookup OK 392",
+			"[svctest] COM STA and MTA stream calls OK 500",
 			"[svctest] COM activation OK 376",
 			"[svctest] COM LocalServer32 OK 384",
 			"[svctest] worker pid 380",
@@ -152,6 +157,26 @@ class PersistenceLogTests(unittest.TestCase):
 		):
 			with self.subTest(old=old), self.assertRaises(ValueError):
 				boot_qemu.check_persistence(b1, b2.replace(old, new))
+
+	def test_wow_com_markers_are_required_when_requested(self):
+		base = self._sample_log(
+			sid=839522115,
+			persist_line="[svctest] persist seeded user rid 1002",
+			boot_ok_line="[winlogon] NotifyBootConfigStatus OK (already LKG)",
+		)
+		with self.assertRaisesRegex(ValueError, "x86-to-PPC"):
+			boot_qemu.check_services(base, wow_com=True)
+		verified = base + (
+			"[svctest] WOWPPC x86-to-PPC COM OK 412\n"
+			"[svctest] WOWPPC PPC-to-x86 COM OK 416\n"
+			"[svctest] WOWPPC x86-to-PPC stream OK 3\n"
+			"[svctest] WOWPPC PPC-to-x86 stream OK 1\n"
+		)
+		boot_qemu.check_services(verified, wow_com=True)
+		with self.assertRaisesRegex(ValueError, "distinct guest process IDs"):
+			boot_qemu.check_services(verified.replace("PPC-to-x86 COM OK 416", "PPC-to-x86 COM OK 412"), wow_com=True)
+		with self.assertRaisesRegex(ValueError, "Dead process contained"):
+			boot_qemu.check_services(verified + "[services] Dead process contained RpcSs service in state 0x4\n", wow_com=True)
 
 	def test_persistence_check_rejects_sid_or_rid_mismatch(self):
 		b1 = self._sample_log(

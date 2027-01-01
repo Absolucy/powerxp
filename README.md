@@ -56,6 +56,7 @@ The build scripts currently reference local paths at the top of each script (`XP
 | Python 3, Ninja, Wine, `mtools`, `xorriso`, `hfsutils` (`hformat`/`hmount`/`hcopy`/`humount`), `dosfstools` (`mkfs.fat`) | Build orchestration, resource/IDL compilation (XP `rc.exe`, `mc.exe` and `midl.exe` under Wine, plus `x86_64-w64-mingw32-windmc` for EventLog), and hybrid HFS+FAT16 image creation |
 | `mkntfs` and `ntfscp` from ntfs-3g, `guestfish` from libguestfs | Optional NTFS image creation and persistence tests. The builder uses a private appliance without a host mount. |
 | `qemu-system-ppc-nt` | Little-endian PowerPC Mac99 QEMU build for local testing |
+| `i686-w64-mingw32-gcc` | Builds the optional original x86 client and server for cross-architecture COM tests. |
 
 > [!NOTE]
 > Invoke build scripts from the repository root with `python3 -P` (for example, `python3 -P build.py --link`). On Python 3.14+, running without `-P` puts the repository root on `sys.path[0]`, causing `subprocess.py` to import the local `msvcrt/` directory as a namespace package and fail looking for `_winapi`.
@@ -490,6 +491,19 @@ The Winlogon builder also produces [svctest.exe](tests/svctest.c). Run `--servic
 ```bash
 python3 -P qemu_boot/build_disk.py --profile gui --no-wowppc --service-test out/services-test.img
 python3 -P qemu_boot/boot_qemu.py out/services-test.img --cpu 7400 --no-net --seconds 60 --case-dir /tmp/powerxp-services --check-services
+```
+
+### COM interoperability tests
+
+The `--service-test` guest also runs the native COM tests in [com_protocol_test.c](tests/com_protocol_test.c) and [com_apartment_test.c](tests/com_apartment_test.c). They exercise the Global Interface Table, marshal-data release, Running Object Table registration and revocation, changed apartment mode errors, STA and MTA calls through a marshalled `IStream`, 64-bit seek arguments, message pumping, and a synchronous callback.
+
+Build [wowcom_x86.exe](tests/wowcom_x86.c) before assembling a WOWPPC-enabled service-test image. The image builder copies it to `SysWOW32`, and the native test controller runs [both cross-architecture directions](tests/wowcom_native.c). Each direction checks `CoCreateInstance`, `CoGetClassObject`, a remote class factory, and `IStream` data exchange. `--check-wow-com` requires both directions to report success with distinct guest process IDs.
+
+```bash
+python3 -P tests/build_wowcom_x86.py
+python3 -P winlogon/build_winlogon.py
+python3 -P qemu_boot/build_disk.py --profile gui --service-test --no-third-party /tmp/powerxp-com.img
+python3 -P qemu_boot/boot_qemu.py /tmp/powerxp-com.img --cpu 7400 --no-net --seconds 90 --case-dir /tmp/powerxp-com --check-wow-com
 ```
 
 For a two-boot test, use `--check-persistence` with a fresh image. The first boot stores a secret, user and alias, then requests power off through Winlogon. The SCM sends shutdown controls so EventLog records event 6006 and closes its files. The second boot checks the persisted System, Security and SAM hives, the account domain SID, secret and alias membership, the previous shutdown record, and the contents of both test logs. The runner stops QEMU after collecting the second log.

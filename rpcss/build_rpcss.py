@@ -62,8 +62,11 @@ def shared_library() -> Path:
 		for src in ole.parse_sources_list(directory):
 			if src.name.lower() not in ("access.cxx", "objex_s.c", "remact_s.c", "lclor_s.c"):
 				objects.append(ole.OBJ_DIR / f"{tag}_{src.stem.lower()}.obj")
+	# Link comutil_w32new.obj alongside stub_new_array.obj so every global
+	# operator new/delete/new[]/delete[] in rpcss uses g_hHeap (matching
+	# objex/misc.hxx's inlined operators) instead of falling back to msvcrt.
 	objects.extend(ole.OBJ_DIR / name for name in (
-		"oleprx32_mega_i.obj", "gen_ole_guids.obj", "stub_new_array.obj", "cmole32_xtow.obj",
+		"oleprx32_mega_i.obj", "gen_ole_guids.obj", "comutil_w32new.obj", "stub_new_array.obj", "cmole32_xtow.obj",
 	))
 	archive = OBJ / "common.lib"
 	subprocess.run([rpc.LLVM_LIB, f"/out:{archive}", *objects], check=True)

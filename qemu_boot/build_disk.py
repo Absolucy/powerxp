@@ -426,6 +426,10 @@ def populate_windows_tree(
 					mmd(part_img, "::/WINDOWS/SysWOW32")
 					for swf in files:
 						mcopy(part_img, swf, f"::/WINDOWS/SysWOW32/{swf.name}")
+					if profile == "gui" and service_test:
+						wowcom_test = OUT_DIR / "wowcom_x86.exe"
+						if wowcom_test.is_file():
+							mcopy(part_img, wowcom_test, "::/WINDOWS/SysWOW32/wowcom_x86.exe")
 
 		if profile == "gui":
 			required = [

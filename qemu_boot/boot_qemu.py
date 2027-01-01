@@ -79,7 +79,7 @@ class SimpleQmp:
 			pass
 
 
-def check_services(log: str) -> None:
+def check_services(log: str, *, wow_com: bool = False) -> None:
 	"""Check the guest's --service-test run against independent process IDs."""
 	def pid(prefix: str) -> int:
 		matches = re.findall(re.escape(prefix) + r"([0-9]+)\b", log)
@@ -94,7 +94,8 @@ def check_services(log: str) -> None:
 	host = pid("[svctest] svchost shared service tests passed, PID ")
 	client = pid("[svctest] COM activation OK ")
 	server = pid("[svctest] COM LocalServer32 OK ")
-	if len({scm, lsa, rpcss, host, client, server, worker, pid("[svctest] controller pid ")}) != 8:
+	rot_child = pid("[svctest] COM ROT cross-process lookup OK ")
+	if len({scm, lsa, rpcss, host, client, server, rot_child, worker, pid("[svctest] controller pid ")}) != 9:
 		raise ValueError("expected distinct SCM, LSA, RpcSs, shared test host, COM client and server, worker and controller PIDs")
 	if pid("[winlogon] RpcSs running pid=") != rpcss:
 		raise ValueError("RpcSs changed processes after startup")
@@ -126,6 +127,11 @@ def check_services(log: str) -> None:
 		"[svctest] EventLog registry and rollover OK ",
 		"[svctest] EventLog notify, Unicode, ANSI, backup and clear OK ",
 		"[svctest] RPC endpoint roundtrip OK 0",
+		"[svctest] COM GIT register and revoke OK ",
+		"[svctest] COM marshal and release OK ",
+		"[svctest] COM ROT lifecycle OK ",
+		"[svctest] COM ROT cross-process lookup OK ",
+		"[svctest] COM STA and MTA stream calls OK ",
 		"[winlogon] NotifyBootConfigStatus OK",
 		"[svctest] KSecDD RNG+EncMem OK 0",
 		"[svctest] local policy SID last component ",
@@ -143,18 +149,29 @@ def check_services(log: str) -> None:
 	):
 		if marker not in log:
 			raise ValueError(f"missing {marker!r}")
+	if wow_com:
+		x86_client = pid("[svctest] WOWPPC x86-to-PPC COM OK ")
+		x86_server = pid("[svctest] WOWPPC PPC-to-x86 COM OK ")
+		if len({scm, lsa, rpcss, host, client, server, rot_child, worker, pid("[svctest] controller pid "), x86_client, x86_server}) != 11:
+			raise ValueError("WOWPPC COM client and server must have distinct guest process IDs")
+		for marker in (
+			"[svctest] WOWPPC x86-to-PPC stream OK 3",
+			"[svctest] WOWPPC PPC-to-x86 stream OK 1",
+		):
+			if marker not in log:
+				raise ValueError(f"missing {marker!r}")
 	for marker in (
 		"[svctest] FAIL", "[winlogon] services.exe exited", "[winlogon] lsass.exe exited",
-		"[services] Exception", "[svctest] ExitWindowsEx failed",
+		"[services] Exception", "[services] Dead process contained ", "[svctest] ExitWindowsEx failed",
 	):
 		if marker in log:
 			raise ValueError(f"unexpected {marker!r}")
 
 
-def check_persistence(boot1_log: str, boot2_log: str) -> None:
+def check_persistence(boot1_log: str, boot2_log: str, *, wow_com: bool = False) -> None:
 	"""Verify that Boot 1 seeded LSA/SAM state, shut down cleanly, and Boot 2 loaded it from disk."""
-	check_services(boot1_log)
-	check_services(boot2_log)
+	check_services(boot1_log, wow_com=wow_com)
+	check_services(boot2_log, wow_com=wow_com)
 
 	def extract_num(log: str, prefix: str) -> int:
 		matches = re.findall(re.escape(prefix) + r"([0-9]+)\b", log)
@@ -398,6 +415,7 @@ def main() -> int:
 	ap.add_argument("--shots", default="10,16,22,30", help="Comma-separated screenshot timestamps")
 	ap.add_argument("--test-input", type=int, default=0, help="If >0, send USB mouse/kbd events at this second")
 	ap.add_argument("--check-services", action="store_true", help="Require the GUI --service-test image to pass")
+	ap.add_argument("--check-wow-com", action="store_true", help="Require both WOWPPC cross-architecture COM tests to pass")
 	ap.add_argument("--check-persistence", action="store_true", help="Run a two-boot event log and SAM/SECURITY/SYSTEM hive persistence check on a fresh --service-test disk")
 	args = ap.parse_args()
 
@@ -410,7 +428,7 @@ def main() -> int:
 		print("[qemu] persistence boot 2 (verify persisted hives)...")
 		log2 = run_qemu(args, args.case_dir / "boot2")
 		try:
-			check_persistence(log1, log2)
+			check_persistence(log1, log2, wow_com=args.check_wow_com)
 		except ValueError as e:
 			print(f"[qemu] persistence test failed: {e}", file=sys.stderr)
 			return 1
@@ -418,9 +436,9 @@ def main() -> int:
 		return 0
 
 	log = run_qemu(args, args.case_dir)
-	if args.check_services:
+	if args.check_services or args.check_wow_com:
 		try:
-			check_services(log)
+			check_services(log, wow_com=args.check_wow_com)
 		except ValueError as e:
 			print(f"[qemu] service test failed: {e}", file=sys.stderr)
 			return 1
