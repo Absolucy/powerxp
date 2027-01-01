@@ -80,8 +80,8 @@ def qflags(flags: list[str]) -> str:
 
 
 def main() -> int:
-	if not (LIB_DIR / "kernel32.lib").exists():
-		print("[advapi32] waiting for out/lib/kernel32.lib", file=sys.stderr)
+	if not (LIB_DIR / "kernl32p.lib").exists():
+		print("[advapi32] build win32/build_win32_base.py first", file=sys.stderr)
 		return 1
 
 	OBJ_DIR.mkdir(parents=True, exist_ok=True)
@@ -117,10 +117,13 @@ def main() -> int:
 		f"/def:{ADV_DIR / 'advapi32.def'}",
 		f"/implib:{LIB_DIR / 'advapi32.lib'}",
 	]
-	obj = OBJ_DIR / "advapi32_min.obj"
+	sources = [ADV_DIR / "advapi32_min.c", ADV_DIR / "rpcss.c"]
+	objects = [OBJ_DIR / f"{s.stem}.obj" for s in sources]
 	crypt_objs = [OBJ_DIR / f"crypt_{s.stem}.obj" for s in crypt_sources]
 	out_dll = OUT_DIR / "advapi32.dll"
-	libs = f"{esc(str(LIB_DIR / 'kernel32.lib'))} {esc(str(LIB_DIR / 'ntdll.lib'))} {esc(str(LIB_DIR / 'libcntpr.lib'))}"
+	libs = " ".join(esc(str(LIB_DIR / name)) for name in (
+		"kernl32p.lib", "ntdll.lib", "libcntpr.lib",
+	))
 
 	lines = [
 		"ninja_required_version = 1.5",
@@ -139,13 +142,13 @@ def main() -> int:
 		"  command = $lld_link $lflags /out:$out $in $libs",
 		"  description = LINK $out",
 		"",
-		f"build {esc(str(obj))}: cc {esc(str(ADV_DIR / 'advapi32_min.c'))}",
+		*(f"build {esc(str(obj))}: cc {esc(str(src))}" for obj, src in zip(objects, sources, strict=True)),
 	]
 	for co, cs in zip(crypt_objs, crypt_sources, strict=True):
 		lines.append(f"build {esc(str(co))}: cc {esc(str(cs))}")
 		if cs.name in ("block.c", "owf.c"):
 			lines.append("  extra = -DKMODE")
-	all_objs = " ".join(esc(str(p)) for p in [obj, *crypt_objs])
+	all_objs = " ".join(esc(str(p)) for p in [*objects, *crypt_objs])
 	lines += [
 		f"build {esc(str(out_dll))}: link {all_objs} | {esc(str(ADV_DIR / 'advapi32.def'))} {libs}",
 		f"  libs = {libs}",

@@ -1,0 +1,39 @@
+diff --git a/ds/netapi/netlib/eventlog.c b/ds/netapi/netlib/eventlog.c
+index 74e9f7f1ddb8804c640c588225a65335f065cd63..89da18eabe8441e2699f8f385d7b822af5d638e9 100644
+--- a/ds/netapi/netlib/eventlog.c
++++ b/ds/netapi/netlib/eventlog.c
+@@ -459,7 +459,7 @@ Return Value:
+         StringCount &= ~NETP_LAST_MESSAGE_IS_NETSTATUS;
+ 
+         wcscpy( ErrorNumberBuffer, L"%%" );
+-        ultow( (ULONG) ((ULONG_PTR)StringArray[(StringCount&NETP_STRING_COUNT_MASK)-1]), ErrorNumberBuffer+2, 10 );
++        _ultow( (ULONG) ((ULONG_PTR)StringArray[(StringCount&NETP_STRING_COUNT_MASK)-1]), ErrorNumberBuffer+2, 10 );
+         StringArray[(StringCount&NETP_STRING_COUNT_MASK)-1] = ErrorNumberBuffer;
+ 
+     }
+diff --git a/ds/netapi/netlib/logonp.c b/ds/netapi/netlib/logonp.c
+index 5bb4f01a5f25ce9554d351efc1a6cbc7466da7cd..a57fe5a816636145a6ad696c2e607d59da99687c 100644
+--- a/ds/netapi/netlib/logonp.c
++++ b/ds/netapi/netlib/logonp.c
+@@ -254,8 +254,9 @@ Return Value:
+ --*/
+ 
+ {
++    LPBYTE cursor = (LPBYTE)Data;
+     while ( Size-- > 0 ) {
+-        *((*Where)++) = *(((LPBYTE)(Data))++);
++        *((*Where)++) = *cursor++;
+     }
+ }
+ 
+@@ -683,8 +684,9 @@ Return Value:
+     // Copy the data from the message to the caller's buffer.
+     //
+ 
++    LPBYTE cursor = (LPBYTE)Data;
+     while ( DataSize-- > 0 ) {
+-        *(((LPBYTE)(Data))++) = *((*Where)++);
++        *cursor++ = *((*Where)++);
+     }
+ 
+     return TRUE;

@@ -124,13 +124,34 @@ WatchSystemProcess(SYSTEM_PROCESS *child)
 	}
 }
 
+static BOOL
+CheckSystemService(SC_HANDLE manager, LPCWSTR name, DWORD expectedPid)
+{
+	SC_HANDLE service = OpenServiceW(manager, name, SERVICE_QUERY_STATUS);
+	SERVICE_STATUS_PROCESS status;
+	DWORD needed;
+	BOOL ok = FALSE;
+	if (!service || !QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, (BYTE *)&status, sizeof(status), &needed))
+		WlLog("[winlogon] %ws query failed err=%lu\n", name, GetLastError());
+	else if (status.dwCurrentState != SERVICE_RUNNING || !status.dwProcessId ||
+	         (expectedPid && status.dwProcessId != expectedPid))
+		WlLog("[winlogon] unexpected %ws state=%lu pid=%lu\n", name, status.dwCurrentState, status.dwProcessId);
+	else {
+		WlLog("[winlogon] %ws running pid=%lu\n", name, status.dwProcessId);
+		ok = TRUE;
+	}
+	if (service)
+		CloseServiceHandle(service);
+	return ok;
+}
+
 static VOID
 WaitForSystemServices(VOID)
 {
 	HANDLE handles[3] = { g_ServiceController.Process, g_Lsa.Process };
-	SC_HANDLE manager, sam;
-	SERVICE_STATUS_PROCESS status;
-	DWORD result, needed;
+	SC_HANDLE manager;
+	DWORD result;
+	BOOL ready;
 
 	if (!handles[0] || !handles[1])
 		return;
@@ -152,13 +173,10 @@ WaitForSystemServices(VOID)
 		WlLog("[winlogon] OpenSCManager failed err=%lu\n", GetLastError());
 		return;
 	}
-	sam = OpenServiceW(manager, L"SamSs", SERVICE_QUERY_STATUS);
-	if (!sam || !QueryServiceStatusEx(sam, SC_STATUS_PROCESS_INFO, (BYTE *)&status, sizeof(status), &needed))
-		WlLog("[winlogon] SamSs query failed err=%lu\n", GetLastError());
-	else if (status.dwCurrentState != SERVICE_RUNNING || status.dwProcessId != g_Lsa.Pid)
-		WlLog("[winlogon] unexpected SamSs state=%lu pid=%lu\n", status.dwCurrentState, status.dwProcessId);
-	else {
-		WlLog("[winlogon] SCM ready, SamSs running in lsass.exe pid=%lu\n", status.dwProcessId);
+	ready = CheckSystemService(manager, L"EventLog", g_ServiceController.Pid);
+	ready &= CheckSystemService(manager, L"RpcSs", 0);
+	ready &= CheckSystemService(manager, L"SamSs", g_Lsa.Pid);
+	if (ready) {
 		/* Accept the boot so the kernel clears CmpHoldLazyFlush and enables hive lazy flushing. */
 		if (NotifyBootConfigStatus(TRUE))
 			WlLog("[winlogon] NotifyBootConfigStatus OK\n");
@@ -167,8 +185,6 @@ WaitForSystemServices(VOID)
 		else
 			WlLog("[winlogon] NotifyBootConfigStatus failed err=%lu\n", GetLastError());
 	}
-	if (sam)
-		CloseServiceHandle(sam);
 	CloseServiceHandle(manager);
 }
 
@@ -185,7 +201,7 @@ DoShutdown(
 	}
 	g_ShuttingDown = TRUE;
 
-	DbgPrint("[winlogon] DoShutdown flags=0x%08lx\n", Flags);
+	WlLog("[winlogon] DoShutdown flags=0x%08lx\n", Flags);
 	ExitWindowsEx(EWX_LOGOFF | EWX_FORCE | (Flags & (EWX_SHUTDOWN | EWX_REBOOT | EWX_POWEROFF)), 0);
 
 	if (Flags & EWX_REBOOT) {
@@ -453,9 +469,6 @@ WinlogonMain(
 		UpdatePerUserSystemParameters(hToken, UPUSP_USERLOGGEDON);
 		NtClose(hToken);
 	}
-
-	/* Signal OLE SCM ready event so explorer.exe doesn't block 60s in WaitForSCMToInitialize(). */
-	CreateEventW(NULL, TRUE, TRUE, L"Global\\ScmCreatedEvent");
 
 	{
 		extern VOID StartThemeServerAndApplyLuna(VOID);

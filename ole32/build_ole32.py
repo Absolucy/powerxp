@@ -823,7 +823,12 @@ def build(clean: bool, jobs: int) -> None:
 			obj = OBJ_DIR / f"{tag}_{actual.stem.lower()}.obj"
 			objs.append(obj)
 			ninja.append(f"build {esc(str(obj))}: {rule} {esc(str(actual))} | {layout}")
-			ninja.append(f"  extra = {extra_inc}")
+			# StoreInTLS intentionally handles a null CCtxCall when the channel
+			# has no context policies. Keep the later null checks after inlining.
+			extra = extra_inc
+			if tag == "remote" and src.name in ("ctxchnl.cxx", "callctrl.cxx"):
+				extra += " -fno-delete-null-pointer-checks"
+			ninja.append(f"  extra = {extra}")
 
 	# Extra common files skipped by conditional blocks in sources.inc
 	extra_units = [

@@ -113,7 +113,7 @@ def main() -> int:
 	)
 	test_libs = " ".join(
 		esc(str(LIB_DIR / n))
-		for n in ("samlib.lib", "user32p.lib", "gdi32.lib", "advapi32.lib", "kernel32.lib", "ntdll.lib", "libcntpr.lib")
+		for n in ("samlib.lib", "ole32.lib", "rpcrt4.lib", "user32p.lib", "gdi32.lib", "advapi32.lib", "kernel32.lib", "ntdll.lib", "libcntpr.lib")
 	)
 	demo_libs = " ".join(
 		esc(str(LIB_DIR / n))
@@ -123,7 +123,8 @@ def main() -> int:
 	wl_obj = OBJ_DIR / "winlogon.obj"
 	ts_obj = OBJ_DIR / "themesrv_min.obj"
 	demo_obj = OBJ_DIR / "xpgui_demo.obj"
-	test_obj = OBJ_DIR / "svctest.obj"
+	test_units = ("svctest", "svchost_test", "eventlog_test", "audit_test", "rpcss_test")
+	test_objects = " ".join(esc(str(OBJ_DIR / f"{name}.obj")) for name in test_units)
 	test_out = OUT_DIR / "svctest.exe"
 	wl_out = OUT_DIR / "winlogon.exe"
 	demo_out = OUT_DIR / "xpgui_demo.exe"
@@ -157,8 +158,8 @@ def main() -> int:
 		"  lflags = $demo_lflags",
 		f"  libs = {demo_libs}",
 		"",
-		f"build {esc(str(test_obj))}: cc {esc(str(HARNESS_DIR / 'tests/svctest.c'))}",
-		f"build {esc(str(test_out))}: link {esc(str(test_obj))} | {test_libs}",
+		*(f"build {esc(str(OBJ_DIR / (name + '.obj')))}: cc {esc(str(HARNESS_DIR / 'tests' / (name + '.c')))}" for name in test_units),
+		f"build {esc(str(test_out))}: link {test_objects} | {test_libs}",
 		"  lflags = $wl_lflags",
 		f"  libs = {test_libs}",
 		"",

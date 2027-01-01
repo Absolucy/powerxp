@@ -90,11 +90,19 @@ def check_services(log: str) -> None:
 	scm = pid("[winlogon] services.exe started pid=")
 	lsa = pid("[winlogon] lsass.exe started pid=")
 	worker = pid("[svctest] worker pid ")
-	if len({scm, lsa, worker, pid("[svctest] controller pid ")}) != 4:
-		raise ValueError("expected separate controller, security and test processes")
+	rpcss = pid("[svctest] RpcSs running pid ")
+	host = pid("[svctest] svchost shared service tests passed, PID ")
+	client = pid("[svctest] COM activation OK ")
+	server = pid("[svctest] COM LocalServer32 OK ")
+	if len({scm, lsa, rpcss, host, client, server, worker, pid("[svctest] controller pid ")}) != 8:
+		raise ValueError("expected distinct SCM, LSA, RpcSs, shared test host, COM client and server, worker and controller PIDs")
+	if pid("[winlogon] RpcSs running pid=") != rpcss:
+		raise ValueError("RpcSs changed processes after startup")
+	if pid("[winlogon] EventLog running pid=") != scm or pid("[svctest] EventLog running pid ") != scm:
+		raise ValueError("EventLog is not hosted by services.exe")
 	if pid("[services] XP Service Controller PID ") != scm:
 		raise ValueError("unexpected SCM process")
-	if pid("[winlogon] SCM ready, SamSs running in lsass.exe pid=") != lsa or pid("[svctest] SamSs running pid ") != lsa:
+	if pid("[winlogon] SamSs running pid=") != lsa or pid("[svctest] SamSs running pid ") != lsa:
 		raise ValueError("SamSs is not running in the original LSASS process")
 	if pid("[svctest] received stop in pid ") != worker:
 		raise ValueError("the worker did not receive the stop request")
@@ -109,7 +117,15 @@ def check_services(log: str) -> None:
 		"[lsass] LsapInitLsa 0x00000000",
 		"[samsrv] SampInitialize 0x00000000",
 		"[lsass] SamIInitialize 0x00000000",
+		"[services] Eventlog state=4 error=0",
+		"[services] RpcSs state=4 error=0",
 		"[services] SamSs state=4 error=0",
+		"[svctest] LSASS Security audit OK 612",
+		"[svctest] Application source and SID OK ",
+		"[svctest] EventLog boot and SCM events OK ",
+		"[svctest] EventLog registry and rollover OK ",
+		"[svctest] EventLog notify, Unicode, ANSI, backup and clear OK ",
+		"[svctest] RPC endpoint roundtrip OK 0",
 		"[winlogon] NotifyBootConfigStatus OK",
 		"[svctest] KSecDD RNG+EncMem OK 0",
 		"[svctest] local policy SID last component ",
@@ -127,7 +143,10 @@ def check_services(log: str) -> None:
 	):
 		if marker not in log:
 			raise ValueError(f"missing {marker!r}")
-	for marker in ("[svctest] FAIL", "[winlogon] services.exe exited", "[winlogon] lsass.exe exited", "[services] Exception"):
+	for marker in (
+		"[svctest] FAIL", "[winlogon] services.exe exited", "[winlogon] lsass.exe exited",
+		"[services] Exception", "[svctest] ExitWindowsEx failed",
+	):
 		if marker in log:
 			raise ValueError(f"unexpected {marker!r}")
 
@@ -144,9 +163,19 @@ def check_persistence(boot1_log: str, boot2_log: str) -> None:
 		return int(matches[0])
 
 	if "[svctest] clean shutdown 0" not in boot1_log:
-		raise ValueError("boot 1 did not run clean NtShutdownSystem(ShutdownPowerOff)")
+		raise ValueError("boot 1 did not request power off")
+	if "[services] Eventlog state=1 error=0" not in boot1_log or "[svctest] EventLog clean stop OK " not in boot2_log:
+		raise ValueError("EventLog did not stop cleanly and persist event 6006")
 	if "[winlogon] NotifyBootConfigStatus OK\n" not in boot2_log:
 		raise ValueError("boot 2 did not accept boot against persisted LKG control set")
+
+	count = extract_num(boot1_log, "[svctest] EventLog registry and rollover OK ")
+	if count == 0 or extract_num(boot2_log, "[svctest] EventLog rollover persisted ") != count:
+		raise ValueError("Rollover log count changed across reboot")
+
+	written = extract_num(boot1_log, "[svctest] EventLog notify, Unicode, ANSI, backup and clear OK ")
+	if written == 0 or extract_num(boot2_log, "[svctest] EventLog persisted record ") != written:
+		raise ValueError("Event log record did not survive reboot")
 
 	sid1 = extract_num(boot1_log, "[svctest] local policy SID last component ")
 	sid2 = extract_num(boot2_log, "[svctest] local policy SID last component ")
@@ -369,7 +398,7 @@ def main() -> int:
 	ap.add_argument("--shots", default="10,16,22,30", help="Comma-separated screenshot timestamps")
 	ap.add_argument("--test-input", type=int, default=0, help="If >0, send USB mouse/kbd events at this second")
 	ap.add_argument("--check-services", action="store_true", help="Require the GUI --service-test image to pass")
-	ap.add_argument("--check-persistence", action="store_true", help="Run a two-boot SAM/SECURITY/SYSTEM hive persistence check on a fresh --service-test disk")
+	ap.add_argument("--check-persistence", action="store_true", help="Run a two-boot event log and SAM/SECURITY/SYSTEM hive persistence check on a fresh --service-test disk")
 	args = ap.parse_args()
 
 	if args.check_persistence:
@@ -385,7 +414,7 @@ def main() -> int:
 		except ValueError as e:
 			print(f"[qemu] persistence test failed: {e}", file=sys.stderr)
 			return 1
-		print("[qemu] SAM/SECURITY/SYSTEM hive persistence test passed")
+		print("[qemu] event log and SAM/SECURITY/SYSTEM hive persistence test passed")
 		return 0
 
 	log = run_qemu(args, args.case_dir)
@@ -393,9 +422,9 @@ def main() -> int:
 		try:
 			check_services(log)
 		except ValueError as e:
-			print(f"[qemu] SCM/LSA test failed: {e}", file=sys.stderr)
+			print(f"[qemu] service test failed: {e}", file=sys.stderr)
 			return 1
-		print("[qemu] SCM/LSA test passed")
+		print("[qemu] service test passed")
 	return 0
 
 

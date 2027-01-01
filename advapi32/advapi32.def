@@ -2,6 +2,7 @@ LIBRARY advapi32.dll
 EXPORTS
     RegCloseKey
     RegOpenCurrentUser
+    RegOpenUserClassesRoot
     RegOpenKeyW
     RegOpenKeyA
     RegOpenKeyExW
@@ -20,6 +21,9 @@ EXPORTS
     RegQueryInfoKeyW
     OpenProcessToken
     OpenThreadToken
+    DuplicateTokenEx
+    LogonUserW
+    SaferiCompareTokenLevels
     GetTokenInformation
     SetTokenInformation
     AdjustTokenPrivileges
@@ -75,15 +79,52 @@ EXPORTS
     SystemFunction033
     SystemFunction035
     SystemFunction036
-    RegisterEventSourceW
-    DeregisterEventSource
-    ReportEventW
+    CloseEventLog=elfclient.CloseEventLog
+    DeregisterEventSource=elfclient.DeregisterEventSource
+    NotifyChangeEventLog=elfclient.NotifyChangeEventLog
+    GetNumberOfEventLogRecords=elfclient.GetNumberOfEventLogRecords
+    GetOldestEventLogRecord=elfclient.GetOldestEventLogRecord
+    GetEventLogInformation=elfclient.GetEventLogInformation
+    ElfCloseEventLog=elfclient.ElfCloseEventLog
+    ElfDeregisterEventSource=elfclient.ElfDeregisterEventSource
+    ElfNumberOfRecords=elfclient.ElfNumberOfRecords
+    ElfOldestRecord=elfclient.ElfOldestRecord
+    ElfChangeNotify=elfclient.ElfChangeNotify
+    ClearEventLogA=elfclient.ClearEventLogA
+    ClearEventLogW=elfclient.ClearEventLogW
+    BackupEventLogA=elfclient.BackupEventLogA
+    BackupEventLogW=elfclient.BackupEventLogW
+    OpenEventLogA=elfclient.OpenEventLogA
+    OpenEventLogW=elfclient.OpenEventLogW
+    RegisterEventSourceA=elfclient.RegisterEventSourceA
+    RegisterEventSourceW=elfclient.RegisterEventSourceW
+    OpenBackupEventLogA=elfclient.OpenBackupEventLogA
+    OpenBackupEventLogW=elfclient.OpenBackupEventLogW
+    ReadEventLogA=elfclient.ReadEventLogA
+    ReadEventLogW=elfclient.ReadEventLogW
+    ReportEventA=elfclient.ReportEventA
+    ReportEventW=elfclient.ReportEventW
+    ElfClearEventLogFileA=elfclient.ElfClearEventLogFileA
+    ElfClearEventLogFileW=elfclient.ElfClearEventLogFileW
+    ElfBackupEventLogFileA=elfclient.ElfBackupEventLogFileA
+    ElfBackupEventLogFileW=elfclient.ElfBackupEventLogFileW
+    ElfOpenEventLogA=elfclient.ElfOpenEventLogA
+    ElfOpenEventLogW=elfclient.ElfOpenEventLogW
+    ElfRegisterEventSourceA=elfclient.ElfRegisterEventSourceA
+    ElfRegisterEventSourceW=elfclient.ElfRegisterEventSourceW
+    ElfOpenBackupEventLogA=elfclient.ElfOpenBackupEventLogA
+    ElfOpenBackupEventLogW=elfclient.ElfOpenBackupEventLogW
+    ElfReadEventLogA=elfclient.ElfReadEventLogA
+    ElfReadEventLogW=elfclient.ElfReadEventLogW
+    ElfReportEventA=elfclient.ElfReportEventA
+    ElfReportEventW=elfclient.ElfReportEventW
     RegEnumKeyW
     RegQueryValueW
     RegSetValueW
     GetFileSecurityW
     GetSecurityDescriptorOwner
-    LookupAccountSidW
+    LookupAccountSidA=lsaclient.LookupAccountSidA
+    LookupAccountSidW=lsaclient.LookupAccountSidW
     SaferIdentifyLevel
     SaferComputeTokenFromLevel
     SaferCloseLevel
@@ -121,7 +162,7 @@ EXPORTS
     SystemFunction040
     SystemFunction041
     TraceMessage
-    LookupAccountNameW
+    LookupAccountNameW=lsaclient.LookupAccountNameW
     AccessCheck
     AllocateLocallyUniqueId
     CryptAcquireContextA
@@ -144,7 +185,8 @@ EXPORTS
     LsaEnumerateAccounts=lsaclient.LsaEnumerateAccounts
     LsaEnumerateAccountsWithUserRight=lsaclient.LsaEnumerateAccountsWithUserRight
     LsaEnumeratePrivileges=lsaclient.LsaEnumeratePrivileges
-    LsaEnumeratePrivilegesAccount=lsaclient.LsaEnumeratePrivilegesAccount
+    LsaEnumeratePrivilegesOfAccount=lsaclient.LsaEnumeratePrivilegesOfAccount
+    LsaEnumeratePrivilegesAccount=lsaclient.LsaEnumeratePrivilegesOfAccount
     LsaEnumerateTrustedDomains=lsaclient.LsaEnumerateTrustedDomains
     LsaEnumerateTrustedDomainsEx=lsaclient.LsaEnumerateTrustedDomainsEx
     LsaFreeMemory=lsaclient.LsaFreeMemory
@@ -202,7 +244,7 @@ EXPORTS
     AddAce
     IsValidAcl
     GetKernelObjectSecurity
-    LookupAccountNameA
+    LookupAccountNameA=lsaclient.LookupAccountNameA
     LookupPrivilegeValueA
     EqualDomainSid
     GetWindowsAccountDomainSid
@@ -210,9 +252,6 @@ EXPORTS
     RegisterTraceGuidsW
     GetTraceLoggerHandle
     TraceEvent
-    ReportEventA
-    ElfRegisterEventSourceW
-    ElfReportEventW
     ChangeServiceConfig2W=scclient.ChangeServiceConfig2W
     ChangeServiceConfigW=scclient.ChangeServiceConfigW
     CloseServiceHandle=scclient.CloseServiceHandle
@@ -249,5 +288,4 @@ EXPORTS
     AddAuditAccessAce
     ConvertSidToStringSidA
     GetTraceEnableLevel
-    ElfDeregisterEventSource
     RegReplaceKeyW

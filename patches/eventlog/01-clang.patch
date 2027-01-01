@@ -1,0 +1,87 @@
+diff --git a/base/eventlog/elfclnt/apistub.c b/base/eventlog/elfclnt/apistub.c
+index 26e8303705ec532326e765d1c0284d33d78e5546..c08dc7eff9cfd0b28078d1cb9bc4f13b4a43de29 100644
+--- a/base/eventlog/elfclnt/apistub.c
++++ b/base/eventlog/elfclnt/apistub.c
+@@ -417,7 +417,7 @@ Return Value:
+         ServerNameString = NULL;
+     }
+ 
+-    RtlInitUnicodeString( &RegModuleName, UNICODE_NULL);
++    RtlInitUnicodeString( &RegModuleName, NULL);
+ 
+     // Call service via RPC. Pass in major and minor version numbers.
+ 
+@@ -543,7 +543,7 @@ Return Value:
+         ServerNameString = NULL;
+     }
+ 
+-    RtlInitUnicodeString( &RegModuleName, UNICODE_NULL);
++    RtlInitUnicodeString( &RegModuleName, NULL);
+ 
+     // Call service via RPC. Pass in major and minor version numbers.
+ 
+@@ -1792,7 +1792,7 @@ NTSTATUS
+ ElfRegisterClusterSvc (
+     IN  PUNICODE_STRING     UNCServerName,
+     OUT PULONG              pulSize,
+-    OUT PPACKEDEVENTINFO    *ppPackedEventInfo
++    OUT PVOID               *ppPackedEventInfo
+     )
+ {
+     EVENTLOG_HANDLE_W   ServerNameString;
+@@ -1907,14 +1907,14 @@ NTSTATUS
+ ElfWriteClusterEvents(
+     IN  PUNICODE_STRING     UNCServerName,
+     IN  ULONG               ulSize,
+-    IN  PPACKEDEVENTINFO    pPackedEventInfo)
++    IN  PVOID               pPackedEventInfo)
+ {
+ 
+     NTSTATUS status;
+     EVENTLOG_HANDLE_W   ServerNameString;
+ 
+     //validate input parameters
+-    if (!pPackedEventInfo || !ulSize || (pPackedEventInfo->ulSize != ulSize))
++    if (!pPackedEventInfo || !ulSize || (((PPACKEDEVENTINFO)pPackedEventInfo)->ulSize != ulSize))
+        return(STATUS_INVALID_PARAMETER);
+ 
+     if ((UNCServerName != NULL) && (UNCServerName->Length != 0))
+diff --git a/base/eventlog/server/elfproto.h b/base/eventlog/server/elfproto.h
+index c6254d5306b72aa8134dfb69bd1bb10e73ff93fd..4c8c695824cde78d1a8e26c08c4c41d971ac78f1 100644
+--- a/base/eventlog/server/elfproto.h
++++ b/base/eventlog/server/elfproto.h
+@@ -19,7 +19,7 @@ Revision History:
+ --*/
+ 
+ #ifndef _ELFPROTO_
+-#define _ELFPROTO
++#define _ELFPROTO_
+ 
+ //
+ // Other prototypes
+diff --git a/base/eventlog/server/elfsec.c b/base/eventlog/server/elfsec.c
+index 4f0027387a08796a99d1acd16b2439578c74a4ac..c6ee1db25efcfc5d248b6db8851638633289e821 100644
+--- a/base/eventlog/server/elfsec.c
++++ b/base/eventlog/server/elfsec.c
+@@ -36,7 +36,7 @@ Revision History:
+ 
+ #include <eventp.h>
+ #include <elfcfg.h>
+-#include <Psapi.h>
++#include <psapi.h>
+ #define PRIVILEGE_BUF_SIZE  512
+ 
+ extern long    g_lNumSecurityWriters;
+diff --git a/base/eventlog/server/operate.c b/base/eventlog/server/operate.c
+index 820f9bab6861705d787249b86434954cb407163d..6b47726faf5278d3f18373e54bf538baaced682a 100644
+--- a/base/eventlog/server/operate.c
++++ b/base/eventlog/server/operate.c
+@@ -874,7 +874,7 @@ Note:
+                 //
+                 // This is the EOF record, back up to the last record
+                 //
+-                (PBYTE) pRecord -= *((PULONG) pRecord - 1);
++                pRecord = (PBYTE) pRecord - *((PULONG) pRecord - 1);
+ 
+                 if (pRecord < PhysicalStart)
+                 {

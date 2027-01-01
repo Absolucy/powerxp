@@ -1,0 +1,21 @@
+diff --git a/base/eventlog/server/operate.c b/base/eventlog/server/operate.c
+index 6b47726faf5278d3f18373e54bf538baaced682a..0594ee983ec3bd0d553ec825068687b0da293f81 100644
+--- a/base/eventlog/server/operate.c
++++ b/base/eventlog/server/operate.c
+@@ -3952,8 +3952,15 @@ Return Value:
+     //              and try to get the resource again.
+     //
+ 
+-    while ((GetElState() == RUNNING) && (!Acquired))
++    while (!Acquired)
+     {
++        DWORD state = GetElState();
++        // Flush boot records before exposing the RPC interface. Client
++        // requests still require RUNNING and cannot race shutdown.
++        if (state != RUNNING &&
++            !(state == STARTING && Request->Command == ELF_COMMAND_WRITE_QUEUED))
++            break;
++
+         Acquired = RtlAcquireResourceShared(&GlobalElfResource,
+                                             FALSE);             // Don't wait
+ 

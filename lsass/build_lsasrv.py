@@ -172,6 +172,9 @@ WXAPICLI_SOURCES = [
 ]
 
 NETLIB_SOURCES = [
+	"ds/netapi/netlib/eventlog.c",
+	"ds/netapi/netlib/logonp.c",
+	"ds/netapi/netlib/memalloc.c",
 	"ds/netapi/netlib/ntstatus.c",
 	"ds/netapi/netlib/names.c",
 	"ds/netapi/netlib/ftnfoctx.c",
@@ -444,6 +447,11 @@ def build(jobs: int, clean: bool) -> int:
 	rsa_obj = OBJ / "rsa32k.obj"
 	lines.append(f"build {esc(rsa_obj)}: cc {esc(ROOT / 'ksecdd/rsa32k.c')}")
 	objects.append(rsa_obj)
+
+	# Netlib can also raise LAN Manager alerts if NetAPI is installed.
+	alert_obj = OBJ / "alert_api.obj"
+	lines.append(f"build {esc(alert_obj)}: cc {esc(ROOT / 'eventlog/alert_api.c')}{dep_str}")
+	objects.append(alert_obj)
 
 	# Peer/delayload stubs
 	stubs_src = HERE / "lsasrv_stubs.c"

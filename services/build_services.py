@@ -12,6 +12,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "tools"))
 from idl import XP, generate
+from events import event_formats
 from sources import stage_component
 
 OUT = ROOT / "out"
@@ -33,6 +34,10 @@ def build(jobs: int, clean: bool) -> int:
 	OBJ.mkdir(exist_ok=True)
 	sc = stage_component(ROOT, XP, "services", subtrees=["base/screg/sc"]) / "base/screg/sc"
 	server = sc / "server"
+	formats = event_formats(server)
+	table = gen / "events.inc"
+	if not table.exists() or table.read_text() != formats:
+		table.write_text(formats)
 	for name in ("ScLastGood.h", "ScpLastGood.h", "NCEvents.h"):
 		alias = gen / name
 		if not alias.is_symlink():
@@ -65,7 +70,7 @@ def build(jobs: int, clean: bool) -> int:
 		"flags = " + shlex.join(flags).replace("$", "$$"),
 		"rule cxx", f"  command = {LLVM}/clang++ $flags {shlex.join(cxx_flags)} $extra -MD -MF $out.d -c $in -o $out",
 		"  depfile = $out.d", "  deps = gcc", "  description = CXX $out",
-		"rule cc", f"  command = {LLVM}/clang $flags -std=gnu89 -DLANGUAGE_C -MD -MF $out.d -c $in -o $out",
+		"rule cc", f"  command = {LLVM}/clang $flags $extra -std=gnu89 -DLANGUAGE_C -MD -MF $out.d -c $in -o $out",
 		"  depfile = $out.d", "  deps = gcc", "  description = CC $out",
 		"rule rc",
 		f"  command = {LLVM}/llvm-rc /c 1252 /I{esc(server)} /I{XP}/public/sdk/inc /I{XP}/public/internal/base/inc /fo $out $in",
@@ -79,7 +84,7 @@ def build(jobs: int, clean: bool) -> int:
 	units = [
 		*sorted(server.glob("*.cxx")), *sorted((sc / "lib").glob("*.cxx")),
 		*sorted((sc / "svcslib").glob("*.cxx")), gen / "svcctl_s.c",
-		XP / "com/rpcutil/midluser.c", server / "services.rc", HERE / "local.cxx",
+		XP / "com/rpcutil/midluser.c", XP / "com/rpcutil/server.c", server / "services.rc", HERE / "local.cxx",
 	]
 	for src in units:
 		if src.name in ("ncevents.cxx", "sccrypt.cxx"):
@@ -90,6 +95,8 @@ def build(jobs: int, clean: bool) -> int:
 		if rule == "rc":
 			deps.extend([server / "resource.h", XP / "public/sdk/inc/common.ver", XP / "public/sdk/inc/ntverp.h"])
 		lines.append(f"build {esc(obj)}: {rule} {esc(src)} | {' '.join(map(esc, deps))}")
+		if src == XP / "com/rpcutil/server.c":
+			lines.append("  extra = -Wno-incompatible-pointer-types")
 		if src.parent == sc / "lib":
 			lines.append("  extra = -D_ADVAPI32_")
 		objects.append(esc(obj))

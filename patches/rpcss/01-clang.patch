@@ -1,0 +1,127 @@
+diff --git a/com/ole32/dcomss/objex/manager.cxx b/com/ole32/dcomss/objex/manager.cxx
+index 65148e27c6bb7488a187ba4c7dd92a2b99e9533e..33a104f3a3a4abc623fc9bf6a3c48f643fbeba0b 100644
+--- a/com/ole32/dcomss/objex/manager.cxx
++++ b/com/ole32/dcomss/objex/manager.cxx
+@@ -2523,7 +2523,7 @@ Return Value:
+ 
+         // Process Deletes - even some adds failed!
+ 
+-        for (i = cDelFromSet; i; i--)
++        for (int i = cDelFromSet; i; i--)
+         {
+             // Removing can't fail, no way to cleanup.
+             pServerSet->RemoveObject(DelFromSet[i - 1]);
+diff --git a/com/ole32/dcomss/objex/misc.cxx b/com/ole32/dcomss/objex/misc.cxx
+index 2c82b95810b183101eff62c1ee756505b1789350..43429b23e872954aebc57b93600210bd6506d016 100644
+--- a/com/ole32/dcomss/objex/misc.cxx
++++ b/com/ole32/dcomss/objex/misc.cxx
+@@ -894,7 +894,8 @@ Return Value:
+     CMid* pNewLocalMid = NULL;
+     CMid* pOldMatchingLocalMid = NULL;
+ 
+-    pOldMatchingLocalMid = (CMid*)gpMidTable->Lookup(CMidKey(pdsaFiltered));
++    CMidKey filteredKey(pdsaFiltered);
++    pOldMatchingLocalMid = (CMid*)gpMidTable->Lookup(filteredKey);
+     if (pOldMatchingLocalMid)
+     {
+         // Returned mid should be both local and stale
+@@ -937,7 +938,8 @@ Return Value:
+         }
+         
+         // Mark the current mid as stale
+-        CMid* pCurrentMid = (CMid*)gpMidTable->Lookup(CMidKey(gpdsaMyBindings->DSA()));
++        CMidKey currentKey(gpdsaMyBindings->DSA());
++        CMid* pCurrentMid = (CMid*)gpMidTable->Lookup(currentKey);
+         ASSERT(pCurrentMid);
+         pCurrentMid->MarkStale(TRUE);
+ 		
+diff --git a/com/ole32/dcomss/olescm/events.cxx b/com/ole32/dcomss/olescm/events.cxx
+index 662770f817ab8cb51c6a48b5a73495950e5a3389..a82d6767d3ea0dfda1792588f65c6c9c2ffad6c0 100644
+--- a/com/ole32/dcomss/olescm/events.cxx
++++ b/com/ole32/dcomss/olescm/events.cxx
+@@ -386,7 +386,7 @@ LogLaunchAccessFailed(
+         worked = GetTextualSid (pSid, sidAsText, &sidLen);
+     }        
+     
+-    Strings[3] = worked ? sidAsText : L"Unavailable";        
++    Strings[3] = worked ? sidAsText : (LPWSTR)L"Unavailable";
+     
+ 
+     // Get the log handle, then report then event.
+diff --git a/com/ole32/dcomss/olescm/launch.cxx b/com/ole32/dcomss/olescm/launch.cxx
+index 5499092ce5eff2b3bfd79cc9e0b5bbc3d2ff6468..e955cfa88e26ef80db7c84fc046d1bb54b50276b 100644
+--- a/com/ole32/dcomss/olescm/launch.cxx
++++ b/com/ole32/dcomss/olescm/launch.cxx
+@@ -233,7 +233,7 @@ CClsidData::LaunchActivatorServer(
+     //   client remote  ->  system chooses desktop
+     //   client local, not impersonating ->  we pick client's desktop
+     //   client local, impersonating ->  system chooses desktop
+-    StartupInfo.lpDesktop = (fIsRemoteActivation || fClientImpersonating) ? L"" : pwszWinstaDesktop;
++    StartupInfo.lpDesktop = (fIsRemoteActivation || fClientImpersonating) ? (LPWSTR)L"" : pwszWinstaDesktop;
+     StartupInfo.lpTitle = (SERVERTYPE_SURROGATE == _ServerType) ? NULL : _pwszServer;
+     StartupInfo.dwX = 40;
+     StartupInfo.dwY = 40;
+@@ -1003,7 +1003,8 @@ CClsidData::ServerLaunchMutex()
+     while ( (pwszExeName != pwszPath) && (pwszExeName[-1] != L'\\') )
+         pwszExeName--;
+ 
+-    for ( int i = 0;
++    int i;
++    for ( i = 0;
+         pwszExeName[i] && (pwszExeName[i] != L' ') && (pwszExeName[i] != L'\t') && (i < EXENAMELEN);
+         i++ )
+     {
+diff --git a/com/ole32/dcomss/olescm/remact.cxx b/com/ole32/dcomss/olescm/remact.cxx
+index 0f933c220ac0176585ca5cc151f0966b6bd36229..3381a6af9c2cc4373715792ad92fa875ab9a429f 100644
+--- a/com/ole32/dcomss/olescm/remact.cxx
++++ b/com/ole32/dcomss/olescm/remact.cxx
+@@ -1672,7 +1672,7 @@ CallRemoteMachine(
+                                                           pActParams->ppIFD);
+     //pActParams->pIIDs belongs to ActPropsIn
+     MIDL_user_free(pActParams->pResults);
+-    for (i=0;i<pActParams->Interfaces ; i++)
++    for (DWORD i=0;i<pActParams->Interfaces ; i++)
+         MIDL_user_free(pActParams->ppIFD[i]);
+     MIDL_user_free(pActParams->ppIFD);
+     pActParams->pResults = NULL;
+diff --git a/com/ole32/dcomss/olescm/winsta.cxx b/com/ole32/dcomss/olescm/winsta.cxx
+index 12af85134a5991bfcde2ee599d3e25dd0868975b..527090054282aa20d2ccc4238750b1b0a890498b 100644
+--- a/com/ole32/dcomss/olescm/winsta.cxx
++++ b/com/ole32/dcomss/olescm/winsta.cxx
+@@ -119,7 +119,8 @@ SRunAsCache gRunAsFree;
+ //+-------------------------------------------------------------------------
+ void InitRunAsCache()
+ {
+-    for (int i=0; i < (RUNAS_CACHE_SIZE-1); i++)
++    int i;
++    for (i=0; i < (RUNAS_CACHE_SIZE-1); i++)
+     {
+         gRunAsCache[i].pNext = &gRunAsCache[i+1];
+         gRunAsCache[i].pwszWDStore = &wszRunAsWinstaDesktop[i][0];
+diff --git a/com/rpc/runtime/epmap/epmap.c b/com/rpc/runtime/epmap/epmap.c
+index 69bda9698ff6c71263cf4bd4d8009ccaf6c71b07..a6135d43297154eaaa6f0e9da4b92a66b8aafae9 100644
+--- a/com/rpc/runtime/epmap/epmap.c
++++ b/com/rpc/runtime/epmap/epmap.c
+@@ -31,7 +31,7 @@ Revision History:
+ #include "local.h"
+ #include <DbgComn.h>
+ #include <DbgIdl.h>
+-#include <DbgSvr.hxx>
++#include "dbgsvr.hxx"
+ 
+ #if DBG && !defined(DEBUGRPC)
+ #define DEBUGRPC
+diff --git a/com/rpc/runtime/epmap/worker.c b/com/rpc/runtime/epmap/worker.c
+index 1f0b0a0ae15f0e3b1c19a70cb2aa6552262bb772..63dd501c12bb5450e8b068ec3754012b762d0ed2 100644
+--- a/com/rpc/runtime/epmap/worker.c
++++ b/com/rpc/runtime/epmap/worker.c
+@@ -1527,8 +1527,7 @@ Return Value:
+         // Tower. We add necessary pad so that Tower is aligned to a DWORD.
+         pPSEPNode->Tower = (twr_t PAPI *)(pPSEPNode->EP +
+                                           strlen(pPSEPNode->EP) + 1);
+-        (char PAPI*)(pPSEPNode->Tower) += 4 - ((ULONG_PTR)
+-                                               (pPSEPNode->Tower) & 3);
++        pPSEPNode->Tower = (twr_t PAPI *)(((ULONG_PTR)pPSEPNode->Tower + 4) & ~(ULONG_PTR)3);
+         memcpy((char PAPI *)pPSEPNode->Tower,
+                Tower,
+                Tower->tower_length + sizeof(Tower->tower_length)

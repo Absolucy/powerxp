@@ -23,7 +23,7 @@ PowerXP boots directly from a hybrid APM+MBR USB stick image (`out/xp_usb.img`, 
 - **Storage, Filesystem, Input, Security, and Video Drivers:** [`ntfs.sys` and `mountmgr.sys`](#ntfs-and-mount-manager), `fastfat.sys`, `ksecdd.sys` (XP kernel security provider with PowerPC `rsa32k` crypto, Time Base RNG entropy, `\Device\KsecDD` RNG and DES-X memory encryption IOCTLs, and 38 kernel exports), `npfs.sys` (named pipes), `null.sys`, `ramdisk.sys`, `wmilib.sys`, `kbdclass.sys`, `mouclass.sys`, `macusb.sys` (OHCI USB keyboard, mouse, hub, and mass storage), `macide.sys`, `macfb.sys` / `framebuf.dll`, `r128mp.sys` / `r128disp.dll`
 - **Win32 Subsystem and Core DLLs:** `ntdll.dll` (including lock-free user-mode SLIST operations and Low Fragmentation Heap `RtlInterlockedCompareExchange64` backed by the PowerXP `0xFFFFEC40` helper with spinlock fallback, `RtlPcToFileHeader` native-module lookup for WOWPPC SEH unwinding during native heap calls, and word-aligned `libcntpr.lib` `memset`/`memcpy`/`memmove`), `smss.exe`, `csrsrv.dll`, `csrss.exe`, `basesrv.dll`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll`, `advapi32.dll`, `msvcrt.dll`, `rpcrt4.dll`, `ole32.dll`, `oleaut32.dll` (full Wine/ReactOS OLE Automation + `ITypeLib`/`ITypeInfo` + PowerPC `DispCallFunc` + `stdole2.tlb`), `sxs.dll`, `msimg32.dll`, `winmm.dll`, `macsnd.dll`, `usp10.dll` (Uniscribe), `riched20.dll` (RichEdit 3.0) + `riched32.dll`, `gdiplus.dll` (GDI+ 1.0 + WinSxS `Microsoft.Windows.GdiPlus` 1.0.10.0)
 - **WOWPPC.** The optional maciNTosh runtime runs 32-bit x86 applications with retail XP SP1 DLLs in `C:\WINDOWS\SysWOW32`. It links precompiled PowerPC blocks from `wx86-aot --wowppc` sidecars to JIT code at runtime. Tested in QEMU with x86 Notepad, locale queries, threads, Winsock UDP loopback and BYOND 334 single-player movement. The [BYOND 506.1251 USB image](#byond-5061251-for-g3-and-g4) runs the x86 compiler, Dream Maker, Dream Daemon and Dream Seeker with AOT translations on QEMU 750 and 7400.
-- **Services and local security.** Native PowerPC `services.exe` runs the XP Service Control Manager (SCM). Winlogon starts `lsass.exe`, which hosts full XP `lsasrv.dll` (SRM command ports, `SECURITY` hive with `RtlInitializeRXact` and SysKey, `msprivs.dll`, `ncacn_np` `lsarpc`/`efsrpc` RPC server, `\LsaAuthenticationPort` LPC with built-in `Negotiate`, `\Device\KsecDD` `IOCTL_KSEC_CONNECT_LSA`, and `SamSs`) and full XP `samsrv.dll` (registry-backed `SAM` hive with `Builtin` and Account domains, built-in `Administrator`/`Guest`/`Administrators` accounts, and `ncacn_np` `samr` RPC server), alongside `samlib.dll`, `secur32.dll`, `msasn1.dll`, `cryptdll.dll`, and the real XP `lsaclient.dll` RPC client forwarded from `advapi32.dll`. The XP `sc.exe` utility can query, configure, start and stop local services. Tested in QEMU on G4.
+- **Services and local security.** Native PowerPC `services.exe` runs the XP Service Control Manager (SCM) and EventLog. The XP service host runs RpcSs, including the endpoint mapper, COM object resolver and local activation service. Winlogon starts `lsass.exe`, which hosts full XP `lsasrv.dll` (SRM command ports, `SECURITY` hive with `RtlInitializeRXact` and SysKey, `msprivs.dll`, `ncacn_np` `lsarpc`/`efsrpc` RPC server, `\LsaAuthenticationPort` LPC with built-in `Negotiate`, `\Device\KsecDD` `IOCTL_KSEC_CONNECT_LSA`, and `SamSs`) and full XP `samsrv.dll` (registry-backed `SAM` hive with `Builtin` and Account domains, built-in `Administrator`/`Guest`/`Administrators` accounts, and `ncacn_np` `samr` RPC server), alongside `samlib.dll`, `secur32.dll`, `msasn1.dll`, `cryptdll.dll`, and the real XP `lsaclient.dll` RPC client forwarded from `advapi32.dll`. The XP `sc.exe` utility can query, configure, start and stop local services. Two-boot tests passed on QEMU 750 with FAT16 and 7400 with NTFS.
 - **Internet Explorer 6, Scripting, and XML:** `iexplore.exe`, `mshtml.dll`, `mshtmled.dll`, `msls31.dll`, `mlang.dll`, `wininet.dll`, `urlmon.dll`, `version.dll`, `schannel.dll` (TLS 1.2/1.3 via mbedTLS), `wintrust.dll`, `imgutil.dll`, `pngfilt.dll`, `inetcpl.cpl` + `inetcplc.dll`, `jscript.dll`, `vbscript.dll`, `msxml3.dll` (full DOM, XPath, XSLPattern, XSLT via static `libxml2` + `libxslt`, SAX2, MXWriter, XSD schema cache, and `XMLHTTP`)
 - **Shell, Theming, and Common Controls:** `winlogon.exe` (with built-in theme service), `uxtheme.dll`, `luna.msstyles`, `Bliss.bmp`, `comctl32.dll` (v5.82 and WinSxS v6.0), `comdlg32.dll`, `shlwapi.dll`, `shell32.dll` (48x48 XP Luna drive and folder icons), `shdocvw.dll` / `shdoclc.dll`, `browseui.dll` / `browselc.dll`, `shimgvw.dll` (Windows Picture and Fax Viewer), `explorer.exe`
 - **Networking Stack:** `ndis.sys`, `tdi.sys`, `tcpip.sys`, `afd.sys`, `gmacdrv.sys` (Apple GMAC / SunGEM Ethernet), `ws2help.dll`, `ws2_32.dll`, `wshtcpip.dll`, `msafd.dll`, `mswsock.dll`, `wsock32.dll`, `iphlpapi.dll`, `icmp.dll`, `dnsapi.dll`, plus `dhcpc.exe` (auto-launched by `winlogon.exe`), `reminput.exe` (TCP 5950 `SendInput` daemon, auto-launched by `winlogon.exe`), `ipconfig.exe`, `ping.exe`, `tracert.exe`, `netstat.exe`, and `nettest.exe`
@@ -53,7 +53,7 @@ The build scripts currently reference local paths at the top of each script (`XP
 | ReactOS sources and Wine development tools | Selected user-mode DLLs and applications use ReactOS sources, headers and `widl`. Set the external source roots in `tools/sources.py` to match the builders. |
 | mbedTLS 3.6.8 | The TLS builder expects its source tree under `ie/tls/third_party/mbedtls-3.6.8/`. |
 | Mac99 ARC firmware ISO and driver sources (`maciNTosh`) | Provides `arcloader_unin`/`arcunin` boot ISO for USB image assembly and Mac99 driver sources (`macfb`, `r128`, `macusb`, `macide`, `macsnd`) |
-| Python 3, Ninja, Wine, `mtools`, `xorriso`, `hfsutils` (`hformat`/`hmount`/`hcopy`/`humount`), `dosfstools` (`mkfs.fat`) | Build orchestration, resource/IDL compilation (`rc.exe` / `midl.exe` under Wine), and hybrid HFS+FAT16 image creation |
+| Python 3, Ninja, Wine, `mtools`, `xorriso`, `hfsutils` (`hformat`/`hmount`/`hcopy`/`humount`), `dosfstools` (`mkfs.fat`) | Build orchestration, resource/IDL compilation (XP `rc.exe`, `mc.exe` and `midl.exe` under Wine, plus `x86_64-w64-mingw32-windmc` for EventLog), and hybrid HFS+FAT16 image creation |
 | `mkntfs` and `ntfscp` from ntfs-3g, `guestfish` from libguestfs | Optional NTFS image creation and persistence tests. The builder uses a private appliance without a host mount. |
 | `qemu-system-ppc-nt` | Little-endian PowerPC Mac99 QEMU build for local testing |
 
@@ -71,7 +71,9 @@ The build scripts currently reference local paths at the top of each script (`XP
 | `crt/`, `osloader/`, `drivers/`, `ksecdd/`, `video/` | Kernel CRT (`libcntpr.lib`), ARC `osloader.exe`, boot/USB/IDE drivers, `ksecdd.sys` + `ksecdd.lib` (`rsa32k`, `randlibk`, `cryptk`, `kerbkrnl`, `ntlmkrnl`), and display drivers |
 | `usermode/`, `win32/`, `win32k/`, `win32gui/` | `ntdll.dll`, `smss.exe`, `csrsrv`/`csrss`/`basesrv`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll` |
 | `advapi32/`, `msvcrt/`, `rpcrt4/`, `ole32/`, `oleaut32/`, `sxs/` | Security/registry, user-mode CRT, RPC runtime, COM/OLE automation, and WinSxS |
-| `services/`, `scclient/`, `lsass/` | XP service controller, local RPC client and dispatcher, `sc.exe`, full XP `lsasrv.dll` + `samsrv.dll` + `lsass.exe`, `lsaclient.dll`, `samlib.dll`, and security dependencies (`secur32`, `msasn1`, `cryptdll`, `msprivs`) |
+| `services/`, `scclient/`, `svchost/` | Service controller, SCM RPC client and dispatcher, `sc.exe`, shared service host, and XP event message tables |
+| `eventlog/`, `rpcss/` | Event Log service, Win32 and native event clients, RPC endpoint mapper and COM activation |
+| `lsass/` | `lsasrv.dll`, `samsrv.dll`, `lsass.exe`, `lsaclient.dll`, `samlib.dll` and security dependencies (`secur32`, `msasn1`, `cryptdll`, `msprivs`) |
 | `msimg32/`, `winmm/`, `uxtheme/`, `luna/` | Alpha blending, multimedia audio, visual styles engine, and Luna theme + Bliss wallpaper |
 | `comctl32/`, `comctl32_v6/`, `comdlg32/`, `shlwapi/`, `shell32/`, `shdocvw/`, `browseui/`, `shimgvw/`, `explorer/` | Common controls, common dialogs, shell libraries, Picture and Fax Viewer (`shimgvw.dll`), and Explorer shell |
 | `richedit/`, `gdiplus/` | RichEdit 3.0 (`riched20.dll`, `riched32.dll`) and GDI+ 1.0 (`gdiplus.dll` + `gdiplus.lib`) |
@@ -127,7 +129,7 @@ python3 -P richedit/build_richedit.py
 
 Refresh preserves the patch description and checks the selected series before replacing the diff. Continue editing in the same directory and refresh again as needed. Move the edit directory aside for a fresh checkout. The normal build reads the saved patches. `--clean` rebuilds `out/src/` and leaves `out/edit/` alone.
 
-Keep sources generated from IDL, PDL, message tables and lists of ABI entry points in the build pipeline. For example, the RPC builder uses the assembly templates in [overlays/rpcrt4/ppc](overlays/rpcrt4/ppc) to emit the forwarding and stubless thunks. Generated MIDL C stubs and MSHTML PDL output still need compiler-specific processing after generation.
+Keep sources generated from IDL, PDL, message tables and lists of ABI entry points in the build pipeline. For example, the RPC builder uses the assembly templates in [overlays/rpcrt4/ppc](overlays/rpcrt4/ppc) to emit the forwarding and stubless thunks. Generated MIDL C stubs and MSHTML PDL output still need compiler-specific processing after generation. [The MIDL helper](tools/midl.py) packs arguments for interpreted Win32 calls into an explicit four-byte-aligned frame. On PowerPC the first parameters normally arrive in registers.
 
 Run `python3 -P -m unittest discover -s tests` to test source preparation and patch editing with temporary fixtures.
 
@@ -163,13 +165,17 @@ python3 -P winmm/build_winmm.py
 python3 -P rpcrt4/build_rpcrt4.py
 python3 -P scclient/build_scclient.py
 python3 -P services/build_services.py
+python3 -P services/build_messages.py
+python3 -P svchost/build_svchost.py --test
 python3 -P lsass/build_lsass.py
 python3 -P ole32/build_ole32.py
 python3 -P oleaut32/build_oleaut32.py
 python3 -P sxs/build_sxs.py
 ```
 
-The Advapi32 build provides registry/crypto primitives (`SystemFunction001`..`041`) and forwards Unicode service APIs to `scclient.dll` and LSA policy/secret/lookup APIs to `lsaclient.dll`. The SCM builders use [services/idl.py](services/idl.py) for `svcctl`, and `lsass/build_lsass.py` runs `lsass/idl.py` (`lsarpc`, `efsrpc`, `pacndr`, `samrpc`, `drs.h` via MIDL under Wine) to build `msasn1.dll`, `cryptdll.dll`, `secur32.dll`, `msprivs.dll`, `samlib.dll`, `lsasrv.dll`, `lsass.exe`, `samsrv.dll`, and `lsaclient.dll`. Build the GUI image with fresh hives (`SYSTEM` plus empty `SAM` and `SECURITY` hives that `lsasrv.dll` and `samsrv.dll` initialize on first boot).
+Advapi32 provides registry and crypto primitives and forwards the service, LSA and event APIs to `scclient.dll`, `lsaclient.dll` and `elfclient.dll`. [The SCM builder](services/idl.py) generates both ends of `svcctl`. The LSASS builder runs [its own IDL generator](lsass/idl.py) for `lsarpc`, `efsrpc`, `pacndr`, `samrpc` and `drs.h`. The Svchost builder's `--test` flag also produces the test DLL. Only `--service-test` images install it.
+
+Build EventLog and RpcSs after Winsock in step 3. Keep the RPCRT4 and OLE32 object directories and generated IDL files until RpcSs has linked. Its builder reuses the common RPC and COM objects. Reassemble the GUI image with fresh hives so the service startup types, dependency order and Svchost group match the new binaries. Existing disks retain their old disabled services.
 
 ### 3. Common Controls, Shell and Browser Dependencies
 
@@ -188,6 +194,8 @@ python3 -P shell32/build_shell32.py
 python3 -P winlogon/build_winlogon.py
 python3 -P net/build_net_drivers.py
 python3 -P net/build_net_usermode.py
+python3 -P eventlog/build_eventlog.py
+python3 -P rpcss/build_rpcss.py
 python3 -P net/build_net_tools.py
 python3 -P net/build_w32time.py
 python3 -P ie/build_ie_base.py
@@ -466,22 +474,29 @@ python3 -P qemu_boot/boot_qemu.py --usb-disk out/ntfs-test-usb.img --arc-setup 6
 python3 -P tests/check_storage.py /tmp/xp-usb/boot{1,2}/serial.log
 ```
 
-### Service controller and LSASS
+### Service controller, Svchost, RpcSs and EventLog
 
-On a normal GUI boot, Winlogon launches both system processes after creating the desktops, waits up to 15 seconds for SCM autostart, and checks that the running `SamSs` PID matches the LSASS process it launched. The serial log reports the result before Explorer starts. Use `sc qc SamSs` and `sc queryex SamSs` from the guest command prompt to inspect the configuration and process ID.
+Winlogon starts `services.exe` and `lsass.exe` after creating the desktops. The SCM starts EventLog in `services.exe`, runs RpcSs in `svchost -k rpcss` and starts SamSs in `lsass.exe` after RpcSs is ready. RpcSs signals COM readiness. Winlogon waits up to 15 seconds for autostart and checks the three service states and process IDs before accepting the boot configuration. Use `sc queryex EventLog`, `sc queryex RpcSs`, `sc qc RpcSs` and `sc queryex SamSs` in the guest to inspect the result.
 
-The Winlogon builder also produces [svctest.exe](tests/svctest.c). The following test image registers an automatic controller service and a demand-start worker. The controller checks `\Device\KsecDD` RNG and rekey IOCTLs, `advapi32` `SystemFunction036` (`RtlGenRandom`), `CryptGenRandom`, and `SystemFunction040`/`SystemFunction041` (`RtlEncryptMemory`/`RtlDecryptMemory` across all three IV modes), then exercises full `lsasrv.dll` over `ncacn_np` `\PIPE\lsarpc` (`PolicyAccountDomainInformation`, `PolicyPrimaryDomainInformation`, `PolicyAuditEventsInformation`, encrypted `LsaStorePrivateData`/`LsaRetrievePrivateData` roundtrip, `LsaLookupSids` for `SYSTEM` and `Everyone`, and `LsaLookupNames` for `Administrator`), `secur32.dll` (`LsaConnectUntrusted` and `LsaLookupAuthenticationPackage("Negotiate")` over `\LsaAuthenticationPort`), full `samsrv.dll` + `samlib.dll` over `ncacn_np` `\PIPE\samr` (domain enumeration, built-in `Administrators` and `Administrator`, and creating, populating, querying, and deleting a local user and alias), and starting and stopping the worker service. The QEMU runner checks `tcpip.sys` initialization over `\Device\KsecDD`, `lsasrv.dll` and `samsrv.dll` initialization milestones, process IDs, service states, test results and shell startup. The two test services are absent from normal images.
+The setup hives supply the native XP Svchost group, service DLL, logs and registered sources. EventLog stores Application, System and Security in `%SystemRoot%\system32\config`. The SCM [derives event IDs and insertion strings](services/events.py) from the XP event provider and sends events directly to the System log without WMI. LSASS writes Security audits according to local policy. `netevent.dll`, `msaudite.dll`, `msobjs.dll` and the resource-only `els.dll` supply message tables and display names.
+
+The Winlogon builder also produces [svctest.exe](tests/svctest.c). Run `--service-test` on a disposable image. The test changes the audit policy temporarily, creates test accounts, registers temporary services and a COM class, and clears and fills dedicated test logs. The QEMU checker compares the PIDs reported by Winlogon, SCM and the clients and requires all guest checks and shell startup.
+
+- [SCM and local security](tests/svctest.c) check KSecDD, encrypted LSA secrets, SID and account lookup, Negotiate, SAM user and alias operations and an independently controlled worker process.
+- [Svchost](tests/svchost_test.c) loads two services into one host, checks arguments, alternate entry points, shared globals and independent stops, and resolves messages from the XP catalogs.
+- [RPC and COM](tests/rpcss_test.c) register, resolve and remove a dynamic local RPC endpoint, invoke a class factory across processes and ask RpcSs to start a registered `LocalServer32` executable on demand.
+- [EventLog](tests/eventlog_test.c) checks boot, shutdown and SCM events, fallback to Application with the caller-supplied SID, ANSI and Unicode records, binary data, change notification, backup, clear, a new source registered at runtime and rollover past 512 KiB. [The audit test](tests/audit_test.c) checks that a non-LSASS writer cannot register Security, reads event 612 after changing audit policy and verifies restoration of the original policy.
 
 ```bash
 python3 -P qemu_boot/build_disk.py --profile gui --no-wowppc --service-test out/services-test.img
-python3 -P qemu_boot/boot_qemu.py out/services-test.img --arc-setup 7 --no-net --seconds 50 --case-dir /tmp/powerxp-services --check-services
+python3 -P qemu_boot/boot_qemu.py out/services-test.img --cpu 7400 --no-net --seconds 60 --case-dir /tmp/powerxp-services --check-services
 ```
 
-To verify full disk-backed `SYSTEM`/`SECURITY`/`SAM` hive persistence across a clean reboot (boot 1 seeds an encrypted LSA secret plus a SAM user and alias and shuts down via `NtShutdownSystem`; boot 2 boots the same disk image, decrypts SysKey from `SYSTEM`, verifies the identical Account Domain SID, decrypted LSA secret, and SAM user/alias membership, and accepts the boot against the saved LastKnownGood control set), pass `--check-persistence` on a fresh `--service-test` disk image:
+For a two-boot test, use `--check-persistence` with a fresh image. The first boot stores a secret, user and alias, then requests power off through Winlogon. The SCM sends shutdown controls so EventLog records event 6006 and closes its files. The second boot checks the persisted System, Security and SAM hives, the account domain SID, secret and alias membership, the previous shutdown record, and the contents of both test logs. The runner stops QEMU after collecting the second log.
 
 ```bash
 python3 -P qemu_boot/build_disk.py --profile gui --no-wowppc --service-test /tmp/powerxp-persist.img
-python3 -P qemu_boot/boot_qemu.py /tmp/powerxp-persist.img --no-net --seconds 45 --case-dir /tmp/powerxp-persist --check-persistence
+python3 -P qemu_boot/boot_qemu.py /tmp/powerxp-persist.img --cpu 7400 --no-net --seconds 60 --case-dir /tmp/powerxp-persist --check-persistence
 ```
 
 ### Real Mac99 Hardware (USB Boot)
@@ -528,7 +543,9 @@ $g4 kill notepad.exe
 - **String Helper Link Order:** Always link `shlwapip.lib` (or `shlwapi.lib`) before `shell32p.lib` / `comdlg32.lib` so `StrCpyNW` resolves to `shlwapi.dll` instead of legacy `shell32` exports.
 - **`lib_shfusion.lib` Targets:** Targets linking `shell32/obj/lib_shfusion.lib` must compile with `-D_COMCTL32_ -D_COMDLG32_` to avoid `LNK4217` dead local import chunks under `lld-link`.
 - **Single-user logon.** Winlogon still opens `WinSta0\Default` as SYSTEM, hosts the theme server and launches DHCP directly. It logs SCM or LSASS failures and continues to the desktop for diagnosis. There is no interactive authentication, session isolation or automatic restart of failed system processes.
-- **LSA/SAM peer subsystems.** Full XP `lsasrv.dll`, `samsrv.dll`, `samlib.dll`, `lsass.exe`, `lsaclient.dll`, and `secur32.dll` run on PowerXP for local policy, encrypted private secrets, local SAM user/group/alias databases, SID/name lookup, and `\LsaAuthenticationPort` (`Negotiate`), with `SYSTEM`, `SECURITY`, and `SAM` (including SysKey and local accounts) persisted to disk across reboots. Unported peer and DC subsystems (`msv1_0`, `dpapisvc`, `dsrolsrv`, `kdcsvc`, and delay-loaded `ntdsa`/`crypt32`/`wldap32`/`userenv`/`netapi32`/`setupapi`) remain stubbed, so NTLM password logon, audit event logging, and domain/AD features are unavailable.
-- **Local SCM.** Services use LocalSystem. Remote SCM, service credentials, `sc sdshow`, `sc sdset`, user-mode PnP notifications, event logging and WMI integration are unavailable. GUI images disable unported services, including `RpcSs`. The local SCM has a fixed RPC endpoint and needs no endpoint mapper. Hardware LastKnownGood recovery is untested.
+- **LSA/SAM peer subsystems.** Full XP `lsasrv.dll`, `samsrv.dll`, `samlib.dll`, `lsass.exe`, `lsaclient.dll`, and `secur32.dll` run on PowerXP for local policy, encrypted private secrets, local SAM user/group/alias databases, SID/name lookup, and `\LsaAuthenticationPort` (`Negotiate`), with `SYSTEM`, `SECURITY`, and `SAM` (including SysKey and local accounts) persisted to disk across reboots. Unported peer and DC subsystems (`msv1_0`, `dpapisvc`, `dsrolsrv`, `kdcsvc`, and delay-loaded `ntdsa`/`crypt32`/`wldap32`/`userenv`/`netapi32`/`setupapi`) remain stubbed, so NTLM password logon and domain/AD features are unavailable.
+- **Local services.** The SCM runs services as LocalSystem. Remote SCM, password-based service accounts, `sc sdshow`, `sc sdset`, user-mode PnP notifications and WMI remain unavailable. Hardware LastKnownGood recovery is untested.
+- **RPC and COM.** The image sets `EnableDCOM=N` because user authentication is incomplete. The XP endpoint mapper still listens on TCP port 135 on all IPv4 interfaces. Use an isolated or trusted network. The tested activation paths use local RPC and SYSTEM. RpcSs uses its session-zero shell lookup in place of the SENS token service. Password-backed RunAs, merged per-user classes and full software restriction policies are unavailable.
+- **EventLog and Svchost.** There is no MMC Event Viewer snap-in or network file server for remote Event Log access. Optional LAN Manager alerts and Svchost NetBIOS resets require native Netapi32. The message tables cover the core services. Unported applications and drivers may reference message DLLs absent from the image.
 - **GDI+ TIFF Codec Omitted:** `nt5src` omits the proprietary Office `libtiff` tree under `gdiplus/engine/imaging/off_tiff/libtiff`, so `gdiplus.dll` builds with native XP BMP, JPEG, GIF, PNG, ICO, EMF, and WMF codecs without TIFF support.
 - **Hardcoded Host Paths:** Most `build_*.py` scripts hardcode `XP_ROOT`, `NT4_ROOT`, `LLVM_BIN`, and `MACINTOSH_DIR` rather than reading environment variables.

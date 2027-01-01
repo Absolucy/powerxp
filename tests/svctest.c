@@ -23,7 +23,16 @@ NTSTATUS WINAPI SystemFunction041(PVOID Memory, ULONG MemoryLength, ULONG Option
 static HANDLE stopEvent;
 static BOOL powerOffAfterTest;
 
-static void Log(LPCWSTR message, DWORD value)
+BOOL TestSvchost(SC_HANDLE manager);
+BOOL TestEventLog(BOOL secondBoot);
+BOOL TestRpcSs(void);
+BOOL TestAudit(void);
+BOOL TestComClient(void);
+BOOL TestComServer(void);
+
+static BOOL secondBoot;
+
+void Log(LPCWSTR message, DWORD value)
 {
 	WCHAR buf[192];
 	UNICODE_STRING line;
@@ -593,6 +602,7 @@ static BOOL TestSamPersistence(void)
 		Log(L"persist alias membership mismatch", status);
 		goto done;
 	}
+	secondBoot = TRUE;
 	Log(L"persist verified user rid", userRid);
 
 	SamRemoveMemberFromAlias(alias, userSid);
@@ -638,6 +648,26 @@ static BOOL WaitForState(SC_HANDLE service, DWORD desired)
 	return FALSE;
 }
 
+static BOOL CheckSharedService(SC_HANDLE manager, LPCWSTR name, LPCWSTR marker)
+{
+	SERVICE_STATUS_PROCESS status;
+	SC_HANDLE service = OpenServiceW(manager, name, SERVICE_QUERY_STATUS);
+	DWORD needed;
+	BOOL ok = service && QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, (BYTE *)&status,
+	                                         sizeof(status), &needed);
+	if (!ok)
+		Log(name, GetLastError());
+	else if (status.dwCurrentState != SERVICE_RUNNING || !status.dwProcessId ||
+	         status.dwServiceType != SERVICE_WIN32_SHARE_PROCESS) {
+		Log(name, status.dwCurrentState);
+		ok = FALSE;
+	} else
+		Log(marker, status.dwProcessId);
+	if (service)
+		CloseServiceHandle(service);
+	return ok;
+}
+
 static BOOL TestServices(void)
 {
 	SC_HANDLE manager, sam, worker, missing;
@@ -653,7 +683,7 @@ static BOOL TestServices(void)
 		return FALSE;
 	}
 	CloseHandle(ready);
-	manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+	manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
 	if (!manager) {
 		Log(L"OpenSCManagerW failed", GetLastError());
 		return FALSE;
@@ -672,6 +702,10 @@ static BOOL TestServices(void)
 	if (!TestSam())
 		goto done;
 	if (!TestSamPersistence())
+		goto done;
+	if (!CheckSharedService(manager, L"EventLog", L"EventLog running pid") ||
+	    !CheckSharedService(manager, L"RpcSs", L"RpcSs running pid") ||
+	    !TestSvchost(manager) || !TestAudit() || !TestEventLog(secondBoot) || !TestRpcSs())
 		goto done;
 	missing = OpenServiceW(manager, L"PowerXpMissing", SERVICE_QUERY_STATUS);
 	if (missing || GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST) {
@@ -745,6 +779,10 @@ static VOID WINAPI ServiceMain(DWORD argc, LPWSTR *argv)
 VOID WINAPI WinMainCRTStartup(void)
 {
 	SERVICE_TABLE_ENTRYW table[] = { { L"", ServiceMain }, { NULL, NULL } };
+	if (wcsstr(GetCommandLineW(), L" --com-server"))
+		ExitProcess(TestComServer() ? 0 : 1);
+	if (!lstrcmpW(GetCommandLineW(), L"svctest.exe --com-client"))
+		ExitProcess(TestComClient() ? 0 : 1);
 	if (!StartServiceCtrlDispatcherW(table)) {
 		Log(L"dispatcher failed", GetLastError());
 		ExitProcess(1);
@@ -755,7 +793,10 @@ VOID WINAPI WinMainCRTStartup(void)
 		Log(L"clean shutdown", 0);
 		/* SE_SHUTDOWN_PRIVILEGE = 19 */
 		RtlAdjustPrivilege(19, TRUE, FALSE, &wasEnabled);
-		NtShutdownSystem(ShutdownPowerOff);
+		/* Let Winlogon notify the SCM before shutdown so EventLog closes
+		 * its files and records a clean stop. */
+		if (!ExitWindowsEx(EWX_POWEROFF | EWX_FORCE, 0))
+			Log(L"ExitWindowsEx failed", GetLastError());
 	}
 	ExitProcess(0);
 }

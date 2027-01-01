@@ -53,22 +53,6 @@ I_NetNameCanonicalize(LPCWSTR ServerName, LPWSTR Name, LPWSTR Outbuf,
 	return ERROR_SUCCESS;
 }
 
-HANDLE WINAPI
-NetpEventlogOpen(LPCWSTR Source, ULONG Interval)
-{
-	(void)Source; (void)Interval;
-	return NULL;
-}
-
-DWORD WINAPI
-NetpEventlogWriteEx(HANDLE Log, DWORD EventId, DWORD EventType,
-	LPBYTE RawData, DWORD RawSize, LPWSTR *Strings, DWORD StringCount)
-{
-	(void)Log; (void)EventId; (void)EventType;
-	(void)RawData; (void)RawSize; (void)Strings; (void)StringCount;
-	return ERROR_SUCCESS;
-}
-
 NTSTATUS WINAPI
 SystemFunction029(PVOID Handle, PVOID SessionKey)
 {

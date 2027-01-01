@@ -43,7 +43,7 @@ def forwarded_exports() -> list[str]:
 			names.append(rhs.strip())
 	if not names:
 		raise RuntimeError("Missing lsaclient forwarders in advapi32/advapi32.def")
-	return names
+	return list(dict.fromkeys(names))
 
 
 def build(jobs: int, clean: bool) -> int:
@@ -153,6 +153,9 @@ def build(jobs: int, clean: bool) -> int:
 		resolve("ds/security/base/lsa/common/cr.c"),
 		resolve("ds/security/base/lsa/common/lsaprtl.c"),
 		resolve("com/rpcutil/client.c"),
+		# XP's account lookup wrappers call the LSA client directly. Keep
+		# them here to avoid importing RPCRT4 in early Advapi32 clients.
+		resolve("mergedcomponents/advapi32/security.c"),
 		idl_gen / "lsarpc_c.c",
 		HERE / "lsaclient_stubs.c",
 		ROOT / "ksecdd/rsa32k.c",
@@ -165,7 +168,7 @@ def build(jobs: int, clean: bool) -> int:
 		"ninja_required_version = 1.5",
 		f"cflags = {qflags(flags)}",
 		"rule cc",
-		f"  command = {LLVM}/clang $cflags -MD -MF $out.d -c $in -o $out",
+		f"  command = {LLVM}/clang $cflags $extra -MD -MF $out.d -c $in -o $out",
 		"  depfile = $out.d",
 		"  deps = gcc",
 		"  description = CC $out",
@@ -181,6 +184,8 @@ def build(jobs: int, clean: bool) -> int:
 	for src in sources:
 		obj = OBJ / f"{src.stem}.obj"
 		lines.append(f"build {esc(obj)}: cc {esc(src)}{dep_str}")
+		if src.name == "security.c":
+			lines.append("  extra = -Wno-pointer-sign")
 		objs.append(obj)
 
 	out_dll = OUT / "lsaclient.dll"

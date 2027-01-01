@@ -4,6 +4,14 @@
 #include <nturtl.h>
 #include <windows.h>
 
+/* The Win32 wrapper in security.c normally links this from eventapi.c. */
+ULONG BaseSetLastNTError(NTSTATUS status)
+{
+	ULONG error = RtlNtStatusToDosError(status);
+	SetLastError(error);
+	return error;
+}
+
 NTSTATUS WINAPI
 SystemFunction028(PVOID Handle, PVOID SessionKey)
 {

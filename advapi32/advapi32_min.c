@@ -1303,37 +1303,6 @@ GetUserNameA(
 
 BOOL
 WINAPI
-CreateProcessAsUserW(
-	HANDLE hToken,
-	LPCWSTR lpApplicationName,
-	LPWSTR lpCommandLine,
-	LPSECURITY_ATTRIBUTES lpProcessAttributes,
-	LPSECURITY_ATTRIBUTES lpThreadAttributes,
-	BOOL bInheritHandles,
-	DWORD dwCreationFlags,
-	LPVOID lpEnvironment,
-	LPCWSTR lpCurrentDirectory,
-	LPSTARTUPINFOW lpStartupInfo,
-	LPPROCESS_INFORMATION lpProcessInformation
-	)
-{
-	UNREFERENCED_PARAMETER(hToken);
-	return CreateProcessW(
-		lpApplicationName,
-		lpCommandLine,
-		lpProcessAttributes,
-		lpThreadAttributes,
-		bInheritHandles,
-		dwCreationFlags,
-		lpEnvironment,
-		lpCurrentDirectory,
-		lpStartupInfo,
-		lpProcessInformation
-	);
-}
-
-BOOL
-WINAPI
 SystemFunction036(
 	PVOID RandomBuffer,
 	ULONG RandomBufferLength
@@ -1373,56 +1342,6 @@ SystemFunction036(
 		remaining -= chunk;
 	}
 	return TRUE;
-}
-
-HANDLE
-WINAPI
-RegisterEventSourceW(
-	LPCWSTR lpUNCServerName,
-	LPCWSTR lpSourceName
-	)
-{
-	UNREFERENCED_PARAMETER(lpUNCServerName);
-	UNREFERENCED_PARAMETER(lpSourceName);
-	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-	return NULL;
-}
-
-BOOL
-WINAPI
-DeregisterEventSource(
-	HANDLE hEventLog
-	)
-{
-	UNREFERENCED_PARAMETER(hEventLog);
-	return TRUE;
-}
-
-BOOL
-WINAPI
-ReportEventW(
-	HANDLE hEventLog,
-	WORD wType,
-	WORD wCategory,
-	DWORD dwEventID,
-	PSID lpUserSid,
-	WORD wNumStrings,
-	DWORD dwDataSize,
-	LPCWSTR *lpStrings,
-	LPVOID lpRawData
-	)
-{
-	UNREFERENCED_PARAMETER(hEventLog);
-	UNREFERENCED_PARAMETER(wType);
-	UNREFERENCED_PARAMETER(wCategory);
-	UNREFERENCED_PARAMETER(dwEventID);
-	UNREFERENCED_PARAMETER(lpUserSid);
-	UNREFERENCED_PARAMETER(wNumStrings);
-	UNREFERENCED_PARAMETER(dwDataSize);
-	UNREFERENCED_PARAMETER(lpStrings);
-	UNREFERENCED_PARAMETER(lpRawData);
-	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-	return FALSE;
 }
 
 LONG
@@ -1543,29 +1462,6 @@ GetSecurityDescriptorOwner(
 		*lpbOwnerDefaulted = defaulted ? TRUE : FALSE;
 	}
 	return TRUE;
-}
-
-BOOL
-WINAPI
-LookupAccountSidW(
-	LPCWSTR lpSystemName,
-	PSID Sid,
-	LPWSTR Name,
-	LPDWORD cchName,
-	LPWSTR ReferencedDomainName,
-	LPDWORD cchReferencedDomainName,
-	PSID_NAME_USE peUse
-	)
-{
-	UNREFERENCED_PARAMETER(lpSystemName);
-	UNREFERENCED_PARAMETER(Sid);
-	UNREFERENCED_PARAMETER(Name);
-	UNREFERENCED_PARAMETER(cchName);
-	UNREFERENCED_PARAMETER(ReferencedDomainName);
-	UNREFERENCED_PARAMETER(cchReferencedDomainName);
-	UNREFERENCED_PARAMETER(peUse);
-	SetLastError(ERROR_NONE_MAPPED);
-	return FALSE;
 }
 
 BOOL
@@ -2475,29 +2371,6 @@ TraceMessage(
 
 BOOL
 WINAPI
-LookupAccountNameW(
-	LPCWSTR lpSystemName,
-	LPCWSTR lpAccountName,
-	PSID Sid,
-	LPDWORD cbSid,
-	LPWSTR ReferencedDomainName,
-	LPDWORD cchReferencedDomainName,
-	PSID_NAME_USE peUse
-	)
-{
-	(void)lpSystemName;
-	(void)lpAccountName;
-	(void)Sid;
-	(void)cbSid;
-	(void)ReferencedDomainName;
-	(void)cchReferencedDomainName;
-	(void)peUse;
-	SetLastError(ERROR_NONE_MAPPED);
-	return FALSE;
-}
-
-BOOL
-WINAPI
 AccessCheck(
 	PSECURITY_DESCRIPTOR pSecurityDescriptor,
 	HANDLE ClientToken,
@@ -2549,26 +2422,8 @@ DuplicateToken(
 	PHANDLE DuplicateTokenHandle
 	)
 {
-	SECURITY_QUALITY_OF_SERVICE sqos;
-	OBJECT_ATTRIBUTES oa;
-	NTSTATUS st;
-
-	sqos.Length = sizeof(sqos);
-	sqos.ImpersonationLevel = ImpersonationLevel;
-	sqos.ContextTrackingMode = SECURITY_STATIC_TRACKING;
-	sqos.EffectiveOnly = FALSE;
-
-	InitializeObjectAttributes(&oa, NULL, 0, NULL, NULL);
-	oa.SecurityQualityOfService = &sqos;
-
-	st = NtDuplicateToken(
-		ExistingTokenHandle,
-		TOKEN_IMPERSONATE | TOKEN_QUERY,
-		&oa,
-		FALSE,
-		TokenImpersonation,
-		DuplicateTokenHandle);
-	return AdvSetLastErrorFromStatus(st);
+	return DuplicateTokenEx(ExistingTokenHandle, TOKEN_IMPERSONATE | TOKEN_QUERY, NULL,
+	                        ImpersonationLevel, TokenImpersonation, DuplicateTokenHandle);
 }
 
 BOOL
@@ -3143,24 +2998,6 @@ GetKernelObjectSecurity(
 
 BOOL
 WINAPI
-LookupAccountNameA(
-	LPCSTR lpSystemName,
-	LPCSTR lpAccountName,
-	PSID Sid,
-	LPDWORD cbSid,
-	LPSTR ReferencedDomainName,
-	LPDWORD cchReferencedDomainName,
-	PSID_NAME_USE peUse
-	)
-{
-	(void)lpSystemName; (void)lpAccountName; (void)Sid; (void)cbSid;
-	(void)ReferencedDomainName; (void)cchReferencedDomainName; (void)peUse;
-	SetLastError(ERROR_NONE_MAPPED);
-	return FALSE;
-}
-
-BOOL
-WINAPI
 LookupPrivilegeValueA(
 	LPCSTR lpSystemName,
 	LPCSTR lpName,
@@ -3313,75 +3150,6 @@ TraceEvent(
 {
 	(void)TraceHandle; (void)EventTrace;
 	return ERROR_SUCCESS;
-}
-
-BOOL
-WINAPI
-ReportEventA(
-	HANDLE hEventLog,
-	WORD wType,
-	WORD wCategory,
-	DWORD dwEventID,
-	PSID lpUserSid,
-	WORD wNumStrings,
-	DWORD dwDataSize,
-	LPCSTR *lpStrings,
-	LPVOID lpRawData
-	)
-{
-	(void)hEventLog; (void)wType; (void)wCategory; (void)dwEventID;
-	(void)lpUserSid; (void)wNumStrings; (void)dwDataSize;
-	(void)lpStrings; (void)lpRawData;
-	return TRUE;
-}
-
-NTSTATUS
-NTAPI
-ElfRegisterEventSourceW(
-	PUNICODE_STRING UNCServerName,
-	PUNICODE_STRING ModuleName,
-	PHANDLE LogHandle
-	)
-{
-	(void)UNCServerName; (void)ModuleName;
-	if (LogHandle)
-		*LogHandle = (HANDLE)(ULONG_PTR)0x454C4601;
-	return STATUS_SUCCESS;
-}
-
-NTSTATUS
-NTAPI
-ElfReportEventW(
-	HANDLE LogHandle,
-	USHORT EventType,
-	USHORT EventCategory,
-	ULONG EventID,
-	PSID UserSID,
-	USHORT NumStrings,
-	ULONG DataSize,
-	PUNICODE_STRING *Strings,
-	PVOID Data,
-	USHORT Flags,
-	PULONG RecordNumber,
-	PULONG TimeWritten
-	)
-{
-	(void)LogHandle; (void)EventType; (void)EventCategory; (void)EventID;
-	(void)UserSID; (void)NumStrings; (void)DataSize; (void)Strings;
-	(void)Data; (void)Flags;
-	if (RecordNumber) *RecordNumber = 0;
-	if (TimeWritten) *TimeWritten = 0;
-	return STATUS_SUCCESS;
-}
-
-NTSTATUS
-NTAPI
-ElfDeregisterEventSource(
-	HANDLE LogHandle
-	)
-{
-	(void)LogHandle;
-	return STATUS_SUCCESS;
 }
 
 UCHAR

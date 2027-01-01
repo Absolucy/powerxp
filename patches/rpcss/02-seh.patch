@@ -1,0 +1,21 @@
+diff --git a/com/ole32/dcomss/olescm/macif.cxx b/com/ole32/dcomss/olescm/macif.cxx
+index 77f41db6974f362bc57f81030e0ff027d94fda5f..0b029dbbb5a252afca3cfb7d64f0c307ddd96c86 100644
+--- a/com/ole32/dcomss/olescm/macif.cxx
++++ b/com/ole32/dcomss/olescm/macif.cxx
+@@ -363,6 +363,7 @@ HRESULT ProcessInitializationFinished(
+         return E_UNEXPECTED;
+ 
+     // Initialization is finished... set the initialization event...
++    HANDLE hInitializedEvent;
+     HRESULT hr = LookupAppidData(pScmProcessReg->ProcessGUID,
+                                  pProcess->GetToken(),
+                                  pScmProcessReg->AppIDFlags,
+@@ -371,7 +372,7 @@ HRESULT ProcessInitializationFinished(
+         goto exit;
+     
+     // Signal the initialized event.
+-    HANDLE hInitializedEvent = pAppidData->ServerInitializedEvent();
++    hInitializedEvent = pAppidData->ServerInitializedEvent();
+     if (!hInitializedEvent)
+     {
+         hr = E_OUTOFMEMORY;

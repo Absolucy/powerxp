@@ -60,44 +60,11 @@ def patch_empty_mc_bodies(src: Path, dst: Path) -> None:
 	dst.write_text("\n".join(out) + "\n", encoding="latin-1")
 
 
-def _pack_ppc_ndr_client_call2(text: str) -> str:
-	"""Pack register-passed params into a contiguous stack array for NdrClientCall2 on PowerPC."""
-	pat = re.compile(
-		r"(\n[A-Za-z_][A-Za-z0-9_*\s]*?\b[A-Za-z_][A-Za-z0-9_]*\(\s*\n"
-		r"(?:[^)]*?\n)?[^)]*\)\s*\n\{\s*\n\s*CLIENT_CALL_RETURN _RetVal;\s*\n\s*"
-		r"_RetVal = NdrClientCall2\(\s*\n"
-		r"\s*\(\s*PMIDL_STUB_DESC\s*\)\s*&[A-Za-z0-9_]+,\s*\n"
-		r"\s*\(PFORMAT_STRING\)\s*&__MIDL_ProcFormatString\.Format\[\d+\],\s*\n"
-		r"\s*)\(\s*unsigned char \*\s*\)&([A-Za-z_][A-Za-z0-9_]*)(\);)",
-		re.MULTILINE,
-	)
-
-	def repl(m: re.Match[str]) -> str:
-		head, first_arg, tail = m.group(1), m.group(2), m.group(3)
-		sig = head[head.index("(") + 1 : head.index(")")]
-		names: list[str] = []
-		for part in sig.split(","):
-			cleaned = re.sub(r"/\*.*?\*/", "", part).strip()
-			if not cleaned or cleaned == "void":
-				continue
-			tok = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", cleaned)[-1]
-			names.append(tok)
-		if not names or names[0] != first_arg:
-			raise RuntimeError(f"Unexpected NdrClientCall2 parameter list starting with {first_arg}: {names}")
-		pack = "ULONG_PTR _PpcArgs[] = { " + ", ".join(f"(ULONG_PTR){n}" for n in names) + " };\n    "
-		head = head.replace("CLIENT_CALL_RETURN _RetVal;", f"CLIENT_CALL_RETURN _RetVal;\n    {pack}", 1)
-		return f"{head}( unsigned char * )_PpcArgs{tail}"
-
-	return pat.sub(repl, text)
-
-
 def clean_stub(src: Path) -> str:
 	text = generated_stub(src)
 	# MIDL /Os emits `( PTYPE )var = 0;` casts on pointer typedefs, and non-static RundownRoutines.
 	text = re.sub(r"^(\s*)\(\s*[A-Za-z_][A-Za-z0-9_]*\s+\)([A-Za-z_][A-Za-z0-9_]*) = 0;", r"\1\2 = 0;", text, flags=re.MULTILINE)
 	text = re.sub(r"^(?:extern )?const NDR_RUNDOWN RundownRoutines\[", "static const NDR_RUNDOWN RundownRoutines[", text, flags=re.MULTILINE)
-	if src.name.endswith("_c.c"):
-		text = _pack_ppc_ndr_client_call2(text)
 	return text
 
 

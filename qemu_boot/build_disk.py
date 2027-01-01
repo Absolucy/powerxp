@@ -429,12 +429,14 @@ def populate_windows_tree(
 
 		if profile == "gui":
 			required = [
-				"services.exe", "scclient.dll", "lsass.exe", "lsasrv.dll",
+				"services.exe", "scclient.dll", "svchost.exe", "rpcss.dll",
+				"eventlog.dll", "elfclient.dll", "els.dll", "netevent.dll", "msaudite.dll", "msobjs.dll",
+				"lsass.exe", "lsasrv.dll",
 				"samsrv.dll", "samlib.dll",
 				"lsaclient.dll", "secur32.dll", "msasn1.dll", "cryptdll.dll", "msprivs.dll", "sc.exe",
 			]
 			if service_test:
-				required.append("svctest.exe")
+				required.extend(("svctest.exe", "svctest.dll"))
 			for name in required:
 				mcopy(part_img, OUT_DIR / name, f"::/WINDOWS/system32/{name}")
 			for name in (
@@ -1208,7 +1210,7 @@ def main() -> int:
 	ap.add_argument("--no-third-party", action="store_true", help="Skip bundled applications on GUI images")
 	ap.add_argument("--ntfs", action="store_true", help="Format the IDE Windows partition as NTFS (requires mkntfs and guestfish)")
 	ap.add_argument("--storage-test", action="store_true", help="Run stortest.exe from BootExecute on --ntfs images")
-	ap.add_argument("--service-test", action="store_true", help="Run the SCM and LSA smoke test on GUI boot")
+	ap.add_argument("--service-test", action="store_true", help="Test SCM, LSA, Svchost, RpcSs, COM and EventLog on GUI boot")
 	args = ap.parse_args()
 	build_disk(
 		args.output,

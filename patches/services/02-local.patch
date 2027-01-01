@@ -1,5 +1,5 @@
 diff --git a/base/screg/sc/inc/scdebug.h b/base/screg/sc/inc/scdebug.h
-index 9bfbe8a1be71074214d988955b916e2321a8954f..6f4b2e39c260ca6a459431cfb6adcaa387b18419 100644
+index 9bfbe8a1be71074214d988955b916e2321a8954f..84e9fc553411b6b1326eade076a8d228d740007f 100644
 --- a/base/screg/sc/inc/scdebug.h
 +++ b/base/screg/sc/inc/scdebug.h
 @@ -226,12 +226,14 @@ extern "C" {
@@ -12,7 +12,7 @@ index 9bfbe8a1be71074214d988955b916e2321a8954f..6f4b2e39c260ca6a459431cfb6adcaa3
 -#define SC_LOG3(level, string, var1, var2, var3)
 -#define SC_LOG4(level, string, var1, var2, var3, var4)
 -#define SC_LOG(level, string, var)
-+// PowerXP has no event log service. Keep initialization errors on serial.
++// Keep startup diagnostics available before EventLog is running.
 +void ScTrace(const char *format, ...);
 +#define SC_LOG0(level, ...) do { if (DEBUG_##level == DEBUG_ERROR) ScTrace("[services] " __VA_ARGS__); } while (0)
 +#define SC_LOG1 SC_LOG0
@@ -473,17 +473,17 @@ index 53e01fcd367ff237811b510ff110306195cbeb1f..0fa2abe703c1634cbcfcebb099be0803
  
  DWORD
 diff --git a/base/screg/sc/server/services.cxx b/base/screg/sc/server/services.cxx
-index f6b8120ce3864de25f4e6dea51348326a2f672b1..a7eb916eb3fb2c8bd54bedd6897f0c772bd62d44 100644
+index f6b8120ce3864de25f4e6dea51348326a2f672b1..8c016124b66d160194b7b0720e8530c6985e74a9 100644
 --- a/base/screg/sc/server/services.cxx
 +++ b/base/screg/sc/server/services.cxx
-@@ -43,9 +43,9 @@ Return Value:
+@@ -43,9 +43,10 @@ Return Value:
  --*/
  {
      //
 -    //  Initialize the RPC server
-+    // The local-only RPC listener is started after creating the protected port.
++    // Share the RPC listener between SCM and the in-process EventLog service.
      //
--    RpcpInitRpcServer();
+     RpcpInitRpcServer();
 +    ScTrace("[services] XP Service Controller PID %lu\n", GetCurrentProcessId());
  
      SvcctrlMain(argc, argv);
@@ -582,7 +582,7 @@ index 63161664368fcff7ede9ee31352eff1b5f63d62f..1440c159f3f5999d3ca985e95d42c926
          if (! ScInitServerAnnounceFcn()) {
              return(ERROR_NO_NETWORK);
 diff --git a/base/screg/sc/server/svcctrl.cxx b/base/screg/sc/server/svcctrl.cxx
-index 1cbed2b8c376256b630aa24bbd70bd060d028c9c..4264e12554945298592c14fe73a9b90c5155d69f 100644
+index 1cbed2b8c376256b630aa24bbd70bd060d028c9c..097510468f3144c62fca73669bf306d1103a6cbc 100644
 --- a/base/screg/sc/server/svcctrl.cxx
 +++ b/base/screg/sc/server/svcctrl.cxx
 @@ -511,6 +511,7 @@ Note:
@@ -606,7 +606,7 @@ index 1cbed2b8c376256b630aa24bbd70bd060d028c9c..4264e12554945298592c14fe73a9b90c
      }
  
 -    // Listen to named pipe endpoint and register interface.
-+    // Register svcctl on the local endpoint created above.
++    // Register svcctl alongside the local endpoint created above.
  
      status = RpcpStartRpcServer(
                  SVCS_RPC_PIPE,
@@ -623,7 +623,7 @@ index 1cbed2b8c376256b630aa24bbd70bd060d028c9c..4264e12554945298592c14fe73a9b90c
      InitNCEvents();
  
 +#else
-+    ScTrace("[services] Local SCM RPC ready, starting auto services\n");
++    ScTrace("[services] SCM RPC ready, starting auto services\n");
 +
 +#endif
      //
@@ -666,7 +666,45 @@ index 1cbed2b8c376256b630aa24bbd70bd060d028c9c..4264e12554945298592c14fe73a9b90c
  
      return;
  }
-@@ -1500,10 +1512,12 @@ ScUnhandledExceptionFilter(
+@@ -1081,32 +1093,13 @@ Return Value:
+ 
+     if (dwEvent == NEVENT_SERVICE_CONTROL_SUCCESS)
+     {
+-        //
+-        // Include the user that sent the control.  Use the empty
+-        // string on failure (better that than dropping the event).
+-        //
+-
+-        PTOKEN_USER  pToken      = NULL;
+-        LPWSTR       lpStringSid = NULL;
+-
+-        if (ScGetClientSid(&pToken) == NO_ERROR)
+-        {
+-            if (!ConvertSidToStringSid(pToken->User.Sid, &lpStringSid))
+-            {
+-                lpStringSid = NULL;
+-            }
+-        }
+-        else
+-        {
++        // ReportEvent takes a binary SID. Copy it before releasing the token.
++        PTOKEN_USER pToken = NULL;
++        if (ScGetClientSid(&pToken) != NO_ERROR)
+             pToken = NULL;
+-        }
+ 
+-        ScLogEvent(dwEvent,
+-                   lpServiceName,
+-                   wszControlString,
+-                   lpStringSid);
+-
+-        LocalFree(lpStringSid);
++        ScLogEvent(dwEvent, lpServiceName, wszControlString,
++                   pToken ? pToken->User.Sid : NULL);
+         LocalFree(pToken);
+     }
+     else
+@@ -1500,10 +1493,12 @@ ScUnhandledExceptionFilter(
      struct _EXCEPTION_POINTERS *ExceptionInfo
      )
  {
@@ -679,7 +717,7 @@ index 1cbed2b8c376256b630aa24bbd70bd060d028c9c..4264e12554945298592c14fe73a9b90c
  NTSTATUS
  SvcStartRPCProxys(
      VOID
-@@ -1574,6 +1588,7 @@ Return Value:
+@@ -1574,6 +1569,7 @@ Return Value:
  }
  
  

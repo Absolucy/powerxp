@@ -40,28 +40,30 @@ Invoke:
 	bdnz	.LInvoke_copy
 	li	5, 8
 .LInvoke_reg_args:
-	cmpwi	5, 0
+	# Loading the third argument overwrites r5. Keep the count separately.
+	mr	12, 5
+	cmpwi	12, 0
 	ble	.LInvoke_call
 	lwz	3, 0(28)
-	cmpwi	5, 1
+	cmpwi	12, 1
 	ble	.LInvoke_call
 	lwz	4, 4(28)
-	cmpwi	5, 2
+	cmpwi	12, 2
 	ble	.LInvoke_call
 	lwz	5, 8(28)
-	cmpwi	5, 3
+	cmpwi	12, 3
 	ble	.LInvoke_call
 	lwz	6, 12(28)
-	cmpwi	5, 4
+	cmpwi	12, 4
 	ble	.LInvoke_call
 	lwz	7, 16(28)
-	cmpwi	5, 5
+	cmpwi	12, 5
 	ble	.LInvoke_call
 	lwz	8, 20(28)
-	cmpwi	5, 6
+	cmpwi	12, 6
 	ble	.LInvoke_call
 	lwz	9, 24(28)
-	cmpwi	5, 7
+	cmpwi	12, 7
 	ble	.LInvoke_call
 	lwz	10, 28(28)
 .LInvoke_call:

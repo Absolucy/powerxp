@@ -301,7 +301,7 @@ def main() -> int:
 	ap.add_argument("--fat-mb", type=int, help="Windows partition size in MiB (default 144, or 192 with BYOND)")
 	ap.add_argument("--byond506", type=Path, metavar="ZIP", help="Install and AOT-compile Windows 506.1251_byond.zip")
 	ap.add_argument("--ntfs", action="store_true", help="Direct USB boot from NTFS with a separate FAT16 loader partition")
-	ap.add_argument("--service-test", action="store_true", help="Run the SCM and LSA smoke test on GUI boot")
+	ap.add_argument("--service-test", action="store_true", help="Test SCM, LSA, Svchost, RpcSs, COM and EventLog on GUI boot")
 	ap.add_argument("--g4-pmu", action="store_true", help="Install the diagnostic MPC7400/7410 polling driver")
 	ap.add_argument("--storage-test", action="store_true", help="Run stortest.exe from BootExecute on --ntfs images")
 	ap.add_argument("--ramdisk", action="store_true", help="Pack xp.img RAM disk instead of direct \\WINDOWS layout")

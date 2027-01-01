@@ -1621,6 +1621,9 @@ def make_xp_software_hive(
 		},
 	})
 
+	# The XP setup hives supply the rpcss Svchost group. PowerXP has no
+	# remote logon provider, so keep COM activation local.
+	_set_val(_ensure_key(root, r"Microsoft\Ole"), "EnableDCOM", REG_SZ, utf16le_z("N"))
 	if extra_software:
 		_merge_tree(root, extra_software)
 	write_hive_from_tree(out_path, root, hive_name="SOFTWARE")
@@ -2099,6 +2102,8 @@ def make_xp_system_hive(
 						"PNP_TDI",
 						"TDI",
 						"NetBIOSGroup",
+						"Event Log",
+						"COM Infrastructure",
 						"LocalValidation",
 					]),
 				),
@@ -2201,7 +2206,7 @@ def make_xp_system_hive(
 	}
 
 	services.setdefault("W32Time", {
-		# Winlogon calls the DLL directly. There is no svchost.exe on this image.
+		# Winlogon still calls the time provider directly.
 		"Start": (REG_DWORD, struct.pack("<I", 4)),
 		"Type": (REG_DWORD, struct.pack("<I", 0x20)),
 		"Parameters": {
@@ -2223,19 +2228,22 @@ def make_xp_system_hive(
 	base_cs = _ensure_key(root, "ControlSet001")
 	base_svcs = _ensure_key(base_cs, "Services")
 	if subsystems and "Kmode" in subsystems:
-		# The XP SamSs entry points at the LSASS process started by Winlogon.
-		# Its local policy port and SCM dispatcher do not need the RpcSs mapper.
-		sam = _ensure_key(base_svcs, "SamSs")
-		sam.pop("DependOnService", None)
-		services["SamSs"] = {
-			"Start": (REG_DWORD, struct.pack("<I", 2)),
-			"Type": (REG_DWORD, struct.pack("<I", 0x20)),
-			"ErrorControl": (REG_DWORD, struct.pack("<I", 1)),
-			"ImagePath": (REG_EXPAND_SZ, utf16le_z(r"%SystemRoot%\system32\lsass.exe")),
-			"ObjectName": (REG_SZ, utf16le_z("LocalSystem")),
-			"Group": (REG_SZ, utf16le_z("LocalValidation")),
-		}
+		# Keep the XP shared-process configuration, event sources, access
+		# descriptors and SamSs dependency on RpcSs from hivesys.inx.
+		for name in ("EventLog", "RpcSs", "SamSs"):
+			services[name] = {"Start": (REG_DWORD, struct.pack("<I", 2))}
 		if service_test:
+			# Keep destructive Event Log tests separate from the system logs.
+			for name, filename in (("PowerXpLog", "PxTest.Evt"), ("PowerXpRollover", "PxRoll.Evt")):
+				services["EventLog"][name] = {
+					"File": (REG_EXPAND_SZ, utf16le_z(rf"%SystemRoot%\system32\config\{filename}")),
+					"MaxSize": (REG_DWORD, struct.pack("<I", 0x80000)),
+					"Retention": (REG_DWORD, struct.pack("<I", 0)),
+					"PrimaryModule": (REG_SZ, utf16le_z(name)),
+				}
+			services["EventLog"]["PowerXpLog"]["PowerXpSource"] = {
+				"TypesSupported": (REG_DWORD, struct.pack("<I", 7)),
+			}
 			for name, start in (("PowerXpTest", 2), ("PowerXpWorker", 3)):
 				services[name] = {
 					"Start": (REG_DWORD, struct.pack("<I", start)),
