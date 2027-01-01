@@ -266,6 +266,11 @@ def build(jobs: int, regen_rc: bool = False) -> None:
 	objs.append(stubs_obj)
 	ninja.append(f"build {esc(str(stubs_obj))}: cc {esc(str(stubs_c))} | {layout}")
 
+	# Forward new[]/delete[] to shimgvw's crtfree.h scalar operator new/delete.
+	na_obj = OBJ_DIR / "new_array.obj"
+	objs.append(na_obj)
+	ninja.append(f"build {esc(str(na_obj))}: cxx {esc(str(SH32_DIR / 'stubs/new_array.cpp'))} | {layout}")
+
 	ninja_path = SHIMG_DIR / "build.ninja"
 	write_if_changed(ninja_path, "\n".join(ninja) + "\n")
 	subprocess.run(["ninja", "-f", str(ninja_path), "-k", "0", "-j", str(jobs)], check=True)

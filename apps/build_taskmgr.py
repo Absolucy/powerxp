@@ -224,6 +224,11 @@ def build(jobs: int, keep_going: int) -> int:
 		objs.append(stub_obj)
 		lines.append(f"build {esc(str(stub_obj))}: cxx {esc(str(stub_cpp))}")
 
+	# Forward new[]/delete[] to main.cpp's custom scalar operator new/delete.
+	na_obj = OBJ_DIR / "new_array.obj"
+	objs.append(na_obj)
+	lines.append(f"build {esc(str(na_obj))}: cxx {esc(str(BUILD_ROOT / 'shell32/stubs/new_array.cpp'))}")
+
 	rc_src = taskmgr / "taskmgr.rc"
 	res_file = OBJ_DIR / "taskmgr.res"
 	lines.append(f"build {esc(str(res_file))}: rc {esc(str(rc_src))}")

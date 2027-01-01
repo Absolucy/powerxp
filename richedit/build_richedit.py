@@ -141,6 +141,11 @@ def build(jobs: int, regen_rc: bool = False) -> None:
 		re30_objs.append(obj)
 		ninja.append(f"build {esc(str(obj))}: cxx_re30 {esc(str(src))} | {layout}")
 
+	# Forward new[]/delete[] to w32sys.cpp's W32->PvAlloc/FreePv scalar operators.
+	na_obj = re30_obj_dir / "new_array.obj"
+	re30_objs.append(na_obj)
+	ninja.append(f"build {esc(str(na_obj))}: cxx_re30 {esc(str(BUILD_ROOT / 'shell32/stubs/new_array.cpp'))} | {layout}")
+
 	re32_obj = re32_obj_dir / "wrapinit.obj"
 	ninja.append(f"build {esc(str(re32_obj))}: cxx_re32 {esc(str(RE32_SRC / 'wrapinit.cpp'))} | {layout}")
 

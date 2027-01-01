@@ -703,6 +703,15 @@ def build_all(target: str) -> None:
 				f"  flags = {shlex.join(flags)}",
 			]
 
+	# Forward new[]/delete[] to d3dmem.cpp's MallocAligned/FreeAligned scalar operators.
+	na_src = HARNESS_DIR / "shell32/stubs/new_array.cpp"
+	na_obj = D3D8_OBJ / "new_array.obj"
+	all_d3d8_objs.append(na_obj)
+	ninja_lines += [
+		f"build {ninja_esc(str(na_obj))}: cxx {ninja_esc(str(na_src))}",
+		f"  flags = {shlex.join(COMMON_FLAGS + CXX_ONLY_FLAGS + inc_flags)}",
+	]
+
 	d3d8_dll = OUT_DIR / "d3d8.dll"
 	d3d8_lib = LIB_DIR / "d3d8.lib"
 	d3d8_lflags = [
