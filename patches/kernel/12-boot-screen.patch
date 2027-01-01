@@ -1,0 +1,73 @@
+Keep the XP logo active through Session Manager until the video miniport
+takes ownership. Fade in before short boots reach the desktop and keep
+PowerXP startup traces on serial without suppressing native console output.
+
+diff --git a/base/ntos/init/anim.c b/base/ntos/init/anim.c
+index dcfd81d87e51f8378aafed67af102f36aa33a737..f62da7b199cebcaf8ca7b0c5eb03fc2ae2742466 100644
+--- a/base/ntos/init/anim.c
++++ b/base/ntos/init/anim.c
+@@ -142,7 +142,7 @@ typedef enum {
+ 
+ PLT_RBAR_STATE PltRotBarStatus = PLT_UNDEFINED;
+ 
+-#define FADE_GRADES   (20)
++#define FADE_GRADES   (8)
+ #define FULL_PALETTE_SIZE (16)
+ #define FULL_PALETTE_SIZE_BYTES (FULL_PALETTE_SIZE*sizeof(RGBQUAD))
+ 
+@@ -269,7 +269,7 @@ Environment:
+ 
+         
+     case PLT_START:
+-        FadePalette ((UCHAR)(PaletteNum));
++        FadePalette ((UCHAR)(PaletteNum + 1));
+ 		FadePaletteColor (0, COLOR_FADE_TEXT); // #1 - color of fading text
+ 		if ((++PaletteNum)>=FADE_GRADES) {
+ 			PltRotBarStatus = PLT_CYCLE;
+@@ -383,10 +383,11 @@ Environment:
+ {
+     LARGE_INTEGER Delay;
+ 
+-    Delay.QuadPart = -10 * 1000 * 80;  // 100 milliseconds
+-
+     do {
+ 
++        // Short boots can reach the desktop before the original fade ends.
++        // Keep the normal cell speed once the logo reaches full brightness.
++        Delay.QuadPart = -10000 * (PltRotBarStatus == PLT_START ? 30 : 80);
+         KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+ 
+         InbvAcquireLock();
+diff --git a/base/ntos/init/init.c b/base/ntos/init/init.c
+index ff6744e2b6e7d9e01caf3e496282b36126704d99..606040faf0b1a2d48c71f84fa4512049e3a3c533 100644
+--- a/base/ntos/init/init.c
++++ b/base/ntos/init/init.c
+@@ -494,8 +494,16 @@ Notes:
+ {
+     static const UCHAR EmptyString = 0;
+     static BOOLEAN NonDotHit = FALSE;
++    const char *Message = (const char *)*String;
+ 
+-    if ((NonDotHit == FALSE) && (strcmp(*String, ".") == 0)) {
++    // PowerXP also uses the boot console for trace messages. Keep those
++    // on serial while the logo is up. Real console output (e.g. chkdsk)
++    // still switches to the text screen, and /SOS bypasses this filter.
++    if (strncmp(Message, "[smss] ", 7) == 0 ||
++        strncmp(Message, "[r128mp] ", 9) == 0) {
++        HalDisplayString(*String);
++        *String = (PUCHAR)&EmptyString;
++    } else if ((NonDotHit == FALSE) && (strcmp(Message, ".") == 0)) {
+         *String = (PUCHAR)&EmptyString;
+     } else {
+         NonDotHit = TRUE;
+@@ -2701,7 +2709,9 @@ Phase1Initialization(
+                 NULL,
+                 &ProcessInformation);
+ 
+-    if (InbvBootDriverInstalled)
++    // Leave the logo running through SMSS. The video miniport stops
++    // the animation with InbvNotifyDisplayOwnershipLost at mode set.
++    if (InbvBootDriverInstalled && RotBarSelection == RB_UNSPECIFIED)
+     {
+         FinalizeBootLogo();
+     }

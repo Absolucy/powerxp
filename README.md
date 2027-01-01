@@ -18,6 +18,7 @@ PowerXP boots directly from a hybrid APM+MBR USB stick image (`out/xp_usb.img`, 
 
 ### Working
 
+- **[XP boot screen](#xp-boot-screen).** The original XP SP1 logo fades in and the blue blocks move until the display driver takes over. Boot diagnostics remain available on serial.
 - **Boot and Kernel:** `osloader.exe`, `ntkrnlmp.exe` (with G4 AltiVec support: lazy user-mode activation and context switching, `KeSaveAltivecState` / `KeRestoreAltivecState` for kernel-mode code including nesting, preemption, and DPCs/ISRs, and `PF_PPC_ALTIVEC_INSTRUCTIONS_AVAILABLE`; plus the PowerXP user helper at `0xFFFFEC00` in `KIPCR2` and Table 3 extension syscall `0x3000` `NtPowerXpCompareExchange64` providing lock-free single-CPU Restartable Atomic Sequence 64-bit CAS at `0xFFFFEC40` with unaligned/page-crossing/SMP syscall fallback and `/NOPOWERXPRAS` boot switch), `hal.dll` (Mac99 Uni-North + MPIC), `bootvid.dll`, `kdcom.dll`, `libcntpr.lib`
 - **Storage, Filesystem, Input, Security, and Video Drivers:** [`ntfs.sys` and `mountmgr.sys`](#ntfs-and-mount-manager), `fastfat.sys`, `ksecdd.sys` (XP kernel security provider with PowerPC `rsa32k` crypto, Time Base RNG entropy, `\Device\KsecDD` RNG and DES-X memory encryption IOCTLs, and 38 kernel exports), `npfs.sys` (named pipes), `null.sys`, `ramdisk.sys`, `wmilib.sys`, `kbdclass.sys`, `mouclass.sys`, `macusb.sys` (OHCI USB keyboard, mouse, hub, and mass storage), `macide.sys`, `macfb.sys` / `framebuf.dll`, `r128mp.sys` / `r128disp.dll`
 - **Win32 Subsystem and Core DLLs:** `ntdll.dll` (including lock-free user-mode SLIST operations and Low Fragmentation Heap `RtlInterlockedCompareExchange64` backed by the PowerXP `0xFFFFEC40` helper with spinlock fallback, `RtlPcToFileHeader` native-module lookup for WOWPPC SEH unwinding during native heap calls, and word-aligned `libcntpr.lib` `memset`/`memcpy`/`memmove`), `smss.exe`, `csrsrv.dll`, `csrss.exe`, `basesrv.dll`, `kernel32.dll`, `win32k.sys`, `gdi32.dll`, `user32.dll`, `winsrv.dll`, `kbdus.dll`, `advapi32.dll`, `msvcrt.dll`, `rpcrt4.dll`, `ole32.dll`, `oleaut32.dll` (full Wine/ReactOS OLE Automation + `ITypeLib`/`ITypeInfo` + PowerPC `DispCallFunc` + `stdole2.tlb`), `sxs.dll`, `msimg32.dll`, `winmm.dll`, `macsnd.dll`, `usp10.dll` (Uniscribe), `riched20.dll` (RichEdit 3.0) + `riched32.dll`, `gdiplus.dll` (GDI+ 1.0 + WinSxS `Microsoft.Windows.GdiPlus` 1.0.10.0)
@@ -318,6 +319,20 @@ python3 -P qemu_boot/build_disk.py --profile gui --syswow32-dir "$guest" --wowpp
 The USB builder accepts the same two WOWPPC options. For an existing installation, update native `system32\wowppc.dll` and place each trusted `<filename>.aot.dll` next to the matching x86 EXE or DLL. PowerXP uses the JIT and interpreter if the translation is missing or does not match. The compiler defaults to NT 4.0, so include `--wowppc` for every XP translation. Rebuild older XP block sidecars to v4 for compiled `CMPXCHG8B` support and the shared code cache. The new runtime still accepts the earlier LLVM function format.
 
 ## Booting and Testing
+
+### XP boot screen
+
+After ARC and `osloader.exe` finish, the kernel displays its XP Professional bitmap and animated progress bar. `bootvid.dll` centers the 640x480 image on the Mac framebuffer. It keeps the VGA palette indices in 300 KiB of nonpaged memory until `macfb.sys` or `r128mp.sys` sets the desktop mode. The kernel sends routine Session Manager and Rage 128 traces to serial. Native console output such as a disk check still switches to text.
+
+Run `python3 -P build.py --link` and rebuild the [disk or USB image](#5-disk-and-usb-image-assembly). To update an existing installation offline, back up the three files in `C:\WINDOWS\system32` and replace them together.
+
+| Built file | Installed name |
+| --- | --- |
+| `out/ntkrnlmp.exe` | `ntoskrnl.exe` |
+| `out/hal.dll` | `hal.dll` |
+| `out/bootvid.dll` | `bootvid.dll` |
+
+Use the ARC load option `/SOS` for the XP text boot screen or `/NOGUIBOOT` to skip the splash. For example, `python3 -P qemu_boot/build_disk.py --profile gui --options /SOS out/xp-sos.img` builds a diagnostic IDE image.
 
 ### QEMU (Mac99)
 

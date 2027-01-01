@@ -10,6 +10,9 @@ extern UCHAR FontData[];
 #define STRING_HEIGHT 14u
 #define FONT_WIDTH    8u
 
+#define BOOT_WIDTH  640u
+#define BOOT_HEIGHT 480u
+
 #define MACIO_DEFAULT_PHYS   0x80000000u
 #define MACIO_ESCC_OFFSET    0x00013000u
 #define ESCC_CHANA_OFFSET    0x20u
@@ -43,7 +46,12 @@ typedef struct _BV_RGBQUAD {
 	UCHAR rgbReserved;
 } BV_RGBQUAD, *PBV_RGBQUAD;
 
-static PFRAME_BUFFER s_FbConfig = NULL;
+/* XP draws on a 640x480 VGA surface. Keep the indices until the video
+ * miniport takes over, since the logo and animation cells start out black. */
+static PUCHAR s_Indices = NULL;
+static PUCHAR s_PhysicalBase = NULL;
+static ULONG s_PhysicalWidth;
+static ULONG s_PhysicalHeight;
 static PUCHAR s_FbBase = NULL;
 static ULONG s_FbWidth = 640u;
 static ULONG s_FbHeight = 480u;
@@ -122,18 +130,57 @@ static inline VOID PutPixel32(ULONG x, ULONG y, ULONG colorIdx)
 	if (s_FbBase == NULL || x >= s_FbWidth || y >= s_FbHeight) {
 		return;
 	}
-	NativeWrite32(s_FbBase + (y * s_FbStride) + (x * 4u), s_Palette[colorIdx & 0xFu]);
+	colorIdx &= 0xFu;
+	if (s_Indices != NULL) {
+		s_Indices[y * BOOT_WIDTH + x] = (UCHAR)colorIdx;
+	}
+	NativeWrite32(s_FbBase + (y * s_FbStride) + (x * 4u), s_Palette[colorIdx]);
 }
 
-static inline ULONG FindNearestPalette(ULONG xrgb)
+static inline ULONG GetPixelIndex(ULONG x, ULONG y)
 {
-	ULONG i;
+	ULONG i, xrgb;
+	if (s_Indices != NULL) {
+		return s_Indices[y * BOOT_WIDTH + x];
+	}
+	xrgb = NativeRead32(s_FbBase + y * s_FbStride + x * 4u);
 	for (i = 0; i < 16u; i++) {
 		if (s_Palette[i] == (xrgb & 0x00FFFFFFu)) {
 			return i;
 		}
 	}
 	return 0u;
+}
+
+/* A VGA palette write changes the pixels already on screen. Pass NULL to
+ * black out the image before handing the framebuffer to the miniport. */
+static VOID SetPalette(PBV_RGBQUAD pal, ULONG colors)
+{
+	ULONG x, y, i, changed = 0;
+	for (i = 0; i < colors; i++) {
+		ULONG rgb = 0;
+		if (pal != NULL) {
+			rgb = ((ULONG)pal[i].rgbRed << 16) |
+			      ((ULONG)pal[i].rgbGreen << 8) | pal[i].rgbBlue;
+		}
+		if (rgb != s_Palette[i]) {
+			s_Palette[i] = rgb;
+			changed |= 1u << i;
+		}
+	}
+	if (s_Indices == NULL || changed == 0u) {
+		return;
+	}
+	for (y = 0; y < s_FbHeight; y++) {
+		PUCHAR src = s_Indices + y * BOOT_WIDTH;
+		PUCHAR dst = s_FbBase + y * s_FbStride;
+		for (x = 0; x < s_FbWidth; x++) {
+			/* Avoid uncached stores to the black background on every fade step. */
+			if (changed & (1u << src[x])) {
+				NativeWrite32(dst + x * 4u, s_Palette[src[x]]);
+			}
+		}
+	}
 }
 
 static VOID ResetPaletteDefaults(VOID)
@@ -171,6 +218,10 @@ static VOID ScrollUp(ULONG lines)
 
 	rowBytes = (x2 - x1 + 1u) * 4u;
 	for (y = y1; y + lines <= y2; y++) {
+		if (s_Indices != NULL) {
+			RtlMoveMemory(s_Indices + y * BOOT_WIDTH + x1,
+			              s_Indices + (y + lines) * BOOT_WIDTH + x1, x2 - x1 + 1u);
+		}
 		RtlMoveMemory(
 			s_FbBase + (y * s_FbStride) + (x1 * 4u),
 			s_FbBase + ((y + lines) * s_FbStride) + (x1 * 4u),
@@ -212,20 +263,39 @@ BOOLEAN VidInitialize(BOOLEAN SetMode)
 	PHYSICAL_ADDRESS phys;
 
 	if (!s_FbInitialized) {
-		s_FbConfig = (PFRAME_BUFFER)RUNTIME_BLOCK[RUNTIME_FRAME_BUFFER];
-		if (s_FbConfig == NULL || s_FbConfig->PointerArc == 0u || s_FbConfig->Length == 0u) {
+		PFRAME_BUFFER fb = (PFRAME_BUFFER)RUNTIME_BLOCK[RUNTIME_FRAME_BUFFER];
+		if (fb == NULL || fb->PointerArc == 0u || fb->Length == 0u) {
 			return FALSE;
 		}
 
-		phys.QuadPart = (LONGLONG)(ULONG)s_FbConfig->PointerArc;
-		s_FbBase = (PUCHAR)MmMapIoSpace(phys, s_FbConfig->Length, MmNonCached);
-		if (s_FbBase == NULL) {
+		/* On failure, leave the HAL text console in charge. */
+		s_Indices = ExAllocatePoolWithTag(NonPagedPool, BOOT_WIDTH * BOOT_HEIGHT, 'diVB');
+		if (s_Indices == NULL) {
+			return FALSE;
+		}
+		phys.QuadPart = (LONGLONG)(ULONG)fb->PointerArc;
+		s_PhysicalBase = (PUCHAR)MmMapIoSpace(phys, fb->Length, MmNonCached);
+		if (s_PhysicalBase == NULL) {
+			ExFreePool(s_Indices);
+			s_Indices = NULL;
 			return FALSE;
 		}
 
-		s_FbWidth = s_FbConfig->Width;
-		s_FbHeight = s_FbConfig->Height;
-		s_FbStride = s_FbConfig->Stride;
+		RtlZeroMemory(s_Indices, BOOT_WIDTH * BOOT_HEIGHT);
+		s_PhysicalWidth = fb->Width;
+		s_PhysicalHeight = fb->Height;
+		s_FbStride = fb->Stride;
+		s_FbBase = s_PhysicalBase;
+		s_FbWidth = s_PhysicalWidth;
+		s_FbHeight = s_PhysicalHeight;
+		if (s_FbWidth > BOOT_WIDTH) {
+			s_FbBase += ((s_FbWidth - BOOT_WIDTH) / 2u) * 4u;
+			s_FbWidth = BOOT_WIDTH;
+		}
+		if (s_FbHeight > BOOT_HEIGHT) {
+			s_FbBase += ((s_FbHeight - BOOT_HEIGHT) / 2u) * s_FbStride;
+			s_FbHeight = BOOT_HEIGHT;
+		}
 		s_ScrollX1 = 0u;
 		s_ScrollY1 = 0u;
 		s_ScrollX2 = (s_FbWidth > 0u) ? (s_FbWidth - 1u) : 639u;
@@ -270,7 +340,20 @@ VOID VidResetDisplay(BOOLEAN SetMode)
 
 VOID VidCleanUp(VOID)
 {
+	/* Clear the old image before the Rage 128 changes pitch and depth. */
+	if (s_DisplayOwned && s_Indices != NULL) {
+		SetPalette(NULL, 16u);
+	}
 	s_DisplayOwned = FALSE;
+	if (s_Indices != NULL) {
+		PUCHAR indices = s_Indices;
+		s_Indices = NULL;
+		ExFreePool(indices);
+	}
+	/* A later bugcheck must work without allocating memory. */
+	s_FbBase = s_PhysicalBase;
+	s_FbWidth = s_PhysicalWidth;
+	s_FbHeight = s_PhysicalHeight;
 }
 
 ULONG VidSetTextColor(ULONG Color)
@@ -294,16 +377,12 @@ VOID VidSolidColorFill(ULONG x1, ULONG y1, ULONG x2, ULONG y2, ULONG color)
 {
 	ULONG x, y;
 	ULONG pixel;
+	PUCHAR base = s_FbBase;
 
 	if (!s_DisplayOwned || s_FbBase == NULL || s_FbWidth == 0u || s_FbHeight == 0u) {
 		return;
 	}
-	/* Track full-screen fills as background color for text scrolling (e.g. BSOD color 4). */
-	if (x1 == 0u && y1 == 0u && x2 >= 639u && y2 >= 479u) {
-		s_BgColor = color & 0xFu;
-		x2 = s_FbWidth - 1u;
-		y2 = s_FbHeight - 1u;
-	}
+	color &= 0xFu;
 	if (x2 >= s_FbWidth) {
 		x2 = s_FbWidth - 1u;
 	}
@@ -314,9 +393,23 @@ VOID VidSolidColorFill(ULONG x1, ULONG y1, ULONG x2, ULONG y2, ULONG color)
 		return;
 	}
 
-	pixel = s_Palette[color & 0xFu];
+	if (s_Indices != NULL) {
+		for (y = y1; y <= y2; y++) {
+			RtlFillMemory(s_Indices + y * BOOT_WIDTH + x1, x2 - x1 + 1u, color);
+		}
+	}
+	/* Clear the borders too on resets and bugchecks. */
+	if (x1 == 0u && y1 == 0u && x2 >= BOOT_WIDTH - 1u && y2 >= BOOT_HEIGHT - 1u) {
+		s_BgColor = color;
+		if (color == 0u || color == 4u || s_Indices == NULL) {
+			base = s_PhysicalBase;
+			x2 = s_PhysicalWidth - 1u;
+			y2 = s_PhysicalHeight - 1u;
+		}
+	}
+	pixel = s_Palette[color];
 	for (y = y1; y <= y2; y++) {
-		PUCHAR row = s_FbBase + (y * s_FbStride);
+		PUCHAR row = base + (y * s_FbStride);
 		for (x = x1; x <= x2; x++) {
 			NativeWrite32(row + (x * 4u), pixel);
 		}
@@ -427,7 +520,7 @@ VOID VidBitBlt(PUCHAR Buffer, ULONG x, ULONG y)
 {
 	PBV_BITMAPINFOHEADER bih;
 	PBV_RGBQUAD pal;
-	ULONG colors, i;
+	ULONG colors;
 	PUCHAR bits;
 	LONG w, h, row;
 	ULONG scanBytes;
@@ -439,13 +532,9 @@ VOID VidBitBlt(PUCHAR Buffer, ULONG x, ULONG y)
 	bih = (PBV_BITMAPINFOHEADER)Buffer;
 	pal = (PBV_RGBQUAD)(Buffer + bih->biSize);
 	colors = (bih->biClrUsed != 0u && bih->biClrUsed <= 16u) ? bih->biClrUsed : 16u;
-	for (i = 0; i < colors; i++) {
-		s_Palette[i] = ((ULONG)pal[i].rgbRed << 16) |
-		               ((ULONG)pal[i].rgbGreen << 8) |
-		               ((ULONG)pal[i].rgbBlue);
-	}
-
-	if (bih->biBitCount * bih->biPlanes > 4u || bih->biWidth <= 0 || bih->biHeight == 0) {
+	/* anim.c loads the VGA palette with a 1x1 DIB at (0,480). */
+	SetPalette(pal, colors);
+	if (y >= s_FbHeight || bih->biBitCount * bih->biPlanes > 4u || bih->biWidth <= 0 || bih->biHeight == 0) {
 		return;
 	}
 
@@ -496,7 +585,7 @@ VOID VidScreenToBufferBlt(
 {
 	ULONG row, col;
 
-	if (Buffer == NULL || s_FbBase == NULL) {
+	if (Buffer == NULL || !s_DisplayOwned || s_FbBase == NULL) {
 		return;
 	}
 	for (row = 0; row < height; row++) {
@@ -506,10 +595,10 @@ VOID VidScreenToBufferBlt(
 			ULONG c0 = 0u, c1 = 0u;
 			if (py < s_FbHeight) {
 				if (x + col < s_FbWidth) {
-					c0 = FindNearestPalette(NativeRead32(s_FbBase + (py * s_FbStride) + ((x + col) * 4u)));
+					c0 = GetPixelIndex(x + col, py);
 				}
 				if (col + 1u < width && x + col + 1u < s_FbWidth) {
-					c1 = FindNearestPalette(NativeRead32(s_FbBase + (py * s_FbStride) + ((x + col + 1u) * 4u)));
+					c1 = GetPixelIndex(x + col + 1u, py);
 				}
 			}
 			dst[col >> 1] = (UCHAR)((c0 << 4) | (c1 & 0xFu));

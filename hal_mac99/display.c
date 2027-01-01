@@ -1,5 +1,6 @@
 // HAL boot framebuffer text console (32bpp Open Firmware linear framebuffer).
 #include "halp.h"
+#include <inbv.h>
 
 KSPIN_LOCK HalpDisplayAdapterLock;
 
@@ -25,7 +26,7 @@ static POEM_FONT_FILE_HEADER s_FontHeader = NULL;
 #define FB_COLOUR_BG    0x000000A8u
 #define FB_COLOUR_FG    0x00FFFFFFu
 
-static VOID FbWipeScreen(VOID) {
+static VOID FbWipeScreen(ULONG Color) {
     ULONG row, col;
     if (s_FrameBuffer == NULL || s_FbConfig == NULL) {
         return;
@@ -33,7 +34,7 @@ static VOID FbWipeScreen(VOID) {
     for (row = 0; row < s_FbConfig->Height; row++) {
         PUCHAR line = (PUCHAR)s_FrameBuffer + (row * s_Stride);
         for (col = 0; col < s_FbConfig->Width; col++) {
-            NativeWrite32(line + (col * 4u), FB_COLOUR_BG);
+            NativeWrite32(line + (col * 4u), Color);
         }
     }
 }
@@ -138,7 +139,7 @@ BOOLEAN HalpInitializeDisplay0(IN PLOADER_PARAMETER_BLOCK LoaderBlock) {
     }
 
     s_DisplayOwnedByHal = TRUE;
-    FbWipeScreen();
+    FbWipeScreen(0);
     s_Column = 0;
     s_Row = 0;
     return TRUE;
@@ -181,14 +182,21 @@ NTHALAPI VOID HalAcquireDisplayOwnership(IN PHAL_RESET_DISPLAY_PARAMETERS ResetD
 }
 
 NTHALAPI VOID HalDisplayString(IN PUCHAR String) {
+    // Drivers log directly to the HAL even after bootvid or win32k takes
+    // over. Keep the serial console live without overwriting either display.
+    BOOLEAN draw = KiBugCheckData[0] != 0 ||
+                   (!InbvIsBootDriverInstalled() && InbvCheckDisplayOwnership());
+#ifdef HAL_DIAG
+    draw = TRUE;
+#endif
     KiAcquireSpinLock(&HalpDisplayAdapterLock);
 
-    if (!s_DisplayOwnedByHal) {
+    if (draw && !s_DisplayOwnedByHal) {
         if (s_ResetDisplayCallback != NULL) {
             s_ResetDisplayCallback(s_DisplayCols, s_DisplayRows);
         }
         s_DisplayOwnedByHal = TRUE;
-        FbWipeScreen();
+        FbWipeScreen(FB_COLOUR_BG);
         s_Column = 0;
         s_Row = 0;
     }
@@ -201,7 +209,10 @@ NTHALAPI VOID HalDisplayString(IN PUCHAR String) {
             KdPortPutByte('\r');
         }
         KdPortPutByte(*String);
-        FbDisplayCharacter(*String++);
+        if (draw) {
+            FbDisplayCharacter(*String);
+        }
+        String++;
     }
 
     KiReleaseSpinLock(&HalpDisplayAdapterLock);

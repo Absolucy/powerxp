@@ -5,8 +5,6 @@
 #include "halp.h"
 #include <stdio.h>
 
-extern __declspec(dllimport) ULONG KiBugCheckData[5];
-
 static KBUGCHECK_CALLBACK_RECORD s_CrashRecord;
 
 // raw PE offsets, peimage.h doesn't mix with nthal.h

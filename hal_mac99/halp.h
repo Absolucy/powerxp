@@ -95,6 +95,7 @@ extern ULONG      HalpMacIoPhys;
 extern PVOID      HalpMacIoBase;
 extern BOOLEAN    HalpInEmulator;
 extern KSPIN_LOCK HalpDisplayAdapterLock;
+extern __declspec(dllimport) ULONG KiBugCheckData[5];
 extern KSPIN_LOCK HalpSystemInterruptLock;
 
 typedef BOOLEAN (*PSECONDARY_DISPATCH)(
