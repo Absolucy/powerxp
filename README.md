@@ -473,6 +473,8 @@ python3 -P qemu_boot/boot_qemu.py /tmp/powerxp-persist.img --no-net --seconds 45
 
 Write `out/xp_usb.img` to a USB flash drive (`dd if=out/xp_usb.img of=/dev/sdX bs=4M status=progress && sync`) and boot the ARC firmware from Open Firmware (`boot usb0/disk@1:,\\:tbxi` or whichever USB port the stick enumerates on).
 
+The `macusb.sys` driver retries failed USB enumeration on root and external hub ports. A wireless keyboard and mouse receiver can stay plugged in during boot. To update an existing installation, run `python3 -P drivers/build_drivers.py --force macusb`, back up `C:\WINDOWS\system32\drivers\macusb.sys`, replace it with `out/macusb.sys`, and restart XP.
+
 ### Remote Input on Physical Hardware
 
 GUI images include `C:\WINDOWS\system32\reminput.exe`, which `winlogon.exe` launches silently on `WinSta0\Default` listening on TCP port 5950. It accepts plain-text keyboard, mouse, file transfer, and process control commands (`PING`, `MOVE`, `REL`, `BTN`, `WHEEL`, `KEY`, `UNI`, `PUT`, `REPLACE`, `GET`, `PS`, `START`, `EXEC`, `KILL`, `QUIT`), releases any held keys or buttons on disconnect, and is intended for trusted LAN testing only (no authentication).
