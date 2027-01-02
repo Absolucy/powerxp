@@ -1,0 +1,1169 @@
+Implement IRecordInfo IMarshal/ITypeMarshal and BRECORD wire marshaling for VT_RECORD and SAFEARRAY(VT_RECORD).
+
+diff --git a/@reactos/dll/win32/oleaut32/oleaut.c b/@reactos/dll/win32/oleaut32/oleaut.c
+index 7ad31bbbb56ff225e84bf9675fcf838a89dbaa50..29a27524d6386546b4d69f14d282eeaefac19aa0 100644
+--- a/@reactos/dll/win32/oleaut32/oleaut.c
++++ b/@reactos/dll/win32/oleaut32/oleaut.c
+@@ -1161,6 +1161,8 @@ static IPSFactoryBuffer dispatch_typelib_ps = { &dispatch_typelib_ps_vtbl };
+ 
+ extern void _get_STDFONT_CF(LPVOID *);
+ extern void _get_STDPIC_CF(LPVOID *);
++extern void _get_RECORDINFO_CF(LPVOID *);
++extern const CLSID CLSID_RecordInfo;
+ 
+ /***********************************************************************
+  *		DllGetClassObject (OLEAUT32.@)
+@@ -1182,6 +1184,13 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID iid, LPVOID *ppv)
+ 	    return S_OK;
+ 	}
+     }
++    if (IsEqualGUID(rclsid,&CLSID_RecordInfo)) {
++	if (IsEqualGUID(iid,&IID_IClassFactory)) {
++	    _get_RECORDINFO_CF(ppv);
++	    IClassFactory_AddRef((IClassFactory*)*ppv);
++	    return S_OK;
++	}
++    }
+ 
+     if (IsEqualGUID(rclsid, &CLSID_PSDispatch) || IsEqualGUID(rclsid, &CLSID_PSOAInterface))
+         return IPSFactoryBuffer_QueryInterface(&dispatch_typelib_ps, iid, ppv);
+diff --git a/@reactos/dll/win32/oleaut32/recinfo.c b/@reactos/dll/win32/oleaut32/recinfo.c
+index dfe7625a98688ab06ceda5ee688756a1417d2a41..2faed0dd218cf0573a3e60e9c6d32c31f534c162 100644
+--- a/@reactos/dll/win32/oleaut32/recinfo.c
++++ b/@reactos/dll/win32/oleaut32/recinfo.c
+@@ -30,6 +30,9 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(ole);
+ 
++extern const CLSID CLSID_RecordInfo;
++extern const CLSID CLSID_TypeFactory;
++
+ typedef struct {
+     enum VARENUM vt;
+     VARKIND varkind;
+@@ -39,15 +42,21 @@ typedef struct {
+ 
+ typedef struct {
+     IRecordInfo IRecordInfo_iface;
++    IMarshal IMarshal_iface;
+     LONG ref;
+ 
+     GUID guid;
++    GUID lib_guid;
++    ULONG ver_major;
++    ULONG ver_minor;
++    LCID lcid;
+     UINT lib_index;
+     WORD n_vars;
+     ULONG size;
+     BSTR name;
+     fieldstr *fields;
+     ITypeInfo *pTypeInfo;
++    ITypeMarshal *pTypeMarshal;
+ } IRecordInfoImpl;
+ 
+ static inline IRecordInfoImpl *impl_from_IRecordInfo(IRecordInfo *iface)
+@@ -55,6 +64,11 @@ static inline IRecordInfoImpl *impl_from_IRecordInfo(IRecordInfo *iface)
+     return CONTAINING_RECORD(iface, IRecordInfoImpl, IRecordInfo_iface);
+ }
+ 
++static inline IRecordInfoImpl *impl_from_IMarshal(IMarshal *iface)
++{
++    return CONTAINING_RECORD(iface, IRecordInfoImpl, IMarshal_iface);
++}
++
+ static HRESULT copy_to_variant(void *src, VARIANT *pvar, enum VARENUM vt)
+ {
+     TRACE("%p %p %d\n", src, pvar, vt);
+@@ -85,6 +99,8 @@ static HRESULT copy_to_variant(void *src, VARIANT *pvar, enum VARENUM vt)
+         CASE_COPY(UINT);
+         CASE_COPY(INT_PTR);
+         CASE_COPY(UINT_PTR);
++    case VT_VARIANT:
++        return VariantCopy(pvar, (VARIANT *)src);
+     default:
+         FIXME("Not supported type: %d\n", vt);
+         return E_NOTIMPL;
+@@ -102,6 +118,10 @@ static HRESULT copy_from_variant(VARIANT *src, void *dest, enum VARENUM vt)
+ 
+     TRACE("(%p(%d) %p %d)\n", src, V_VT(src), dest, vt);
+ 
++    if (vt == VT_VARIANT)
++        return VariantCopy((VARIANT *)dest, src);
++
++    VariantInit(&var);
+     hres = VariantChangeType(&var, src, 0, vt);
+     if(FAILED(hres))
+         return hres;
+@@ -140,9 +160,33 @@ static HRESULT copy_from_variant(VARIANT *src, void *dest, enum VARENUM vt)
+     return S_OK;
+ }
+ 
++static HRESULT get_type_marshal(IRecordInfoImpl *This, ITypeMarshal **out)
++{
++    ITypeMarshal *tm = This->pTypeMarshal;
++    if (!tm) {
++        ITypeFactory *tf = NULL;
++        HRESULT hr = CoGetClassObject(&CLSID_TypeFactory, CLSCTX_INPROC_SERVER, NULL,
++            &IID_ITypeFactory, (void **)&tf);
++        if (FAILED(hr))
++            return hr;
++        hr = ITypeFactory_CreateFromTypeInfo(tf, This->pTypeInfo, &IID_ITypeMarshal, (IUnknown **)&tm);
++        ITypeFactory_Release(tf);
++        if (FAILED(hr))
++            return hr;
++        if (InterlockedCompareExchangePointer((void **)&This->pTypeMarshal, tm, NULL) != NULL) {
++            ITypeMarshal_Release(tm);
++            tm = This->pTypeMarshal;
++        }
++    }
++    ITypeMarshal_AddRef(tm);
++    *out = tm;
++    return S_OK;
++}
++
+ static HRESULT WINAPI IRecordInfoImpl_QueryInterface(IRecordInfo *iface, REFIID riid,
+                                                 void **ppvObject)
+ {
++    IRecordInfoImpl *This = impl_from_IRecordInfo(iface);
+     TRACE("(%p)->(%s %p)\n", iface, debugstr_guid(riid), ppvObject);
+ 
+     *ppvObject = NULL;
+@@ -153,6 +197,16 @@ static HRESULT WINAPI IRecordInfoImpl_QueryInterface(IRecordInfo *iface, REFIID
+        return S_OK;
+     }
+ 
++    if(IsEqualGUID(&IID_IMarshal, riid)) {
++       *ppvObject = &This->IMarshal_iface;
++       IRecordInfo_AddRef(iface);
++       return S_OK;
++    }
++
++    if(IsEqualGUID(&IID_ITypeMarshal, riid)) {
++       return get_type_marshal(This, (ITypeMarshal **)ppvObject);
++    }
++
+     FIXME("Not supported interface: %s\n", debugstr_guid(riid));
+     return E_NOINTERFACE;
+ }
+@@ -178,6 +232,8 @@ static ULONG WINAPI IRecordInfoImpl_Release(IRecordInfo *iface)
+             SysFreeString(This->fields[i].name);
+         SysFreeString(This->name);
+         free(This->fields);
++        if(This->pTypeMarshal)
++            ITypeMarshal_Release(This->pTypeMarshal);
+         ITypeInfo_Release(This->pTypeInfo);
+         free(This);
+     }
+@@ -241,8 +297,12 @@ static HRESULT WINAPI IRecordInfoImpl_RecordClear(IRecordInfo *iface, PVOID pvEx
+             case VT_UINT_PTR:
+                 *(void**)var = NULL;
+                 break;
++            case VT_VARIANT:
++                VariantClear((VARIANT *)var);
++                break;
+             case VT_SAFEARRAY:
+-                SafeArrayDestroy(var);
++                SafeArrayDestroy(*(SAFEARRAY **)var);
++                *(SAFEARRAY **)var = NULL;
+                 break;
+             case VT_UNKNOWN:
+             case VT_DISPATCH:
+@@ -295,7 +355,7 @@ static HRESULT WINAPI IRecordInfoImpl_RecordCopy(IRecordInfo *iface, void *src_r
+ 
+                 if (src_str)
+                 {
+-                    BSTR str = SysAllocString(*(BSTR*)src);
++                    BSTR str = SysAllocStringByteLen((LPCSTR)src_str, SysStringByteLen(src_str));
+                     if (!str) hr = E_OUTOFMEMORY;
+ 
+                     *(BSTR*)dest = str;
+@@ -304,6 +364,9 @@ static HRESULT WINAPI IRecordInfoImpl_RecordCopy(IRecordInfo *iface, void *src_r
+                     *(BSTR*)dest = NULL;
+                 break;
+             }
++            case VT_VARIANT:
++                hr = VariantCopy((VARIANT *)dest, (VARIANT *)src);
++                break;
+             case VT_UNKNOWN:
+             case VT_DISPATCH:
+             {
+@@ -313,7 +376,7 @@ static HRESULT WINAPI IRecordInfoImpl_RecordCopy(IRecordInfo *iface, void *src_r
+                 break;
+             }
+             case VT_SAFEARRAY:
+-                hr = SafeArrayCopy(src, dest);
++                hr = SafeArrayCopy(*(SAFEARRAY **)src, (SAFEARRAY **)dest);
+                 break;
+             default:
+             {
+@@ -579,6 +642,218 @@ static const IRecordInfoVtbl IRecordInfoImplVtbl = {
+     IRecordInfoImpl_RecordDestroy
+ };
+ 
++/* Match XP SP1 CLSID_RecordInfo 44-byte custom marshal layout. */
++typedef struct {
++    GUID lib_guid;
++    ULONG ver_major;
++    GUID rec_guid;
++    ULONG ver_minor;
++    LCID lcid;
++} recinfo_wire_t;
++
++static HRESULT WINAPI recinfo_marshal_QueryInterface(IMarshal *iface, REFIID riid, void **ppv)
++{
++    IRecordInfoImpl *This = impl_from_IMarshal(iface);
++    return IRecordInfo_QueryInterface(&This->IRecordInfo_iface, riid, ppv);
++}
++
++static ULONG WINAPI recinfo_marshal_AddRef(IMarshal *iface)
++{
++    IRecordInfoImpl *This = impl_from_IMarshal(iface);
++    return IRecordInfo_AddRef(&This->IRecordInfo_iface);
++}
++
++static ULONG WINAPI recinfo_marshal_Release(IMarshal *iface)
++{
++    IRecordInfoImpl *This = impl_from_IMarshal(iface);
++    return IRecordInfo_Release(&This->IRecordInfo_iface);
++}
++
++static HRESULT WINAPI recinfo_marshal_GetUnmarshalClass(IMarshal *iface, REFIID riid, void *pv,
++    DWORD dwDestContext, void *pvDestContext, DWORD mshlflags, CLSID *pCid)
++{
++    (void)iface; (void)riid; (void)pv; (void)dwDestContext; (void)pvDestContext; (void)mshlflags;
++    if (!pCid)
++        return E_POINTER;
++    *pCid = CLSID_RecordInfo;
++    return S_OK;
++}
++
++static HRESULT WINAPI recinfo_marshal_GetMarshalSizeMax(IMarshal *iface, REFIID riid, void *pv,
++    DWORD dwDestContext, void *pvDestContext, DWORD mshlflags, DWORD *pSize)
++{
++    (void)iface; (void)riid; (void)pv; (void)dwDestContext; (void)pvDestContext; (void)mshlflags;
++    if (!pSize)
++        return E_POINTER;
++    *pSize = sizeof(recinfo_wire_t);
++    return S_OK;
++}
++
++static HRESULT WINAPI recinfo_marshal_MarshalInterface(IMarshal *iface, IStream *pStm, REFIID riid,
++    void *pv, DWORD dwDestContext, void *pvDestContext, DWORD mshlflags)
++{
++    IRecordInfoImpl *This = impl_from_IMarshal(iface);
++    recinfo_wire_t wire;
++    (void)riid; (void)pv; (void)dwDestContext; (void)pvDestContext; (void)mshlflags;
++    if (!pStm)
++        return E_INVALIDARG;
++    wire.lib_guid = This->lib_guid;
++    wire.ver_major = This->ver_major;
++    wire.rec_guid = This->guid;
++    wire.ver_minor = This->ver_minor;
++    wire.lcid = This->lcid;
++    return IStream_Write(pStm, &wire, sizeof(wire), NULL);
++}
++
++static HRESULT WINAPI recinfo_marshal_UnmarshalInterface(IMarshal *iface, IStream *pStm, REFIID riid, void **ppv)
++{
++    (void)iface; (void)pStm; (void)riid;
++    if (ppv) *ppv = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI recinfo_marshal_ReleaseMarshalData(IMarshal *iface, IStream *pStm)
++{
++    LARGE_INTEGER move;
++    (void)iface;
++    if (!pStm)
++        return E_INVALIDARG;
++    move.QuadPart = sizeof(recinfo_wire_t);
++    return IStream_Seek(pStm, move, STREAM_SEEK_CUR, NULL);
++}
++
++static HRESULT WINAPI recinfo_marshal_DisconnectObject(IMarshal *iface, DWORD dwReserved)
++{
++    (void)iface; (void)dwReserved;
++    return S_OK;
++}
++
++static const IMarshalVtbl IRecordInfoMarshalVtbl = {
++    recinfo_marshal_QueryInterface,
++    recinfo_marshal_AddRef,
++    recinfo_marshal_Release,
++    recinfo_marshal_GetUnmarshalClass,
++    recinfo_marshal_GetMarshalSizeMax,
++    recinfo_marshal_MarshalInterface,
++    recinfo_marshal_UnmarshalInterface,
++    recinfo_marshal_ReleaseMarshalData,
++    recinfo_marshal_DisconnectObject
++};
++
++static HRESULT WINAPI recinfo_unmarshal_QueryInterface(IMarshal *iface, REFIID riid, void **ppv)
++{
++    if (!ppv)
++        return E_POINTER;
++    if (IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, &IID_IMarshal)) {
++        *ppv = iface;
++        return S_OK;
++    }
++    *ppv = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI recinfo_unmarshal_AddRef(IMarshal *iface) { (void)iface; return 2; }
++static ULONG WINAPI recinfo_unmarshal_Release(IMarshal *iface) { (void)iface; return 1; }
++
++static HRESULT WINAPI recinfo_unmarshal_NotImpl(IMarshal *iface, REFIID riid, void *pv,
++    DWORD dwDestContext, void *pvDestContext, DWORD mshlflags, void *out)
++{
++    (void)iface; (void)riid; (void)pv; (void)dwDestContext; (void)pvDestContext; (void)mshlflags; (void)out;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI recinfo_unmarshal_MarshalNotImpl(IMarshal *iface, IStream *pStm, REFIID riid,
++    void *pv, DWORD dwDestContext, void *pvDestContext, DWORD mshlflags)
++{
++    (void)iface; (void)pStm; (void)riid; (void)pv; (void)dwDestContext; (void)pvDestContext; (void)mshlflags;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI recinfo_unmarshal_UnmarshalInterface(IMarshal *iface, IStream *pStm, REFIID riid, void **ppv)
++{
++    recinfo_wire_t wire;
++    IRecordInfo *recinfo = NULL;
++    ULONG read = 0;
++    HRESULT hr;
++    (void)iface;
++    if (!ppv)
++        return E_POINTER;
++    *ppv = NULL;
++    if (!pStm)
++        return E_INVALIDARG;
++    hr = IStream_Read(pStm, &wire, sizeof(wire), &read);
++    if (FAILED(hr) || read != sizeof(wire))
++        return FAILED(hr) ? hr : STG_E_READFAULT;
++    hr = GetRecordInfoFromGuids(&wire.lib_guid, wire.ver_major, wire.ver_minor,
++        wire.lcid, &wire.rec_guid, &recinfo);
++    if (FAILED(hr))
++        return hr;
++    hr = IRecordInfo_QueryInterface(recinfo, riid, ppv);
++    IRecordInfo_Release(recinfo);
++    return hr;
++}
++
++static const IMarshalVtbl recinfo_unmarshal_vtbl = {
++    recinfo_unmarshal_QueryInterface,
++    recinfo_unmarshal_AddRef,
++    recinfo_unmarshal_Release,
++    (HRESULT (WINAPI *)(IMarshal *, REFIID, void *, DWORD, void *, DWORD, CLSID *))recinfo_unmarshal_NotImpl,
++    (HRESULT (WINAPI *)(IMarshal *, REFIID, void *, DWORD, void *, DWORD, DWORD *))recinfo_unmarshal_NotImpl,
++    recinfo_unmarshal_MarshalNotImpl,
++    recinfo_unmarshal_UnmarshalInterface,
++    recinfo_marshal_ReleaseMarshalData,
++    recinfo_marshal_DisconnectObject
++};
++
++static IMarshal recinfo_unmarshal = { &recinfo_unmarshal_vtbl };
++
++static HRESULT WINAPI recinfo_cf_QueryInterface(IClassFactory *iface, REFIID riid, void **ppv)
++{
++    if (!ppv)
++        return E_POINTER;
++    if (IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, &IID_IClassFactory)) {
++        *ppv = iface;
++        return S_OK;
++    }
++    *ppv = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI recinfo_cf_AddRef(IClassFactory *iface) { (void)iface; return 2; }
++static ULONG WINAPI recinfo_cf_Release(IClassFactory *iface) { (void)iface; return 1; }
++
++static HRESULT WINAPI recinfo_cf_CreateInstance(IClassFactory *iface, IUnknown *outer, REFIID riid, void **ppv)
++{
++    (void)iface;
++    if (!ppv)
++        return E_POINTER;
++    *ppv = NULL;
++    if (outer)
++        return CLASS_E_NOAGGREGATION;
++    return IMarshal_QueryInterface(&recinfo_unmarshal, riid, ppv);
++}
++
++static HRESULT WINAPI recinfo_cf_LockServer(IClassFactory *iface, BOOL lock)
++{
++    (void)iface; (void)lock;
++    return S_OK;
++}
++
++static const IClassFactoryVtbl recinfo_cf_vtbl = {
++    recinfo_cf_QueryInterface,
++    recinfo_cf_AddRef,
++    recinfo_cf_Release,
++    recinfo_cf_CreateInstance,
++    recinfo_cf_LockServer
++};
++
++static IClassFactory recinfo_cf = { &recinfo_cf_vtbl };
++
++void _get_RECORDINFO_CF(LPVOID *ppv)
++{
++    *ppv = &recinfo_cf;
++}
++
+ /******************************************************************************
+  *      GetRecordInfoFromGuids  [OLEAUT32.322]
+  *
+@@ -665,6 +940,7 @@ HRESULT WINAPI GetRecordInfoFromTypeInfo(ITypeInfo* pTI, IRecordInfo** ppRecInfo
+ 
+     ret = calloc(1, sizeof(*ret));
+     ret->IRecordInfo_iface.lpVtbl = &IRecordInfoImplVtbl;
++    ret->IMarshal_iface.lpVtbl = &IRecordInfoMarshalVtbl;
+     ret->ref = 1;
+     ret->pTypeInfo = pTypeInfo;
+     ret->n_vars = typeattr->cVars;
+@@ -673,9 +949,22 @@ HRESULT WINAPI GetRecordInfoFromTypeInfo(ITypeInfo* pTI, IRecordInfo** ppRecInfo
+ 
+     ret->guid = guid;
+ 
+-    /* NOTE: Windows implementation calls ITypeInfo::GetCantainingTypeLib and
+-     *       ITypeLib::GetLibAttr, but we currently don't need this.
+-     */
++    {
++        ITypeLib *tlib = NULL;
++        UINT idx = 0;
++        if (SUCCEEDED(ITypeInfo_GetContainingTypeLib(pTypeInfo, &tlib, &idx)) && tlib) {
++            TLIBATTR *lattr = NULL;
++            ret->lib_index = idx;
++            if (SUCCEEDED(ITypeLib_GetLibAttr(tlib, &lattr)) && lattr) {
++                ret->lib_guid = lattr->guid;
++                ret->ver_major = lattr->wMajorVerNum;
++                ret->ver_minor = lattr->wMinorVerNum;
++                ret->lcid = lattr->lcid;
++                ITypeLib_ReleaseTLibAttr(tlib, lattr);
++            }
++            ITypeLib_Release(tlib);
++        }
++    }
+ 
+     hres = ITypeInfo_GetDocumentation(pTypeInfo, MEMBERID_NIL, &ret->name, NULL, NULL, NULL);
+     if(FAILED(hres)) {
+diff --git a/@reactos/dll/win32/oleaut32/typelib.c b/@reactos/dll/win32/oleaut32/typelib.c
+index a9c463d7486b6189cdc29432ddf6abe2dfc9760a..91db9262566cfc9604410eb9f40a16185248f4ad 100644
+--- a/@reactos/dll/win32/oleaut32/typelib.c
++++ b/@reactos/dll/win32/oleaut32/typelib.c
+@@ -2649,6 +2649,44 @@ static void TLB_fix_typeinfo_ptr_size(ITypeInfoImpl *info)
+     }
+ }
+ 
++static void TLB_layout_record(ITypeInfoImpl *info)
++{
++    ULONG offset = 0;
++    WORD max_align = 1, pack = info->typeattr.cbAlignment ? info->typeattr.cbAlignment : 8;
++    UINT i;
++
++    for (i = 0; i < info->typeattr.cVars; i++) {
++        VARDESC *vd = &info->vardescs[i].vardesc;
++        ULONG fsize = 0;
++        WORD falign = 1;
++        if (vd->varkind != VAR_PERINSTANCE)
++            continue;
++        if (FAILED(TLB_size_instance(info, info->pTypeLib->syskind, &vd->elemdescVar.tdesc, &fsize, &falign)))
++            return;
++        switch (vd->elemdescVar.tdesc.vt) {
++        case VT_R8:
++        case VT_I8:
++        case VT_UI8:
++        case VT_DATE:
++        case VT_CY:
++        case VT_DECIMAL:
++        case VT_VARIANT:
++            falign = 8;
++            break;
++        default:
++            break;
++        }
++        if (falign > pack)
++            falign = pack;
++        if (falign > max_align)
++            max_align = falign;
++        offset = (offset + falign - 1) & ~(ULONG)(falign - 1);
++        vd->oInst = offset;
++        offset += fsize;
++    }
++    info->typeattr.cbSizeInstance = (offset + max_align - 1) & ~(ULONG)(max_align - 1);
++}
++
+ /*
+  * process a typeinfo record
+  */
+@@ -2718,6 +2756,9 @@ static ITypeInfoImpl * MSFT_DoTypeInfo(
+         MSFT_DoVars(pcx, ptiRet, ptiRet->typeattr.cFuncs,
+ 		   ptiRet->typeattr.cVars,
+ 		   tiBase.memoffset, &ptiRet->vardescs);
++    if (ptiRet->typeattr.typekind == TKIND_RECORD && !ptiRet->typeattr.cbSizeInstance &&
++        ptiRet->typeattr.cVars > 0)
++        TLB_layout_record(ptiRet);
+     if(ptiRet->typeattr.cImplTypes >0 ) {
+         switch(ptiRet->typeattr.typekind)
+         {
+diff --git a/@reactos/dll/win32/oleaut32/usrmarshal.c b/@reactos/dll/win32/oleaut32/usrmarshal.c
+index e1b84ad117f99f2d4ef54470ea3c531baa3e9fa9..b2505a36a56b05adb01d1c9dff2e3ab1f3797222 100644
+--- a/@reactos/dll/win32/oleaut32/usrmarshal.c
++++ b/@reactos/dll/win32/oleaut32/usrmarshal.c
+@@ -282,6 +282,266 @@ static unsigned char *zero_align_pointer(unsigned char *Buffer, ULONG align)
+     return aligned;
+ }
+ 
++static void brecord_get_dest_context(ULONG *pFlags, DWORD *dwDestContext, void **pvDestContext)
++{
++    USER_MARSHAL_CB *cb = (USER_MARSHAL_CB *)pFlags;
++    if (cb && cb->pStubMsg)
++    {
++        *dwDestContext = cb->pStubMsg->dwDestContext;
++        *pvDestContext = cb->pStubMsg->pvDestContext;
++    }
++    else
++    {
++        *dwDestContext = LOWORD(*pFlags);
++        *pvDestContext = NULL;
++    }
++}
++
++static ULONG BRECORD_UserSize(ULONG *pFlags, ULONG Start, ULONG cRecords, IRecordInfo *pRecInfo, void *pvData)
++{
++    ITypeMarshal *pTypeMarshal = NULL;
++    ULONG recSize = 0, i;
++    DWORD dwDestContext;
++    void *pvDestContext;
++    HRESULT hr;
++
++    if (!pRecInfo)
++        return Start;
++
++    ALIGN_LENGTH(Start, 3);
++    Start += 4 * sizeof(ULONG);
++    Start = WdtpInterfacePointer_UserSize(pFlags, *pFlags, Start, (IUnknown *)pRecInfo, &IID_IRecordInfo);
++    if (!pvData)
++        return Start;
++
++    ALIGN_LENGTH(Start, 3);
++    Start += sizeof(ULONG);
++
++    hr = IRecordInfo_QueryInterface(pRecInfo, &IID_ITypeMarshal, (void **)&pTypeMarshal);
++    if (FAILED(hr))
++        RpcRaiseException(hr);
++
++    hr = IRecordInfo_GetSize(pRecInfo, &recSize);
++    if (FAILED(hr))
++    {
++        ITypeMarshal_Release(pTypeMarshal);
++        RpcRaiseException(hr);
++    }
++
++    brecord_get_dest_context(pFlags, &dwDestContext, &pvDestContext);
++    for (i = 0; i < cRecords; i++)
++    {
++        ULONG elemSize = 0;
++        hr = ITypeMarshal_Size(pTypeMarshal, (BYTE *)pvData + i * recSize,
++            dwDestContext, pvDestContext, &elemSize);
++        if (FAILED(hr))
++        {
++            ITypeMarshal_Release(pTypeMarshal);
++            RpcRaiseException(hr);
++        }
++        Start += elemSize;
++    }
++    ITypeMarshal_Release(pTypeMarshal);
++    return Start;
++}
++
++static unsigned char *BRECORD_UserMarshal(ULONG *pFlags, unsigned char *Buffer, ULONG cRecords,
++    IRecordInfo *pRecInfo, void *pvData)
++{
++    DWORD *hdr, *pMaxCount;
++    unsigned char *Pos, *dataStart;
++    ITypeMarshal *pTypeMarshal = NULL;
++    ULONG recSize = 0, i, clSize = 0;
++    DWORD dwDestContext;
++    void *pvDestContext;
++    HRESULT hr;
++
++    if (!pRecInfo)
++        return Buffer;
++
++    Buffer = zero_align_pointer(Buffer, 3);
++    hdr = (DWORD *)Buffer;
++    Pos = WdtpInterfacePointer_UserMarshal(pFlags, *pFlags, Buffer + 4 * sizeof(DWORD),
++        (IUnknown *)pRecInfo, &IID_IRecordInfo);
++
++    if (!pvData)
++    {
++        hdr[0] = 0;
++        hdr[1] = 0;
++        hdr[2] = 0x72657355;
++        hdr[3] = 0;
++        return Pos;
++    }
++
++    Pos = zero_align_pointer(Pos, 3);
++    pMaxCount = (DWORD *)Pos;
++    Pos += sizeof(DWORD);
++    dataStart = Pos;
++
++    hr = IRecordInfo_QueryInterface(pRecInfo, &IID_ITypeMarshal, (void **)&pTypeMarshal);
++    if (FAILED(hr))
++        RpcRaiseException(hr);
++
++    hr = IRecordInfo_GetSize(pRecInfo, &recSize);
++    if (FAILED(hr))
++    {
++        ITypeMarshal_Release(pTypeMarshal);
++        RpcRaiseException(hr);
++    }
++
++    brecord_get_dest_context(pFlags, &dwDestContext, &pvDestContext);
++    for (i = 0; i < cRecords; i++)
++    {
++        ULONG written = 0;
++        hr = ITypeMarshal_Marshal(pTypeMarshal, (BYTE *)pvData + i * recSize,
++            dwDestContext, pvDestContext, 0xffffffff, Pos, &written);
++        if (FAILED(hr))
++        {
++            ITypeMarshal_Release(pTypeMarshal);
++            RpcRaiseException(hr);
++        }
++        Pos += written;
++    }
++    ITypeMarshal_Release(pTypeMarshal);
++
++    clSize = (ULONG)(Pos - dataStart);
++    *pMaxCount = clSize;
++    hdr[0] = 1;
++    hdr[1] = clSize;
++    hdr[2] = 0x72657355;
++    hdr[3] = (DWORD)(ULONG_PTR)pvData | 1;
++    return Pos;
++}
++
++static unsigned char *BRECORD_UserUnmarshal(ULONG *pFlags, unsigned char *Buffer, ULONG cRecords,
++    IRecordInfo **ppRecInfo, void **ppvData)
++{
++    DWORD *hdr, fFlags, clSize;
++    unsigned char *Pos;
++    IRecordInfo *pRecInfo = NULL;
++    void *pvData = NULL;
++    HRESULT hr;
++
++    ALIGN_POINTER(Buffer, 3);
++    hdr = (DWORD *)Buffer;
++    fFlags = hdr[0];
++    clSize = hdr[1];
++    if ((fFlags > 1) || (!fFlags && clSize != 0) || hdr[2] != 0x72657355)
++        RpcRaiseException(RPC_X_BAD_STUB_DATA);
++
++    Pos = WdtpInterfacePointer_UserUnmarshal(pFlags, Buffer + 4 * sizeof(DWORD),
++        (IUnknown **)&pRecInfo, &IID_IRecordInfo);
++
++    if (fFlags)
++    {
++        ITypeMarshal *pTypeMarshal = NULL;
++        ULONG recSize = 0, i;
++
++        ALIGN_POINTER(Pos, 3);
++        Pos += sizeof(DWORD);
++
++        if (*ppRecInfo)
++        {
++            GUID old_guid, new_guid;
++            IRecordInfo_GetGuid(*ppRecInfo, &old_guid);
++            IRecordInfo_GetGuid(pRecInfo, &new_guid);
++            if (!IsEqualGUID(&old_guid, &new_guid))
++            {
++                IRecordInfo_Release(pRecInfo);
++                RpcRaiseException(DISP_E_BADCALLEE);
++            }
++            IRecordInfo_Release(*ppRecInfo);
++        }
++
++        hr = IRecordInfo_GetSize(pRecInfo, &recSize);
++        if (FAILED(hr))
++        {
++            IRecordInfo_Release(pRecInfo);
++            RpcRaiseException(hr);
++        }
++
++        pvData = *ppvData;
++        if (!pvData)
++        {
++            pvData = CoTaskMemAlloc(recSize * cRecords);
++            if (!pvData)
++            {
++                IRecordInfo_Release(pRecInfo);
++                RpcRaiseException(E_OUTOFMEMORY);
++            }
++            memset(pvData, 0, recSize * cRecords);
++        }
++
++        hr = IRecordInfo_QueryInterface(pRecInfo, &IID_ITypeMarshal, (void **)&pTypeMarshal);
++        if (FAILED(hr))
++        {
++            if (!*ppvData) CoTaskMemFree(pvData);
++            IRecordInfo_Release(pRecInfo);
++            RpcRaiseException(hr);
++        }
++
++        for (i = 0; i < cRecords; i++)
++        {
++            BYTE *elem = (BYTE *)pvData + i * recSize;
++            ULONG read = 0;
++            IRecordInfo_RecordClear(pRecInfo, elem);
++            hr = ITypeMarshal_Unmarshal(pTypeMarshal, elem, *pFlags, 0xffffffff, Pos, &read);
++            if (FAILED(hr))
++            {
++                ITypeMarshal_Release(pTypeMarshal);
++                if (!*ppvData) CoTaskMemFree(pvData);
++                IRecordInfo_Release(pRecInfo);
++                RpcRaiseException(hr);
++            }
++            Pos += read;
++        }
++        ITypeMarshal_Release(pTypeMarshal);
++    }
++    else
++    {
++        if (*ppRecInfo)
++        {
++            if (*ppvData)
++            {
++                ULONG recSize = 0, i;
++                if (SUCCEEDED(IRecordInfo_GetSize(*ppRecInfo, &recSize)))
++                {
++                    for (i = 0; i < cRecords; i++)
++                        IRecordInfo_RecordClear(*ppRecInfo, (BYTE *)(*ppvData) + i * recSize);
++                }
++                CoTaskMemFree(*ppvData);
++            }
++            IRecordInfo_Release(*ppRecInfo);
++        }
++        pvData = NULL;
++    }
++
++    *ppRecInfo = pRecInfo;
++    *ppvData = pvData;
++    return Pos;
++}
++
++static void BRECORD_UserFree(ULONG *pFlags, ULONG cRecords, IRecordInfo *pRecInfo, void *pvData)
++{
++    (void)pFlags;
++    if (!pRecInfo)
++        return;
++    if (pvData)
++    {
++        ULONG recSize = 0, i;
++        ITypeMarshal *pTypeMarshal = NULL;
++        if (SUCCEEDED(IRecordInfo_GetSize(pRecInfo, &recSize)) &&
++            SUCCEEDED(IRecordInfo_QueryInterface(pRecInfo, &IID_ITypeMarshal, (void **)&pTypeMarshal)))
++        {
++            for (i = 0; i < cRecords; i++)
++                ITypeMarshal_Free(pTypeMarshal, (BYTE *)pvData + i * recSize);
++            ITypeMarshal_Release(pTypeMarshal);
++        }
++        CoTaskMemFree(pvData);
++    }
++    IRecordInfo_Release(pRecInfo);
++}
++
+ ULONG WINAPI VARIANT_UserSize(ULONG *pFlags, ULONG Start, VARIANT *pvar)
+ {
+     VARTYPE vt, base;
+@@ -300,17 +560,28 @@ ULONG WINAPI VARIANT_UserSize(ULONG *pFlags, ULONG Start, VARIANT *pvar)
+ 
+     if (vt & VT_BYREF)
+     {
+-        if (!V_BYREF(pvar))
+-            RpcRaiseException(RPC_X_NULL_REF_POINTER);
+-        Start += sizeof(ULONG);
+-        data = V_BYREF(pvar);
+-        base = vt & ~VT_BYREF;
++        if ((vt & ~VT_BYREF) == VT_RECORD)
++        {
++            if (!V_RECORDINFO(pvar))
++                RpcRaiseException(RPC_X_NULL_REF_POINTER);
++            Start += sizeof(ULONG);
++            data = pvar;
++            base = VT_RECORD;
++        }
++        else
++        {
++            if (!V_BYREF(pvar))
++                RpcRaiseException(RPC_X_NULL_REF_POINTER);
++            Start += sizeof(ULONG);
++            data = V_BYREF(pvar);
++            base = vt & ~VT_BYREF;
++        }
+     }
+     else
+     {
+         if (vt == VT_VARIANT)
+             RpcRaiseException(E_INVALIDARG);
+-        data = (vt == VT_DECIMAL) ? (void *)pvar : (void *)&V_UI8(pvar);
++        data = (vt == VT_DECIMAL || vt == VT_RECORD) ? (void *)pvar : (void *)&V_UI8(pvar);
+         base = vt;
+     }
+ 
+@@ -377,7 +648,10 @@ ULONG WINAPI VARIANT_UserSize(ULONG *pFlags, ULONG Start, VARIANT *pvar)
+         Start = VARIANT_UserSize(pFlags, Start, (VARIANT *)data);
+         break;
+     case VT_RECORD:
+-        FIXME("wire-size record\n");
++        if (!(vt & VT_BYREF))
++            Start += sizeof(ULONG);
++        if (V_RECORDINFO(pvar))
++            Start = BRECORD_UserSize(pFlags, Start, 1, V_RECORDINFO(pvar), V_RECORD(pvar));
+         break;
+     default:
+         RpcRaiseException(DISP_E_BADVARTYPE);
+@@ -416,19 +690,29 @@ unsigned char * WINAPI VARIANT_UserMarshal(ULONG *pFlags, unsigned char *Buffer,
+     Pos = (unsigned char *)(header + 1);
+     if (vt & VT_BYREF)
+     {
+-        if (!V_BYREF(pvar))
+-            RpcRaiseException(RPC_X_NULL_REF_POINTER);
+-        ref_size = (DWORD *)Pos;
+-        *ref_size = 4;
+-        Pos += sizeof(DWORD);
+-        data = V_BYREF(pvar);
+-        base = vt & ~VT_BYREF;
++        if ((vt & ~VT_BYREF) == VT_RECORD)
++        {
++            if (!V_RECORDINFO(pvar))
++                RpcRaiseException(RPC_X_NULL_REF_POINTER);
++            data = pvar;
++            base = VT_RECORD;
++        }
++        else
++        {
++            if (!V_BYREF(pvar))
++                RpcRaiseException(RPC_X_NULL_REF_POINTER);
++            ref_size = (DWORD *)Pos;
++            *ref_size = 4;
++            Pos += sizeof(DWORD);
++            data = V_BYREF(pvar);
++            base = vt & ~VT_BYREF;
++        }
+     }
+     else
+     {
+         if (vt == VT_VARIANT)
+             RpcRaiseException(E_INVALIDARG);
+-        data = (vt == VT_DECIMAL) ? (void *)pvar : (void *)&V_UI8(pvar);
++        data = (vt == VT_DECIMAL || vt == VT_RECORD) ? (void *)pvar : (void *)&V_UI8(pvar);
+         base = vt;
+     }
+ 
+@@ -520,7 +804,17 @@ unsigned char * WINAPI VARIANT_UserMarshal(ULONG *pFlags, unsigned char *Buffer,
+         if (ref_size) *ref_size = sizeof(VARIANT);
+         break;
+     case VT_RECORD:
+-        FIXME("handle BRECORD\n");
++        if (V_RECORDINFO(pvar))
++        {
++            *(DWORD *)Pos = (DWORD)(ULONG_PTR)V_RECORDINFO(pvar) | 1;
++            Pos = BRECORD_UserMarshal(pFlags, Pos + sizeof(DWORD), 1,
++                V_RECORDINFO(pvar), V_RECORD(pvar));
++        }
++        else
++        {
++            *(DWORD *)Pos = 0;
++            Pos += sizeof(DWORD);
++        }
+         break;
+     default:
+         RpcRaiseException(DISP_E_BADVARTYPE);
+@@ -551,63 +845,84 @@ unsigned char * WINAPI VARIANT_UserUnmarshal(ULONG *pFlags, unsigned char *Buffe
+ 
+     if (vt & VT_BYREF)
+     {
+-        ULONG mem_size;
+-        Pos += sizeof(DWORD);
+-        switch (base)
++        if (base == VT_RECORD)
+         {
+-        case VT_I1:
+-        case VT_UI1:
+-            mem_size = 1;
+-            break;
+-        case VT_I2:
+-        case VT_UI2:
+-        case VT_BOOL:
+-            mem_size = 2;
+-            break;
+-        case VT_I4:
+-        case VT_UI4:
+-        case VT_R4:
+-        case VT_ERROR:
+-        case VT_INT:
+-        case VT_UINT:
+-        case VT_INT_PTR:
+-        case VT_UINT_PTR:
+-        case VT_BSTR:
+-        case VT_UNKNOWN:
+-        case VT_DISPATCH:
+-        case VT_ARRAY:
+-            mem_size = sizeof(void *);
+-            break;
+-        case VT_I8:
+-        case VT_UI8:
+-        case VT_R8:
+-        case VT_DATE:
+-        case VT_CY:
+-            mem_size = 8;
+-            break;
+-        case VT_VARIANT:
+-        case VT_DECIMAL:
+-            mem_size = sizeof(VARIANT);
+-            break;
+-        default:
+-            RpcRaiseException(DISP_E_BADVARTYPE);
+-            mem_size = 0;
++            if (V_VT(pvar) != vt)
++            {
++                if (!(V_VT(pvar) & VT_BYREF))
++                    VariantClear(pvar);
++                memset(pvar, 0, sizeof(*pvar));
++            }
++            else if (!V_RECORDINFO(pvar) || !V_RECORD(pvar))
++            {
++                RpcRaiseException(RPC_X_NULL_REF_POINTER);
++            }
++            V_VT(pvar) = vt;
++            pvar->wReserved1 = header->wReserved1;
++            pvar->wReserved2 = header->wReserved2;
++            pvar->wReserved3 = header->wReserved3;
++            data = pvar;
+         }
++        else
++        {
++            ULONG mem_size;
++            Pos += sizeof(DWORD);
++            switch (base)
++            {
++            case VT_I1:
++            case VT_UI1:
++                mem_size = 1;
++                break;
++            case VT_I2:
++            case VT_UI2:
++            case VT_BOOL:
++                mem_size = 2;
++                break;
++            case VT_I4:
++            case VT_UI4:
++            case VT_R4:
++            case VT_ERROR:
++            case VT_INT:
++            case VT_UINT:
++            case VT_INT_PTR:
++            case VT_UINT_PTR:
++            case VT_BSTR:
++            case VT_UNKNOWN:
++            case VT_DISPATCH:
++            case VT_ARRAY:
++                mem_size = sizeof(void *);
++                break;
++            case VT_I8:
++            case VT_UI8:
++            case VT_R8:
++            case VT_DATE:
++            case VT_CY:
++                mem_size = 8;
++                break;
++            case VT_VARIANT:
++            case VT_DECIMAL:
++                mem_size = sizeof(VARIANT);
++                break;
++            default:
++                RpcRaiseException(DISP_E_BADVARTYPE);
++                mem_size = 0;
++            }
+ 
+-        if (V_VT(pvar) != vt || !V_BYREF(pvar))
+-        {
+-            if (!(V_VT(pvar) & VT_BYREF))
+-                VariantClear(pvar);
+-            V_BYREF(pvar) = CoTaskMemAlloc(mem_size);
+-            if (!V_BYREF(pvar))
+-                RpcRaiseException(E_OUTOFMEMORY);
+-            memset(V_BYREF(pvar), 0, mem_size);
++            if (V_VT(pvar) != vt || !V_BYREF(pvar))
++            {
++                if (!(V_VT(pvar) & VT_BYREF))
++                    VariantClear(pvar);
++                V_BYREF(pvar) = CoTaskMemAlloc(mem_size);
++                if (!V_BYREF(pvar))
++                    RpcRaiseException(E_OUTOFMEMORY);
++                memset(V_BYREF(pvar), 0, mem_size);
++            }
++            V_VT(pvar) = vt;
++            pvar->wReserved1 = header->wReserved1;
++            pvar->wReserved2 = header->wReserved2;
++            pvar->wReserved3 = header->wReserved3;
++            data = V_BYREF(pvar);
+         }
+-        V_VT(pvar) = vt;
+-        pvar->wReserved1 = header->wReserved1;
+-        pvar->wReserved2 = header->wReserved2;
+-        pvar->wReserved3 = header->wReserved3;
+-        data = V_BYREF(pvar);
+     }
+     else
+     {
+@@ -702,7 +1017,10 @@ unsigned char * WINAPI VARIANT_UserUnmarshal(ULONG *pFlags, unsigned char *Buffe
+         Pos = VARIANT_UserUnmarshal(pFlags, Pos, (VARIANT *)data);
+         break;
+     case VT_RECORD:
+-        FIXME("handle BRECORD\n");
++        ptr = *(DWORD *)Pos;
++        Pos += sizeof(DWORD);
++        if (ptr)
++            Pos = BRECORD_UserUnmarshal(pFlags, Pos, 1, &V_RECORDINFO(pvar), &V_RECORD(pvar));
+         break;
+     default:
+         RpcRaiseException(DISP_E_BADVARTYPE);
+@@ -722,6 +1040,15 @@ void WINAPI VARIANT_UserFree(ULONG *pFlags, VARIANT *pvar)
+   TRACE("%#lx, %p.\n", *pFlags, pvar);
+   TRACE("vt=%04x\n", V_VT(pvar));
+ 
++  if ((vt & ~VT_BYREF) == VT_RECORD)
++  {
++    BRECORD_UserFree(pFlags, 1, V_RECORDINFO(pvar), V_RECORD(pvar));
++    V_RECORDINFO(pvar) = NULL;
++    V_RECORD(pvar) = NULL;
++    V_VT(pvar) = VT_EMPTY;
++    return;
++  }
++
+   if (vt & VT_BYREF) ref = V_BYREF(pvar);
+ 
+   VariantClear(pvar);
+@@ -954,9 +1281,10 @@ ULONG WINAPI LPSAFEARRAY_Size(ULONG *pFlags, ULONG StartingSize, LPSAFEARRAY *pp
+                 if (FAILED(hr))
+                     RpcRaiseException(hr);
+ 
++                size += sizeof(ULONG);
+                 if (pRecInfo)
+                 {
+-                    FIXME("size record info %p\n", pRecInfo);
++                    size = BRECORD_UserSize(pFlags, size, ulCellCount, pRecInfo, psa->pvData);
+                     IRecordInfo_Release(pRecInfo);
+                 }
+                 break;
+@@ -1022,7 +1350,7 @@ unsigned char * WINAPI LPSAFEARRAY_Marshal(ULONG *pFlags, unsigned char *Buffer,
+         *(ULONG *)Buffer = sftype;
+         Buffer += sizeof(ULONG);
+ 
+-        *(ULONG *)Buffer = ulCellCount;
++        *(ULONG *)Buffer = (sftype == SF_RECORD) ? 1 : ulCellCount;
+         Buffer += sizeof(ULONG);
+         *(ULONG *)Buffer = psa->pvData ? 0x2 : 0x0;
+         Buffer += sizeof(ULONG);
+@@ -1040,7 +1368,7 @@ unsigned char * WINAPI LPSAFEARRAY_Marshal(ULONG *pFlags, unsigned char *Buffer,
+             memcpy(bound++, &psa->rgsabound[psa->cDims - i - 1], sizeof(psa->rgsabound[0]));
+         Buffer += sizeof(psa->rgsabound[0]) * psa->cDims;
+ 
+-        *(ULONG *)Buffer = ulCellCount;
++        *(ULONG *)Buffer = (sftype == SF_RECORD) ? 1 : ulCellCount;
+         Buffer += sizeof(ULONG);
+ 
+         if (psa->pvData)
+@@ -1111,9 +1439,11 @@ unsigned char * WINAPI LPSAFEARRAY_Marshal(ULONG *pFlags, unsigned char *Buffer,
+                     if (FAILED(hr))
+                         RpcRaiseException(hr);
+ 
++                    *(ULONG *)Buffer = 0x72657355;
++                    Buffer += sizeof(ULONG);
+                     if (pRecInfo)
+                     {
+-                        FIXME("write record info %p\n", pRecInfo);
++                        Buffer = BRECORD_UserMarshal(pFlags, Buffer, ulCellCount, pRecInfo, psa->pvData);
+                         IRecordInfo_Release(pRecInfo);
+                     }
+                     break;
+@@ -1234,20 +1564,31 @@ unsigned char * WINAPI LPSAFEARRAY_Unmarshal(ULONG *pFlags, unsigned char *Buffe
+     }
+     else
+     {
+-        create_vt = vt ? vt : vartype_from_sftype(sftype, wiresa->fFeatures);
+-        if (create_vt)
++        if (sftype == SF_RECORD)
+         {
+-            *ppsa = SafeArrayCreateEx(create_vt, wiresa->cDims, wiresab,
+-                sftype == SF_HAVEIID ? (LPVOID)&guid : NULL);
+-            if (!*ppsa)
+-                RpcRaiseException(E_OUTOFMEMORY);
++            hr = SafeArrayAllocDescriptorEx(VT_RECORD, wiresa->cDims, ppsa);
++            if (FAILED(hr))
++                RpcRaiseException(hr);
++            for (i = 0; i < wiresa->cDims; i++)
++                (*ppsa)->rgsabound[i] = wiresab[wiresa->cDims - i - 1];
+         }
+         else
+         {
+-            if (FAILED(SafeArrayAllocDescriptor(wiresa->cDims, ppsa)))
+-                RpcRaiseException(E_OUTOFMEMORY);
+-            for (i = 0; i < wiresa->cDims; i++)
+-                (*ppsa)->rgsabound[i] = wiresab[wiresa->cDims - i - 1];
++            create_vt = vt ? vt : vartype_from_sftype(sftype, wiresa->fFeatures);
++            if (create_vt)
++            {
++                *ppsa = SafeArrayCreateEx(create_vt, wiresa->cDims, wiresab,
++                    sftype == SF_HAVEIID ? (LPVOID)&guid : NULL);
++                if (!*ppsa)
++                    RpcRaiseException(E_OUTOFMEMORY);
++            }
++            else
++            {
++                if (FAILED(SafeArrayAllocDescriptor(wiresa->cDims, ppsa)))
++                    RpcRaiseException(E_OUTOFMEMORY);
++                for (i = 0; i < wiresa->cDims; i++)
++                    (*ppsa)->rgsabound[i] = wiresab[wiresa->cDims - i - 1];
++            }
+         }
+     }
+ 
+@@ -1274,7 +1615,8 @@ unsigned char * WINAPI LPSAFEARRAY_Unmarshal(ULONG *pFlags, unsigned char *Buffe
+             RpcRaiseException(hr);
+     }
+ 
+-    if ((*(ULONG *)Buffer != cell_count) || (SAFEARRAY_GetCellCount(*ppsa) != cell_count))
++    if ((*(ULONG *)Buffer != cell_count) ||
++        (sftype != SF_RECORD && SAFEARRAY_GetCellCount(*ppsa) != cell_count))
+         RpcRaiseException(RPC_S_INVALID_BOUND);
+     Buffer += sizeof(ULONG);
+ 
+@@ -1341,7 +1683,20 @@ unsigned char * WINAPI LPSAFEARRAY_Unmarshal(ULONG *pFlags, unsigned char *Buffe
+             }
+             case SF_RECORD:
+             {
+-                FIXME("set record info\n");
++                IRecordInfo *pRecInfo = NULL;
++                ULONG total_records = SAFEARRAY_GetCellCount(*ppsa);
++
++                Buffer += cell_count * sizeof(ULONG);
++                SafeArrayGetRecordInfo(*ppsa, &pRecInfo);
++                Buffer = BRECORD_UserUnmarshal(pFlags, Buffer, total_records,
++                    &pRecInfo, &(*ppsa)->pvData);
++                if (pRecInfo)
++                {
++                    hr = SafeArraySetRecordInfo(*ppsa, pRecInfo);
++                    IRecordInfo_Release(pRecInfo);
++                    if (FAILED(hr))
++                        RpcRaiseException(hr);
++                }
+                 break;
+             }
+ 

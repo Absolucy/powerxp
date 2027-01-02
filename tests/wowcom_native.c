@@ -5,18 +5,25 @@
 #include <nturtl.h>
 #include <windows.h>
 #include <objbase.h>
+#include <oleauto.h>
 #include "wowcom_shared.h"
 
 void Log(LPCWSTR message, DWORD value);
 
 static const CLSID ppc_class = WOWCOM_PPC_CLSID;
+static const CLSID ppc_disp_class = WOWCOM_PPC_DISP_CLSID;
+static const CLSID ppc_dual_class = WOWCOM_PPC_DUAL_CLSID;
 static const CLSID x86_class = WOWCOM_X86_CLSID;
+static const CLSID x86_disp_class = WOWCOM_X86_DISP_CLSID;
+static const CLSID x86_dual_class = WOWCOM_X86_DUAL_CLSID;
 static const IID unknown_id = { 0, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
 static const IID factory_id = { 1, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
 static LONG ppc_creates;
 static LONG ppc_factory_refs = 1;
 
 #include "wowcom_stream.inc"
+#include "wowcom_dispatch.inc"
+#include "wowcom_dual.inc"
 
 static ULONG WINAPI AddRef(IClassFactory *self)
 {
@@ -52,6 +59,27 @@ static HRESULT WINAPI Create(IClassFactory *self, IUnknown *outer, REFIID iid, v
 	return Query(self, iid, result);
 }
 
+static HRESULT WINAPI CreateDispatch(IClassFactory *self, IUnknown *outer, REFIID iid, void **result)
+{
+	if (outer)
+		return CLASS_E_NOAGGREGATION;
+	InterlockedIncrement(&ppc_creates);
+	if (WowGuidEqual(iid, &unknown_id) || WowGuidEqual(iid, &wow_dispatch_id))
+		return WowDispatchCreate(iid, result);
+	return Query(self, iid, result);
+}
+
+static HRESULT WINAPI CreateDual(IClassFactory *self, IUnknown *outer, REFIID iid, void **result)
+{
+	if (outer)
+		return CLASS_E_NOAGGREGATION;
+	InterlockedIncrement(&ppc_creates);
+	if (WowGuidEqual(iid, &unknown_id) || WowGuidEqual(iid, &wow_dispatch_id) ||
+		WowGuidEqual(iid, &wow_dual_id))
+		return WowDualCreate(iid, result);
+	return Query(self, iid, result);
+}
+
 static HRESULT WINAPI Lock(IClassFactory *self, BOOL lock)
 {
 	(void)self;
@@ -60,7 +88,11 @@ static HRESULT WINAPI Lock(IClassFactory *self, BOOL lock)
 }
 
 static IClassFactoryVtbl factory_vtable = { Query, AddRef, Release, Create, Lock };
+static IClassFactoryVtbl disp_factory_vtable = { Query, AddRef, Release, CreateDispatch, Lock };
+static IClassFactoryVtbl dual_factory_vtable = { Query, AddRef, Release, CreateDual, Lock };
 static IClassFactory ppc_factory = { &factory_vtable };
+static IClassFactory ppc_disp_factory = { &disp_factory_vtable };
+static IClassFactory ppc_dual_factory = { &dual_factory_vtable };
 
 static BOOL TestX86Client(void)
 {
@@ -69,7 +101,7 @@ static BOOL TestX86Client(void)
 	STARTUPINFOW startup = { sizeof(startup) };
 	PROCESS_INFORMATION process;
 	DWORD code = 1;
-	DWORD cookie;
+	DWORD cookie = 0, disp_cookie = 0, dual_cookie = 0;
 	HRESULT hr;
 	BOOL ok = FALSE;
 
@@ -79,6 +111,18 @@ static BOOL TestX86Client(void)
 	if (FAILED(hr)) {
 		Log(L"WOWPPC PPC factory registration failed", hr);
 		return FALSE;
+	}
+	hr = CoRegisterClassObject(&ppc_disp_class, (IUnknown *)&ppc_disp_factory,
+		CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, &disp_cookie);
+	if (FAILED(hr)) {
+		Log(L"WOWPPC PPC dispatch factory registration failed", hr);
+		goto done;
+	}
+	hr = CoRegisterClassObject(&ppc_dual_class, (IUnknown *)&ppc_dual_factory,
+		CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, &dual_cookie);
+	if (FAILED(hr)) {
+		Log(L"WOWPPC PPC dual factory registration failed", hr);
+		goto done;
 	}
 	if (!CreateProcessW(path, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process)) {
 		Log(L"WOWPPC x86 COM client launch failed", GetLastError());
@@ -91,15 +135,31 @@ static BOOL TestX86Client(void)
 	} else if (!GetExitCodeProcess(process.hProcess, &code) || code != 0) {
 		Log(L"WOWPPC x86 COM client failed", code);
 		Log(L"WOWPPC PPC factory calls before failure", ppc_creates);
-	} else if (InterlockedCompareExchange(&ppc_creates, 0, 0) != 3) {
+	} else if (InterlockedCompareExchange(&ppc_creates, 0, 0) != 5) {
 		Log(L"WOWPPC PPC factory call count", ppc_creates);
 	} else {
 		Log(L"WOWPPC x86-to-PPC stream OK", ppc_creates);
+		Log(L"WOWPPC x86-to-PPC dispatch OK", ppc_creates);
+		Log(L"WOWPPC x86-to-PPC dual+record OK", ppc_creates);
 		Log(L"WOWPPC x86-to-PPC COM OK", process.dwProcessId);
 		ok = TRUE;
 	}
 	CloseHandle(process.hProcess);
 done:
+	if (dual_cookie) {
+		hr = CoRevokeClassObject(dual_cookie);
+		if (FAILED(hr)) {
+			Log(L"WOWPPC PPC dual factory revoke failed", hr);
+			ok = FALSE;
+		}
+	}
+	if (disp_cookie) {
+		hr = CoRevokeClassObject(disp_cookie);
+		if (FAILED(hr)) {
+			Log(L"WOWPPC PPC dispatch factory revoke failed", hr);
+			ok = FALSE;
+		}
+	}
 	hr = CoRevokeClassObject(cookie);
 	if (FAILED(hr)) {
 		Log(L"WOWPPC PPC factory revoke failed", hr);
@@ -140,6 +200,20 @@ static BOOL CallX86Factory(void)
 		return FALSE;
 	}
 	Log(L"WOWPPC PPC-to-x86 stream OK", 1);
+	hr = WowDispatchRoundtrip(&x86_disp_class);
+	if (FAILED(hr)) {
+		Log(L"WOWPPC PPC IDispatch roundtrip failed", hr);
+		Log(L"WOWPPC PPC IDispatch failed stage", wow_dispatch_stage);
+		return FALSE;
+	}
+	Log(L"WOWPPC PPC-to-x86 dispatch OK", 1);
+	hr = WowDualRoundtrip(&x86_dual_class);
+	if (FAILED(hr)) {
+		Log(L"WOWPPC PPC dual+record roundtrip failed", hr);
+		Log(L"WOWPPC PPC dual+record failed stage", wow_dual_stage);
+		return FALSE;
+	}
+	Log(L"WOWPPC PPC-to-x86 dual+record OK", 1);
 	return TRUE;
 }
 
@@ -171,7 +245,7 @@ static BOOL TestX86Server(void)
 	if (!state)
 		goto done;
 	ZeroMemory(state, sizeof(*state));
-	state->expected_creates = 3;
+	state->expected_creates = 5;
 	error = RegCreateKeyExW(HKEY_CLASSES_ROOT, key_path, 0, NULL, REG_OPTION_VOLATILE,
 		KEY_ALL_ACCESS, NULL, &cls, &disposition);
 	if (error || disposition != REG_CREATED_NEW_KEY)
@@ -221,16 +295,92 @@ done:
 	return ok;
 }
 
+static double WINAPI DispCallTargetR8(LONG a, float b, double c, LONGLONG d,
+	VARIANT v, DECIMAL dec, LONG extra1, LONG extra2)
+{
+	if (a != -7 || b != 2.5f || d != 0x100000002LL ||
+		V_VT(&v) != VT_I4 || V_I4(&v) != 33 ||
+		!WowCheckDecimal(&dec, 2, DECIMAL_NEG, 1, 555ULL) ||
+		extra1 != 100 || extra2 != 200)
+		return -1.0;
+	return c + (double)b + (double)extra1 + (double)extra2;
+}
+
+static VARIANT WINAPI DispCallTargetVariant(LONG a, double b)
+{
+	VARIANT out;
+	VariantInit(&out);
+	V_VT(&out) = VT_R8;
+	V_R8(&out) = (double)a + b;
+	return out;
+}
+
+static BOOL TestDispCallFunc(void)
+{
+	VARIANT args[8], res;
+	VARIANTARG *ptrs[8];
+	VARTYPE types[8] = {
+		VT_I4, VT_R4, VT_R8, VT_I8, VT_VARIANT, VT_DECIMAL, VT_I4, VT_I4
+	};
+	HRESULT hr;
+	UINT i;
+
+	for (i = 0; i < 8; ++i) {
+		VariantInit(&args[i]);
+		ptrs[i] = &args[i];
+	}
+	V_VT(&args[0]) = VT_I4; V_I4(&args[0]) = -7;
+	V_VT(&args[1]) = VT_R4; V_R4(&args[1]) = 2.5f;
+	V_VT(&args[2]) = VT_R8; V_R8(&args[2]) = 1.25;
+	V_VT(&args[3]) = VT_I8; V_I8(&args[3]) = 0x100000002LL;
+	V_VT(&args[4]) = VT_I4; V_I4(&args[4]) = 33;
+	WowSetDecimal(&args[5], 2, DECIMAL_NEG, 1, 555ULL);
+	V_VT(&args[6]) = VT_I4; V_I4(&args[6]) = 100;
+	V_VT(&args[7]) = VT_I4; V_I4(&args[7]) = 200;
+
+	VariantInit(&res);
+	hr = DispCallFunc(NULL, (ULONG_PTR)DispCallTargetR8, CC_STDCALL, VT_R8,
+		8, types, ptrs, &res);
+	if (FAILED(hr) || V_VT(&res) != VT_R8 || V_R8(&res) != 303.75) {
+		Log(L"WOWPPC DispCallFunc R8 failed", FAILED(hr) ? (DWORD)hr : V_VT(&res));
+		return FALSE;
+	}
+
+	types[0] = VT_I4;
+	types[1] = VT_R8;
+	V_VT(&args[0]) = VT_I4; V_I4(&args[0]) = 10;
+	V_VT(&args[1]) = VT_R8; V_R8(&args[1]) = 4.5;
+	VariantInit(&res);
+	hr = DispCallFunc(NULL, (ULONG_PTR)DispCallTargetVariant, CC_STDCALL, VT_VARIANT,
+		2, types, ptrs, &res);
+	if (FAILED(hr) || V_VT(&res) != VT_R8 || V_R8(&res) != 14.5) {
+		Log(L"WOWPPC DispCallFunc VARIANT failed", FAILED(hr) ? (DWORD)hr : V_VT(&res));
+		return FALSE;
+	}
+	Log(L"WOWPPC native DispCallFunc OK", 1);
+	return TRUE;
+}
+
 BOOL TestWowCom(void)
 {
 	HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-	BOOL client_ok, server_ok;
+	ITypeLib *tlb = NULL;
+	BOOL dispcall_ok, client_ok, server_ok;
 	if (FAILED(hr)) {
 		Log(L"WOWPPC native COM initialization failed", hr);
 		return FALSE;
 	}
+	hr = LoadTypeLibEx(L"C:\\WINDOWS\\system32\\wowcom.tlb", REGKIND_REGISTER, &tlb);
+	if (FAILED(hr) || !tlb) {
+		Log(L"WOWPPC TypeLib register failed", hr);
+		CoUninitialize();
+		return FALSE;
+	}
+	dispcall_ok = TestDispCallFunc();
 	client_ok = TestX86Client();
 	server_ok = TestX86Server();
+	UnRegisterTypeLib(&wow_lib_id, 1, 0, 0, SYS_WIN32);
+	ITypeLib_Release(tlb);
 	CoUninitialize();
-	return client_ok && server_ok;
+	return dispcall_ok && client_ok && server_ok;
 }

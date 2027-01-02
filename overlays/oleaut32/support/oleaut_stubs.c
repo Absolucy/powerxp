@@ -3,8 +3,6 @@
 #include <urlmon.h>
 #include <lzexpand.h>
 
-HINSTANCE hProxyDll = NULL;
-
 HRESULT WINAPI DllCanUnloadNow(void)
 {
 	return S_FALSE;
@@ -153,49 +151,26 @@ HRESULT WINAPI WICConvertBitmapSource(REFGUID dstFormat, void *pISrc, void **ppI
 	return E_NOTIMPL;
 }
 
-BOOL WINAPI OLEAUTPS_DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
-{
-	(void)reserved;
-	if (reason == DLL_PROCESS_ATTACH)
-		hProxyDll = hinst;
-	return TRUE;
-}
-
-HRESULT WINAPI OLEAUTPS_DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID *ppv)
-{
-	(void)rclsid; (void)riid;
-	if (ppv) *ppv = NULL;
-	return CLASS_E_CLASSNOTAVAILABLE;
-}
-
-HRESULT WINAPI OLEAUTPS_DllRegisterServer(void)
-{
-	return S_OK;
-}
-
-HRESULT WINAPI OLEAUTPS_DllUnregisterServer(void)
-{
-	return S_OK;
-}
-
 HRESULT WINAPI CreateProxyFromTypeInfo(ITypeInfo *pTypeInfo, IUnknown *pUnkOuter, REFIID riid,
 	IRpcProxyBuffer **ppProxy, void **ppv)
 {
-	(void)pTypeInfo; (void)pUnkOuter; (void)riid;
+	typedef HRESULT (WINAPI *fn_t)(ITypeInfo *, IUnknown *, REFIID, IRpcProxyBuffer **, void **);
+	HMODULE hm = GetModuleHandleW(L"rpcrt4.dll");
+	fn_t fn = hm ? (fn_t)GetProcAddress(hm, "CreateProxyFromTypeInfo") : NULL;
 	if (ppProxy) *ppProxy = NULL;
 	if (ppv) *ppv = NULL;
-	return E_NOTIMPL;
+	return fn ? fn(pTypeInfo, pUnkOuter, riid, ppProxy, ppv) : E_NOTIMPL;
 }
 
 HRESULT WINAPI CreateStubFromTypeInfo(ITypeInfo *pTypeInfo, REFIID riid, IUnknown *pUnkServer,
 	IRpcStubBuffer **ppStub)
 {
-	(void)pTypeInfo; (void)riid; (void)pUnkServer;
+	typedef HRESULT (WINAPI *fn_t)(ITypeInfo *, REFIID, IUnknown *, IRpcStubBuffer **);
+	HMODULE hm = GetModuleHandleW(L"rpcrt4.dll");
+	fn_t fn = hm ? (fn_t)GetProcAddress(hm, "CreateStubFromTypeInfo") : NULL;
 	if (ppStub) *ppStub = NULL;
-	return E_NOTIMPL;
+	return fn ? fn(pTypeInfo, riid, pUnkServer, ppStub) : E_NOTIMPL;
 }
-
-const void *oleaut32_oaidl_ProxyFileInfo[1] = { NULL };
 
 HRESULT WINAPI __wine_register_resources(HMODULE hmod)
 {
@@ -213,59 +188,9 @@ HRESULT WINAPI __wine_unregister_resources(HMODULE hmod)
 float ceilf(float x) { return (float)ceil((double)x); }
 float floorf(float x) { return (float)floor((double)x); }
 
-unsigned int get_type_size(ULONG *pFlags, VARTYPE vt)
-{
-	(void)pFlags;
-	if (vt & VT_ARRAY) return 4;
-	switch (vt & ~VT_BYREF) {
-	case VT_EMPTY:
-	case VT_NULL: return 0;
-	case VT_I1:
-	case VT_UI1: return 1;
-	case VT_I2:
-	case VT_UI2:
-	case VT_BOOL: return 2;
-	case VT_I4:
-	case VT_UI4:
-	case VT_INT:
-	case VT_UINT:
-	case VT_R4:
-	case VT_ERROR:
-	case VT_HRESULT:
-	case VT_BSTR:
-	case VT_UNKNOWN:
-	case VT_DISPATCH: return 4;
-	case VT_I8:
-	case VT_UI8:
-	case VT_R8:
-	case VT_DATE:
-	case VT_CY: return 8;
-	case VT_VARIANT:
-	case VT_DECIMAL: return 16;
-	default: return 0;
-	}
-}
-
-/* User marshal stubs */
-ULONG WINAPI BSTR_UserSize(ULONG *a, ULONG b, BSTR *c) { (void)a; (void)c; return b; }
-BYTE * WINAPI BSTR_UserMarshal(ULONG *a, BYTE *b, BSTR *c) { (void)a; (void)c; return b; }
-BYTE * WINAPI BSTR_UserUnmarshal(ULONG *a, BYTE *b, BSTR *c) { (void)a; (void)c; return b; }
-void WINAPI BSTR_UserFree(ULONG *a, BSTR *b) { (void)a; (void)b; }
-ULONG WINAPI VARIANT_UserSize(ULONG *a, ULONG b, VARIANT *c) { (void)a; (void)c; return b; }
-BYTE * WINAPI VARIANT_UserMarshal(ULONG *a, BYTE *b, VARIANT *c) { (void)a; (void)c; return b; }
-BYTE * WINAPI VARIANT_UserUnmarshal(ULONG *a, BYTE *b, VARIANT *c) { (void)a; (void)c; return b; }
-void WINAPI VARIANT_UserFree(ULONG *a, VARIANT *b) { (void)a; (void)b; }
-ULONG WINAPI LPSAFEARRAY_UserSize(ULONG *a, ULONG b, LPSAFEARRAY *c) { (void)a; (void)c; return b; }
-BYTE * WINAPI LPSAFEARRAY_UserMarshal(ULONG *a, BYTE *b, LPSAFEARRAY *c) { (void)a; (void)c; return b; }
-BYTE * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *a, BYTE *b, LPSAFEARRAY *c) { (void)a; (void)c; return b; }
-void WINAPI LPSAFEARRAY_UserFree(ULONG *a, LPSAFEARRAY *b) { (void)a; (void)b; }
-
 /* Spec stubs */
 #define STUB_HR(name) HRESULT WINAPI name(void) { return E_NOTIMPL; }
 STUB_HR(OACreateTypeLib2)
-STUB_HR(LPSAFEARRAY_Size)
-STUB_HR(LPSAFEARRAY_Marshal)
-STUB_HR(LPSAFEARRAY_Unmarshal)
 STUB_HR(SetVarConversionLocaleSetting)
 STUB_HR(GetVarConversionLocaleSetting)
 STUB_HR(UserHWND_from_local)

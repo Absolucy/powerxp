@@ -1,0 +1,171 @@
+Align 8-byte typelib stack arguments and pass PowerPC FPRs in ObjectStublessClient and NdrStubCall2.
+
+diff --git a/com/rpc/ndr20/interp2.h b/com/rpc/ndr20/interp2.h
+index 838df5c1aeac7d8155efb80dc901634fe37b3c72..5a2b8ecd06e84e3c559c5b0797a91789a4766c93 100644
+--- a/com/rpc/ndr20/interp2.h
++++ b/com/rpc/ndr20/interp2.h
+@@ -74,6 +74,15 @@ Invoke(
+ #endif
+     ulong            cArguments);
+ 
++#if defined(_PPC_)
++REGISTER_TYPE
++InvokeWithFloats(
++    MANAGER_FUNCTION pFunction,
++    REGISTER_TYPE *  pArgumentList,
++    ulong            cArguments,
++    const double *   pFloatArgs);
++#endif
++
+ }
+ 
+ #endif
+diff --git a/com/rpc/ndr20/mulsyntx.h b/com/rpc/ndr20/mulsyntx.h
+index a43eeeb6388d9996290028dd95180f2f4a9a73dd..49daa306f24cdab537f9e939049fa1ba1701601a 100644
+--- a/com/rpc/ndr20/mulsyntx.h
++++ b/com/rpc/ndr20/mulsyntx.h
+@@ -116,7 +116,14 @@ typedef struct _NDR_ALLOCA_CONTEXT {
+   SIZE_T MemoryBytes;
+   SIZE_T MemoryAllocations;
+ #endif
++#if defined(_PPC_)
++  union {
++    ULONGLONG Alignment;
++    BYTE PreAllocatedBlock[NDR_ALLOCA_PREALLOCED_BLOCK_SIZE];
++  };
++#else
+   BYTE PreAllocatedBlock[NDR_ALLOCA_PREALLOCED_BLOCK_SIZE];
++#endif
+ } NDR_ALLOCA_CONTEXT, *PNDR_ALLOCA_CONTEXT;
+ 
+ // Simulated Alloca
+diff --git a/com/rpc/ndr20/srvcall.cxx b/com/rpc/ndr20/srvcall.cxx
+index 7d24affbe61be76c9cdd89b6268d39466f348502..ee538489a0e08fc4f844df6d08943bccd7c308d4 100644
+--- a/com/rpc/ndr20/srvcall.cxx
++++ b/com/rpc/ndr20/srvcall.cxx
+@@ -1371,6 +1371,28 @@ Return :
+                  !ProcContext.HasComplexReturn )
+                 ArgNum--;
+ 
++#if defined(_PPC_)
++            {
++            double fregs[13];
++            int nfregs = 0;
++            const PARAM_DESCRIPTION *params = (const PARAM_DESCRIPTION *)ProcContext.Params;
++            for (long i = 0; i < (long)ProcContext.NumberParams && nfregs < 13; i++)
++                {
++                if (!params[i].ParamAttr.IsBasetype ||
++                    params[i].ParamAttr.IsSimpleRef ||
++                    params[i].ParamAttr.IsReturn)
++                    continue;
++                if (params[i].SimpleType.Type == FC_FLOAT)
++                    fregs[nfregs++] = (double)*(float *)(pArgBuffer + params[i].StackOffset);
++                else if (params[i].SimpleType.Type == FC_DOUBLE)
++                    fregs[nfregs++] = *(double *)(pArgBuffer + params[i].StackOffset);
++                }
++            returnValue = InvokeWithFloats( pFunc,
++                                            (REGISTER_TYPE *)pArgBuffer,
++                                            ArgNum,
++                                            nfregs ? fregs : NULL );
++            }
++#else
+             returnValue = Invoke( pFunc, 
+                                   (REGISTER_TYPE *)pArgBuffer,
+                           #if defined(_IA64_)
+@@ -1378,6 +1400,7 @@ Return :
+                                                       : 0,
+                           #endif
+                                   ArgNum);
++#endif
+ 
+             if( ProcContext.NdrInfo.pProcDesc->Oi2Flags.HasReturn)            
+                 {
+diff --git a/com/rpc/ndr20/typeinfo.cxx b/com/rpc/ndr20/typeinfo.cxx
+index 720ac9de095fc3845f7ef8336727ab01f7ec9535..bb3a9ee158f51e3a0bea2b312c150df9a0eb835e 100644
+--- a/com/rpc/ndr20/typeinfo.cxx
++++ b/com/rpc/ndr20/typeinfo.cxx
+@@ -1913,6 +1913,9 @@ HRESULT CProcGen::CalcSize(
+         }
+         else
+         {
++#if defined(_PPC_)
++            LENGTH_ALIGN(_stackSize, 7);
++#endif
+             _stackSize += 8;
+         }
+ 
+@@ -1937,6 +1940,9 @@ HRESULT CProcGen::CalcSize(
+         else
+         {
+             // On _IA64_ no need to align when size is up to 8 bytes
++#if defined(_PPC_)
++            LENGTH_ALIGN(_stackSize, 7);
++#endif
+             _stackSize += sizeof(DECIMAL);
+         }
+ 
+@@ -1962,9 +1968,9 @@ HRESULT CProcGen::CalcSize(
+         else
+         {
+ // in new spec, VARIANT is aligned to 8 again.
+-#if defined(_AMD64_) || defined(_IA64_)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)
+             LENGTH_ALIGN(_stackSize, 7);
+-#endif // defined(_AMD64_) || defined(_IA64_)
++#endif // defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)
+             _stackSize += sizeof(VARIANT);
+         }
+ 
+@@ -2253,6 +2259,9 @@ CProcGen::GenParamDescriptor(
+         }
+         else
+         {
++#if defined(_PPC_)
++            LENGTH_ALIGN(_stackSize, 7);
++#endif
+             PushShort(_stackSize);
+             _stackSize += 8;
+         }
+@@ -2298,6 +2307,9 @@ CProcGen::GenParamDescriptor(
+         }
+         else
+         {
++#if defined(_PPC_)
++            LENGTH_ALIGN(_stackSize, 7);
++#endif
+             PushShort(_stackSize);
+             _stackSize += 8;
+         }
+@@ -2374,9 +2386,9 @@ CProcGen::GenParamDescriptor(
+         }
+         else
+         {
+-#if defined(_AMD64_) || defined(_IA64_)
++#if defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)
+             LENGTH_ALIGN(_stackSize, 7);
+-#endif // defined(_AMD64_) || defined(_IA64_)
++#endif // defined(_AMD64_) || defined(_IA64_) || defined(_PPC_)
+             PushShort(_stackSize);
+             _stackSize += sizeof(VARIANT);
+         }
+@@ -2438,6 +2450,9 @@ CProcGen::GenParamDescriptor(
+         else
+         {
+             // On _IA64_ no need to align when size is up to 8 bytes
++#if defined(_PPC_)
++            LENGTH_ALIGN(_stackSize, 7);
++#endif
+             PushShort(_stackSize);
+             _stackSize += sizeof(DECIMAL);
+         }
+@@ -2512,6 +2527,10 @@ CProcGen::GenParamDescriptor(
+         }
+ 
+         PushShort(*((short *) &attr));
++#if defined(_PPC_)
++        if (!(vt & VT_BYREF) && vt != VT_CARRAY && pad >= 7)
++            LENGTH_ALIGN(_stackSize, 7);
++#endif
+         PushShort(_stackSize);
+         PushShort(offset);
+ 

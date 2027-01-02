@@ -155,8 +155,13 @@ def check_services(log: str, *, wow_com: bool = False) -> None:
 		if len({scm, lsa, rpcss, host, client, server, rot_child, worker, pid("[svctest] controller pid "), x86_client, x86_server}) != 11:
 			raise ValueError("WOWPPC COM client and server must have distinct guest process IDs")
 		for marker in (
-			"[svctest] WOWPPC x86-to-PPC stream OK 3",
+			"[svctest] WOWPPC native DispCallFunc OK 1",
+			"[svctest] WOWPPC x86-to-PPC stream OK 5",
+			"[svctest] WOWPPC x86-to-PPC dispatch OK 5",
+			"[svctest] WOWPPC x86-to-PPC dual+record OK 5",
 			"[svctest] WOWPPC PPC-to-x86 stream OK 1",
+			"[svctest] WOWPPC PPC-to-x86 dispatch OK 1",
+			"[svctest] WOWPPC PPC-to-x86 dual+record OK 1",
 		):
 			if marker not in log:
 				raise ValueError(f"missing {marker!r}")

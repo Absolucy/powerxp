@@ -1,0 +1,47 @@
+import "oaidl.idl";
+import "ocidl.idl";
+
+[
+	uuid(6823dd10-1c33-4595-b608-312178c23e58),
+	version(1.0)
+]
+library WowComLib
+{
+	importlib("stdole2.tlb");
+
+	typedef [uuid(6823dd11-1c33-4595-b608-312178c23e58)]
+	struct WowRecord {
+		long id;
+		double score;
+		BSTR name;
+		VARIANT extra;
+	} WowRecord;
+
+	[
+		object,
+		uuid(6823dd12-1c33-4595-b608-312178c23e58),
+		dual,
+		oleautomation,
+		pointer_default(unique)
+	]
+	interface IWowDual : IDispatch
+	{
+		[id(1)] HRESULT Compute(
+			[in] long a,
+			[in] double b,
+			[in] float c,
+			[in] CURRENCY cy,
+			[in] VARIANT v,
+			[in] BSTR s,
+			[out, retval] double *result);
+		[id(2)] HRESULT EchoRecord(
+			[in] WowRecord *inRec,
+			[in, out] WowRecord *ioRec,
+			[out, retval] VARIANT *outVar);
+		[id(3)] HRESULT EchoRecordArray(
+			[in] VARIANT inRecVar,
+			[in, out] VARIANT *ioRecRef,
+			[in] SAFEARRAY(WowRecord) inArr,
+			[out, retval] SAFEARRAY(WowRecord) *outArr);
+	};
+};

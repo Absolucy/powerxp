@@ -1,0 +1,1737 @@
+Match XP SP1 oleaut32 wire marshaling for BSTR, VARIANT, SAFEARRAY, IDispatch and ISupportErrorInfo.
+
+diff --git a/@reactos/dll/win32/oleaut32/oleaut.c b/@reactos/dll/win32/oleaut32/oleaut.c
+index 2a7d7b8df693894fa53038ff9980f6c13e778e8f..7ad31bbbb56ff225e84bf9675fcf838a89dbaa50 100644
+--- a/@reactos/dll/win32/oleaut32/oleaut.c
++++ b/@reactos/dll/win32/oleaut32/oleaut.c
+@@ -1190,7 +1190,8 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID iid, LPVOID *ppv)
+         IsEqualCLSID(rclsid, &CLSID_PSTypeInfo) ||
+         IsEqualCLSID(rclsid, &CLSID_PSTypeLib) ||
+         IsEqualCLSID(rclsid, &CLSID_PSDispatch) ||
+-        IsEqualCLSID(rclsid, &CLSID_PSEnumVariant))
++        IsEqualCLSID(rclsid, &CLSID_PSEnumVariant) ||
++        IsEqualCLSID(rclsid, &IID_ISupportErrorInfo))
+         return OLEAUTPS_DllGetClassObject(&CLSID_PSFactoryBuffer, iid, ppv);
+ 
+     return OLEAUTPS_DllGetClassObject(rclsid, iid, ppv);
+diff --git a/@reactos/dll/win32/oleaut32/usrmarshal.c b/@reactos/dll/win32/oleaut32/usrmarshal.c
+index 0e3c9c9a8e5c2cadd844b372fab71e9008cc2937..8fcff135ee7f50291e4bd3baa3a5775235e9f5f3 100644
+--- a/@reactos/dll/win32/oleaut32/usrmarshal.c
++++ b/@reactos/dll/win32/oleaut32/usrmarshal.c
+@@ -133,6 +133,7 @@ typedef struct
+ 
+ ULONG WINAPI BSTR_UserSize(ULONG *pFlags, ULONG Start, BSTR *pstr)
+ {
++    if (!pstr) return Start;
+     TRACE("%#lx, %lu, %p => %p\n", *pFlags, Start, pstr, *pstr);
+     if (*pstr) TRACE("string=%s\n", debugstr_w(*pstr));
+     ALIGN_LENGTH(Start, 3);
+@@ -144,7 +145,10 @@ ULONG WINAPI BSTR_UserSize(ULONG *pFlags, ULONG Start, BSTR *pstr)
+ unsigned char * WINAPI BSTR_UserMarshal(ULONG *pFlags, unsigned char *Buffer, BSTR *pstr)
+ {
+     bstr_wire_t *header;
+-    DWORD len = SysStringByteLen(*pstr);
++    DWORD len;
++
++    if (!pstr) return Buffer;
++    len = SysStringByteLen(*pstr);
+ 
+     TRACE("%#lx, %p, %p => %p\n", *pFlags, Buffer, pstr, *pstr);
+     if (*pstr) TRACE("string=%s\n", debugstr_w(*pstr));
+@@ -155,7 +159,8 @@ unsigned char * WINAPI BSTR_UserMarshal(ULONG *pFlags, unsigned char *Buffer, BS
+     if (*pstr)
+     {
+         header->byte_len = len;
+-        memcpy(header + 1, *pstr, header->len * 2);
++        if (header->len)
++            memcpy(header + 1, *pstr, header->len * 2);
+     }
+     else
+         header->byte_len = 0xffffffff; /* special case for a null bstr */
+@@ -170,15 +175,25 @@ unsigned char * WINAPI BSTR_UserUnmarshal(ULONG *pFlags, unsigned char *Buffer,
+ 
+     ALIGN_POINTER(Buffer, 3);
+     header = (bstr_wire_t*)Buffer;
+-    if(header->len != header->len2)
+-        FIXME("len %#lx != len2 %#lx\n", header->len, header->len2);
++    if (header->len != header->len2)
++        RpcRaiseException(RPC_X_BAD_STUB_DATA);
+ 
+     if (header->byte_len == 0xffffffff)
+     {
+         SysFreeString(*pstr);
+         *pstr = NULL;
+     }
+-    else SysReAllocStringLen( pstr, (OLECHAR *)(header + 1), header->len );
++    else
++    {
++        BSTR bstr;
++        if (header->byte_len > header->len * sizeof(OLECHAR))
++            RpcRaiseException(RPC_X_BAD_STUB_DATA);
++        bstr = SysAllocStringByteLen((LPCSTR)(header + 1), header->byte_len);
++        if (!bstr)
++            RpcRaiseException(E_OUTOFMEMORY);
++        SysFreeString(*pstr);
++        *pstr = bstr;
++    }
+ 
+     if (*pstr) TRACE("string=%s\n", debugstr_w(*pstr));
+     return Buffer + sizeof(*header) + sizeof(OLECHAR) * header->len;
+@@ -186,6 +201,7 @@ unsigned char * WINAPI BSTR_UserUnmarshal(ULONG *pFlags, unsigned char *Buffer,
+ 
+ void WINAPI BSTR_UserFree(ULONG *pFlags, BSTR *pstr)
+ {
++    if (!pstr) return;
+     TRACE("%#lx, %p => %p\n", *pFlags, pstr, *pstr);
+     SysFreeString(*pstr);
+     *pstr = NULL;
+@@ -224,6 +240,8 @@ unsigned int get_type_size(ULONG *pFlags, VARTYPE vt)
+         return sizeof(LONG);
+     case VT_INT:
+     case VT_UINT:
++    case VT_INT_PTR:
++    case VT_UINT_PTR:
+         return sizeof(INT);
+     case VT_I8:
+     case VT_UI8:
+@@ -256,128 +274,114 @@ unsigned int get_type_size(ULONG *pFlags, VARTYPE vt)
+     }
+ }
+ 
+-static unsigned int get_type_alignment(ULONG *pFlags, VARTYPE vt)
++static unsigned char *zero_align_pointer(unsigned char *Buffer, ULONG align)
+ {
+-    unsigned int size = get_type_size(pFlags, vt);
+-    if(vt & VT_BYREF) return 3;
+-    if(size == 0) return 0;
+-    if(size <= 4) return size - 1;
+-    return 7;
+-}
+-
+-/* WdtpInterfacePointer_UserSize takes care of 2 additional DWORDs to store marshalling buffer size */
+-static unsigned interface_user_size(ULONG *pFlags, ULONG Start, REFIID riid, IUnknown *punk)
+-{
+-    ULONG size = 0;
+-
+-    if (punk)
+-    {
+-        size = WdtpInterfacePointer_UserSize(pFlags, LOWORD(*pFlags), 0, punk, riid);
+-        if (!size)
+-        {
+-            ERR("interface variant buffer size calculation failed\n");
+-            return 0;
+-        }
+-    }
+-    size += sizeof(ULONG);
+-    TRACE("wire-size extra of interface variant is %ld.\n", size);
+-    return Start + size;
+-}
+-
+-static ULONG wire_extra_user_size(ULONG *pFlags, ULONG Start, VARIANT *pvar)
+-{
+-  if (V_ISARRAY(pvar))
+-  {
+-    if (V_ISBYREF(pvar))
+-      return LPSAFEARRAY_UserSize(pFlags, Start, V_ARRAYREF(pvar));
+-    else 
+-      return LPSAFEARRAY_UserSize(pFlags, Start, &V_ARRAY(pvar));
+-  }
+-
+-  switch (V_VT(pvar)) {
+-  case VT_BSTR:
+-    return BSTR_UserSize(pFlags, Start, &V_BSTR(pvar));
+-  case VT_BSTR | VT_BYREF:
+-    return BSTR_UserSize(pFlags, Start, V_BSTRREF(pvar));
+-  case VT_VARIANT | VT_BYREF:
+-    return VARIANT_UserSize(pFlags, Start, V_VARIANTREF(pvar));
+-  case VT_UNKNOWN:
+-    return interface_user_size(pFlags, Start, &IID_IUnknown, V_UNKNOWN(pvar));
+-  case VT_UNKNOWN | VT_BYREF:
+-    return interface_user_size(pFlags, Start, &IID_IUnknown, *V_UNKNOWNREF(pvar));
+-  case VT_DISPATCH:
+-    return interface_user_size(pFlags, Start, &IID_IDispatch, (IUnknown*)V_DISPATCH(pvar));
+-  case VT_DISPATCH | VT_BYREF:
+-    return interface_user_size(pFlags, Start, &IID_IDispatch, (IUnknown*)*V_DISPATCHREF(pvar));
+-  case VT_RECORD:
+-    FIXME("wire-size record\n");
+-    return Start;
+-  case VT_SAFEARRAY:
+-  case VT_SAFEARRAY | VT_BYREF:
+-    FIXME("wire-size safearray: shouldn't be marshaling this\n");
+-    return Start;
+-  default:
+-    return Start;
+-  }
+-}
+-
+-/* helper: called for VT_DISPATCH variants to marshal the IDispatch* into the buffer */
+-static unsigned char* interface_user_marshal(ULONG *pFlags, unsigned char *Buffer,
+-                                                REFIID riid, IUnknown *punk)
+-{
+-  TRACE("%#lx, %p, %p.\n", *pFlags, Buffer, punk);
+-
+-  /* first DWORD is used to store pointer itself, truncated on win64 */
+-  if(!punk)
+-  {
+-      memset(Buffer, 0, sizeof(ULONG));
+-      return Buffer + sizeof(ULONG);
+-  }
+-  else
+-  {
+-      *(DWORD*)Buffer = (DWORD_PTR)punk;
+-      Buffer += sizeof(DWORD);
+-  }
+-
+-  return WdtpInterfacePointer_UserMarshal(pFlags, LOWORD(*pFlags), Buffer, punk, riid);
+-}
+-
+-/* helper: called for VT_DISPATCH / VT_UNKNOWN variants to unmarshal the buffer */
+-static unsigned char *interface_user_unmarshal(ULONG *pFlags, unsigned char *Buffer,
+-                                                  REFIID riid, IUnknown **ppunk)
+-{
+-  DWORD ptr;
+-  
+-  TRACE("%#lx, %p, %p.\n", *pFlags, Buffer, ppunk);
+-
+-  /* skip pointer part itself */
+-  ptr = *(DWORD*)Buffer;
+-  Buffer += sizeof(DWORD);
+-
+-  if(!ptr)
+-      return Buffer;
+-
+-  return WdtpInterfacePointer_UserUnmarshal(pFlags, Buffer, ppunk, riid);
++    unsigned char *aligned = (unsigned char *)ALIGNED_POINTER(Buffer, align);
++    if (aligned > Buffer)
++        memset(Buffer, 0, aligned - Buffer);
++    return aligned;
+ }
+ 
+ ULONG WINAPI VARIANT_UserSize(ULONG *pFlags, ULONG Start, VARIANT *pvar)
+ {
+-    int align;
++    VARTYPE vt, base;
++    void *data;
++
++    if (!pvar) return Start;
+     TRACE("%#lx, %lu, %p.\n", *pFlags, Start, pvar);
+     TRACE("vt=%04x\n", V_VT(pvar));
+ 
+     ALIGN_LENGTH(Start, 7);
+     Start += sizeof(variant_wire_t);
+-    if(V_VT(pvar) & VT_BYREF)
+-        Start += 4;
+ 
+-    align = get_type_alignment(pFlags, V_VT(pvar));
+-    ALIGN_LENGTH(Start, align);
+-    if(V_VT(pvar) == (VT_VARIANT | VT_BYREF))
+-        Start += 4;
++    vt = V_VT(pvar);
++    if (vt & VT_ARRAY)
++        vt &= VT_BYREF | VT_ARRAY;
++
++    if (vt & VT_BYREF)
++    {
++        if (!V_BYREF(pvar))
++            RpcRaiseException(RPC_X_NULL_REF_POINTER);
++        Start += sizeof(ULONG);
++        data = V_BYREF(pvar);
++        base = vt & ~VT_BYREF;
++    }
+     else
+-        Start += get_type_size(pFlags, V_VT(pvar));
+-    Start = wire_extra_user_size(pFlags, Start, pvar);
++    {
++        if (vt == VT_VARIANT)
++            RpcRaiseException(E_INVALIDARG);
++        data = (vt == VT_DECIMAL) ? (void *)pvar : (void *)&V_UI8(pvar);
++        base = vt;
++    }
++
++    switch (base)
++    {
++    case VT_EMPTY:
++    case VT_NULL:
++        if (vt & VT_BYREF)
++            RpcRaiseException(DISP_E_BADVARTYPE);
++        break;
++    case VT_I1:
++    case VT_UI1:
++        Start += 1;
++        break;
++    case VT_I2:
++    case VT_UI2:
++    case VT_BOOL:
++        Start += 2;
++        break;
++    case VT_I4:
++    case VT_UI4:
++    case VT_R4:
++    case VT_ERROR:
++    case VT_INT:
++    case VT_UINT:
++    case VT_INT_PTR:
++    case VT_UINT_PTR:
++        Start += 4;
++        break;
++    case VT_I8:
++    case VT_UI8:
++    case VT_R8:
++    case VT_DATE:
++    case VT_CY:
++        ALIGN_LENGTH(Start, 7);
++        Start += 8;
++        break;
++    case VT_DECIMAL:
++        ALIGN_LENGTH(Start, 7);
++        Start += sizeof(DECIMAL);
++        break;
++    case VT_BSTR:
++        Start += sizeof(ULONG);
++        if (*(BSTR *)data)
++            Start = BSTR_UserSize(pFlags, Start, (BSTR *)data);
++        break;
++    case VT_UNKNOWN:
++        Start += sizeof(ULONG);
++        if (*(IUnknown **)data)
++            Start = WdtpInterfacePointer_UserSize(pFlags, *pFlags, Start, *(IUnknown **)data, &IID_IUnknown);
++        break;
++    case VT_DISPATCH:
++        Start += sizeof(ULONG);
++        if (*(IDispatch **)data)
++            Start = WdtpInterfacePointer_UserSize(pFlags, *pFlags, Start, (IUnknown *)*(IDispatch **)data, &IID_IDispatch);
++        break;
++    case VT_ARRAY:
++        Start += sizeof(ULONG);
++        if (*(LPSAFEARRAY *)data)
++            Start = LPSAFEARRAY_UserSize(pFlags, Start, (LPSAFEARRAY *)data);
++        break;
++    case VT_VARIANT:
++        Start += sizeof(ULONG);
++        Start = VARIANT_UserSize(pFlags, Start, (VARIANT *)data);
++        break;
++    case VT_RECORD:
++        FIXME("wire-size record\n");
++        break;
++    default:
++        RpcRaiseException(DISP_E_BADVARTYPE);
++    }
+ 
+     TRACE("returning %ld\n", Start);
+     return Start;
+@@ -386,103 +390,143 @@ ULONG WINAPI VARIANT_UserSize(ULONG *pFlags, ULONG Start, VARIANT *pvar)
+ unsigned char * WINAPI VARIANT_UserMarshal(ULONG *pFlags, unsigned char *Buffer, VARIANT *pvar)
+ {
+     variant_wire_t *header;
+-    ULONG type_size;
+-    int align;
+     unsigned char *Pos;
++    DWORD *ref_size = NULL;
++    VARTYPE vt, base;
++    void *data;
+ 
++    if (!pvar) return Buffer;
+     TRACE("%#lx, %p, %p.\n", *pFlags, Buffer, pvar);
+     TRACE("vt=%04x\n", V_VT(pvar));
+ 
+-    ALIGN_POINTER(Buffer, 7);
++    Buffer = zero_align_pointer(Buffer, 7);
++    header = (variant_wire_t *)Buffer;
+ 
+-    header = (variant_wire_t *)Buffer; 
+-
+-    header->clSize = 0; /* fixed up at the end */
++    vt = V_VT(pvar);
++    header->clSize = 0;
+     header->rpcReserved = 0;
+-    header->vt = V_VT(pvar);
+-#ifdef __REACTOS__
++    header->vt = vt;
+     header->wReserved1 = pvar->wReserved1;
+     header->wReserved2 = pvar->wReserved2;
+     header->wReserved3 = pvar->wReserved3;
+-#else
+-    header->wReserved1 = pvar->wReserved1;
+-    header->wReserved2 = pvar->wReserved2;
+-    header->wReserved3 = pvar->wReserved3;
+-#endif
+-    header->switch_is = V_VT(pvar);
+-    if(header->switch_is & VT_ARRAY)
+-        header->switch_is &= ~VT_TYPEMASK;
++    if (vt & VT_ARRAY)
++        vt &= VT_BYREF | VT_ARRAY;
++    header->switch_is = vt;
+ 
+-    Pos = (unsigned char*)(header + 1);
+-    type_size = get_type_size(pFlags, V_VT(pvar));
+-    align = get_type_alignment(pFlags, V_VT(pvar));
+-    ALIGN_POINTER(Pos, align);
+-
+-    if(header->vt & VT_BYREF)
++    Pos = (unsigned char *)(header + 1);
++    if (vt & VT_BYREF)
+     {
+-        *(DWORD *)Pos = max(type_size, 4);
+-        Pos += 4;
+-        if((header->vt & VT_TYPEMASK) != VT_VARIANT)
+-        {
+-            memcpy(Pos, V_BYREF(pvar), type_size);
+-            Pos += type_size;
+-        }
+-        else
+-        {
+-            *(DWORD*)Pos = 'U' | 's' << 8 | 'e' << 16 | 'r' << 24;
+-            Pos += 4;
+-        }
+-    } 
+-    else
+-    {
+-        if((header->vt & VT_TYPEMASK) == VT_DECIMAL)
+-            memcpy(Pos, pvar, type_size);
+-        else
+-            memcpy(Pos, &V_UI8(pvar), type_size);
+-        Pos += type_size;
+-    }
+-
+-    if(header->vt & VT_ARRAY)
+-    {
+-        if(header->vt & VT_BYREF)
+-            Pos = LPSAFEARRAY_UserMarshal(pFlags, Pos, V_ARRAYREF(pvar));
+-        else
+-            Pos = LPSAFEARRAY_UserMarshal(pFlags, Pos, &V_ARRAY(pvar));
++        if (!V_BYREF(pvar))
++            RpcRaiseException(RPC_X_NULL_REF_POINTER);
++        ref_size = (DWORD *)Pos;
++        *ref_size = 4;
++        Pos += sizeof(DWORD);
++        data = V_BYREF(pvar);
++        base = vt & ~VT_BYREF;
+     }
+     else
+     {
+-        switch (header->vt)
+-        {
+-        case VT_BSTR:
+-            Pos = BSTR_UserMarshal(pFlags, Pos, &V_BSTR(pvar));
+-            break;
+-        case VT_BSTR | VT_BYREF:
+-            Pos = BSTR_UserMarshal(pFlags, Pos, V_BSTRREF(pvar));
+-            break;
+-        case VT_VARIANT | VT_BYREF:
+-            Pos = VARIANT_UserMarshal(pFlags, Pos, V_VARIANTREF(pvar));
+-            break;
+-        case VT_UNKNOWN:
+-            Pos = interface_user_marshal(pFlags, Pos, &IID_IUnknown, V_UNKNOWN(pvar));
+-            break;
+-        case VT_UNKNOWN | VT_BYREF:
+-            Pos = interface_user_marshal(pFlags, Pos, &IID_IUnknown, *V_UNKNOWNREF(pvar));
+-            break;
+-        case VT_DISPATCH:
+-            Pos = interface_user_marshal(pFlags, Pos, &IID_IDispatch, (IUnknown*)V_DISPATCH(pvar));
+-            break;
+-        case VT_DISPATCH | VT_BYREF:
+-            Pos = interface_user_marshal(pFlags, Pos, &IID_IDispatch, (IUnknown*)*V_DISPATCHREF(pvar));
+-            break;
+-        case VT_RECORD:
+-            FIXME("handle BRECORD by val\n");
+-            break;
+-        case VT_RECORD | VT_BYREF:
+-            FIXME("handle BRECORD by ref\n");
+-            break;
+-        }
++        if (vt == VT_VARIANT)
++            RpcRaiseException(E_INVALIDARG);
++        data = (vt == VT_DECIMAL) ? (void *)pvar : (void *)&V_UI8(pvar);
++        base = vt;
+     }
+-    header->clSize = ((Pos - Buffer) + 7) >> 3;
++
++    switch (base)
++    {
++    case VT_EMPTY:
++    case VT_NULL:
++        if (ref_size)
++            RpcRaiseException(DISP_E_BADVARTYPE);
++        break;
++    case VT_I1:
++    case VT_UI1:
++        *Pos++ = *(BYTE *)data;
++        break;
++    case VT_I2:
++    case VT_UI2:
++    case VT_BOOL:
++        *(USHORT *)Pos = *(USHORT *)data;
++        Pos += sizeof(USHORT);
++        break;
++    case VT_I4:
++    case VT_UI4:
++    case VT_R4:
++    case VT_ERROR:
++    case VT_INT:
++    case VT_UINT:
++    case VT_INT_PTR:
++    case VT_UINT_PTR:
++        *(ULONG *)Pos = *(ULONG *)data;
++        Pos += sizeof(ULONG);
++        break;
++    case VT_I8:
++    case VT_UI8:
++    case VT_R8:
++    case VT_DATE:
++    case VT_CY:
++        Pos = zero_align_pointer(Pos, 7);
++        memcpy(Pos, data, 8);
++        Pos += 8;
++        if (ref_size) *ref_size = 8;
++        break;
++    case VT_DECIMAL:
++        Pos = zero_align_pointer(Pos, 7);
++        memcpy(Pos, data, sizeof(DECIMAL));
++        Pos += sizeof(DECIMAL);
++        if (ref_size) *ref_size = sizeof(DECIMAL);
++        break;
++    case VT_BSTR:
++        if (*(BSTR *)data)
++        {
++            *(DWORD *)Pos = (DWORD)(ULONG_PTR)(*(BSTR *)data) | 1;
++            Pos = BSTR_UserMarshal(pFlags, Pos + sizeof(DWORD), (BSTR *)data);
++        }
++        else
++        {
++            *(DWORD *)Pos = 0;
++            Pos += sizeof(DWORD);
++        }
++        break;
++    case VT_UNKNOWN:
++    case VT_DISPATCH:
++        if (*(IUnknown **)data)
++        {
++            *(DWORD *)Pos = (DWORD)(ULONG_PTR)(*(IUnknown **)data) | 1;
++            Pos = WdtpInterfacePointer_UserMarshal(pFlags, *pFlags, Pos + sizeof(DWORD),
++                *(IUnknown **)data, base == VT_UNKNOWN ? &IID_IUnknown : &IID_IDispatch);
++        }
++        else
++        {
++            *(DWORD *)Pos = 0;
++            Pos += sizeof(DWORD);
++        }
++        break;
++    case VT_ARRAY:
++        if (*(LPSAFEARRAY *)data)
++        {
++            *(DWORD *)Pos = (DWORD)(ULONG_PTR)(*(LPSAFEARRAY *)data) | 1;
++            Pos = LPSAFEARRAY_UserMarshal(pFlags, Pos + sizeof(DWORD), (LPSAFEARRAY *)data);
++        }
++        else
++        {
++            *(DWORD *)Pos = 0;
++            Pos += sizeof(DWORD);
++        }
++        break;
++    case VT_VARIANT:
++        *(DWORD *)Pos = 0x72657355;
++        Pos = VARIANT_UserMarshal(pFlags, Pos + sizeof(DWORD), (VARIANT *)data);
++        if (ref_size) *ref_size = sizeof(VARIANT);
++        break;
++    case VT_RECORD:
++        FIXME("handle BRECORD\n");
++        break;
++    default:
++        RpcRaiseException(DISP_E_BADVARTYPE);
++    }
++
++    header->clSize = (ULONG)(((Pos - Buffer) + 7) >> 3);
+     TRACE("marshalled size %ld\n", header->clSize);
+     return Pos;
+ }
+@@ -490,146 +534,191 @@ unsigned char * WINAPI VARIANT_UserMarshal(ULONG *pFlags, unsigned char *Buffer,
+ unsigned char * WINAPI VARIANT_UserUnmarshal(ULONG *pFlags, unsigned char *Buffer, VARIANT *pvar)
+ {
+     variant_wire_t *header;
+-    ULONG type_size;
+-    int align;
+     unsigned char *Pos;
++    VARTYPE vt, base;
++    void *data;
++    DWORD ptr;
+ 
++    if (!pvar) return Buffer;
+     TRACE("%#lx, %p, %p.\n", *pFlags, Buffer, pvar);
+ 
+     ALIGN_POINTER(Buffer, 7);
++    header = (variant_wire_t *)Buffer;
++    Pos = (unsigned char *)(header + 1);
+ 
+-    header = (variant_wire_t *)Buffer; 
+-    
+-    Pos = (unsigned char*)(header + 1);
+-    type_size = get_type_size(pFlags, header->vt);
+-    align = get_type_alignment(pFlags, header->vt);
+-    ALIGN_POINTER(Pos, align);
++    vt = header->vt;
++    base = (vt & VT_ARRAY) ? VT_ARRAY : (vt & ~VT_BYREF);
+ 
+-    if(header->vt & VT_BYREF)
++    if (vt & VT_BYREF)
+     {
+         ULONG mem_size;
+-        Pos += 4;
+-
+-        /* byref array needs to allocate a SAFEARRAY pointer */
+-        if (header->vt & VT_ARRAY)
+-            mem_size = sizeof(void *);
+-        else switch (header->vt & ~VT_BYREF)
++        Pos += sizeof(DWORD);
++        switch (base)
+         {
+-        /* these types have a different memory size compared to wire size */
++        case VT_I1:
++        case VT_UI1:
++            mem_size = 1;
++            break;
++        case VT_I2:
++        case VT_UI2:
++        case VT_BOOL:
++            mem_size = 2;
++            break;
++        case VT_I4:
++        case VT_UI4:
++        case VT_R4:
++        case VT_ERROR:
++        case VT_INT:
++        case VT_UINT:
++        case VT_INT_PTR:
++        case VT_UINT_PTR:
++        case VT_BSTR:
+         case VT_UNKNOWN:
+         case VT_DISPATCH:
+-        case VT_BSTR:
++        case VT_ARRAY:
+             mem_size = sizeof(void *);
+             break;
+-        default:
+-            mem_size = type_size;
++        case VT_I8:
++        case VT_UI8:
++        case VT_R8:
++        case VT_DATE:
++        case VT_CY:
++            mem_size = 8;
+             break;
++        case VT_VARIANT:
++        case VT_DECIMAL:
++            mem_size = sizeof(VARIANT);
++            break;
++        default:
++            RpcRaiseException(DISP_E_BADVARTYPE);
++            mem_size = 0;
+         }
+ 
+-        if (V_VT(pvar) != header->vt)
++        if (V_VT(pvar) != vt || !V_BYREF(pvar))
+         {
+-            VariantClear(pvar);
++            if (!(V_VT(pvar) & VT_BYREF))
++                VariantClear(pvar);
+             V_BYREF(pvar) = CoTaskMemAlloc(mem_size);
++            if (!V_BYREF(pvar))
++                RpcRaiseException(E_OUTOFMEMORY);
+             memset(V_BYREF(pvar), 0, mem_size);
+         }
+-        else if (!V_BYREF(pvar))
+-        {
+-            V_BYREF(pvar) = CoTaskMemAlloc(mem_size);
+-            memset(V_BYREF(pvar), 0, mem_size);
+-        }
+-
+-        if(!(header->vt & VT_ARRAY)
+-                && (header->vt & VT_TYPEMASK) != VT_BSTR
+-                && (header->vt & VT_TYPEMASK) != VT_VARIANT
+-                && (header->vt & VT_TYPEMASK) != VT_UNKNOWN
+-                && (header->vt & VT_TYPEMASK) != VT_DISPATCH
+-                && (header->vt & VT_TYPEMASK) != VT_RECORD)
+-            memcpy(V_BYREF(pvar), Pos, type_size);
+-
+-        if((header->vt & VT_TYPEMASK) != VT_VARIANT)
+-            Pos += type_size;
+-        else
+-            Pos += 4;
++        V_VT(pvar) = vt;
++        pvar->wReserved1 = header->wReserved1;
++        pvar->wReserved2 = header->wReserved2;
++        pvar->wReserved3 = header->wReserved3;
++        data = V_BYREF(pvar);
+     }
+     else
+     {
+         VariantClear(pvar);
+-        if(header->vt & VT_ARRAY)
+-            V_ARRAY(pvar) = NULL;
+-        else if((header->vt & VT_TYPEMASK) == VT_BSTR)
+-            V_BSTR(pvar) = NULL;
+-        else if((header->vt & VT_TYPEMASK) == VT_UNKNOWN)
+-            V_UNKNOWN(pvar) = NULL;
+-        else if((header->vt & VT_TYPEMASK) == VT_DISPATCH)
+-            V_DISPATCH(pvar) = NULL;
+-        else if((header->vt & VT_TYPEMASK) == VT_RECORD)
+-            V_RECORD(pvar) = NULL;
+-        else if((header->vt & VT_TYPEMASK) == VT_DECIMAL)
+-            memcpy(pvar, Pos, type_size);
+-        else
+-            memcpy(&V_UI8(pvar), Pos, type_size);
+-        Pos += type_size;
++        memset(pvar, 0, sizeof(*pvar));
++        V_VT(pvar) = vt;
++        pvar->wReserved1 = header->wReserved1;
++        pvar->wReserved2 = header->wReserved2;
++        pvar->wReserved3 = header->wReserved3;
++        data = (base == VT_DECIMAL) ? (void *)pvar : (void *)&V_UI8(pvar);
+     }
+ 
+-    V_VT(pvar) = header->vt;
+-#ifdef __REACTOS__
+-    pvar->wReserved1 = header->wReserved1;
+-    pvar->wReserved2 = header->wReserved2;
+-    pvar->wReserved3 = header->wReserved3;
+-#else
+-    pvar->wReserved1 = header->wReserved1;
+-    pvar->wReserved2 = header->wReserved2;
+-    pvar->wReserved3 = header->wReserved3;
+-#endif
+-
+-    if(header->vt & VT_ARRAY)
++    switch (base)
+     {
+-        if(header->vt & VT_BYREF)
+-            Pos = LPSAFEARRAY_UserUnmarshal(pFlags, Pos, V_ARRAYREF(pvar));
++    case VT_EMPTY:
++    case VT_NULL:
++        break;
++    case VT_I1:
++    case VT_UI1:
++        *(BYTE *)data = *Pos++;
++        break;
++    case VT_I2:
++    case VT_UI2:
++    case VT_BOOL:
++        *(USHORT *)data = *(USHORT *)Pos;
++        Pos += sizeof(USHORT);
++        break;
++    case VT_I4:
++    case VT_UI4:
++    case VT_R4:
++    case VT_ERROR:
++    case VT_INT:
++    case VT_UINT:
++    case VT_INT_PTR:
++    case VT_UINT_PTR:
++        *(ULONG *)data = *(ULONG *)Pos;
++        Pos += sizeof(ULONG);
++        break;
++    case VT_I8:
++    case VT_UI8:
++    case VT_R8:
++    case VT_DATE:
++    case VT_CY:
++        ALIGN_POINTER(Pos, 7);
++        memcpy(data, Pos, 8);
++        Pos += 8;
++        break;
++    case VT_DECIMAL:
++        ALIGN_POINTER(Pos, 7);
++        memcpy(data, Pos, sizeof(DECIMAL));
++        if (!(vt & VT_BYREF))
++            V_VT(pvar) = VT_DECIMAL;
++        Pos += sizeof(DECIMAL);
++        break;
++    case VT_BSTR:
++        ptr = *(DWORD *)Pos;
++        Pos += sizeof(DWORD);
++        if (ptr)
++            Pos = BSTR_UserUnmarshal(pFlags, Pos, (BSTR *)data);
+         else
+-            Pos = LPSAFEARRAY_UserUnmarshal(pFlags, Pos, &V_ARRAY(pvar));
+-    }
+-    else
+-    {
+-        switch (header->vt)
+         {
+-        case VT_BSTR:
+-            Pos = BSTR_UserUnmarshal(pFlags, Pos, &V_BSTR(pvar));
+-            break;
+-        case VT_BSTR | VT_BYREF:
+-            Pos = BSTR_UserUnmarshal(pFlags, Pos, V_BSTRREF(pvar));
+-            break;
+-        case VT_VARIANT | VT_BYREF:
+-            Pos = VARIANT_UserUnmarshal(pFlags, Pos, V_VARIANTREF(pvar));
+-            break;
+-        case VT_UNKNOWN:
+-            Pos = interface_user_unmarshal(pFlags, Pos, &IID_IUnknown, &V_UNKNOWN(pvar));
+-            break;
+-        case VT_UNKNOWN | VT_BYREF:
+-            Pos = interface_user_unmarshal(pFlags, Pos, &IID_IUnknown, V_UNKNOWNREF(pvar));
+-            break;
+-        case VT_DISPATCH:
+-            Pos = interface_user_unmarshal(pFlags, Pos, &IID_IDispatch, (IUnknown**)&V_DISPATCH(pvar));
+-            break;
+-        case VT_DISPATCH | VT_BYREF:
+-            Pos = interface_user_unmarshal(pFlags, Pos, &IID_IDispatch, (IUnknown**)V_DISPATCHREF(pvar));
+-            break;
+-        case VT_RECORD:
+-            FIXME("handle BRECORD by val\n");
+-            break;
+-        case VT_RECORD | VT_BYREF:
+-            FIXME("handle BRECORD by ref\n");
+-            break;
++            SysFreeString(*(BSTR *)data);
++            *(BSTR *)data = NULL;
+         }
++        break;
++    case VT_UNKNOWN:
++    case VT_DISPATCH:
++        ptr = *(DWORD *)Pos;
++        Pos += sizeof(DWORD);
++        if (ptr)
++            Pos = WdtpInterfacePointer_UserUnmarshal(pFlags, Pos, (IUnknown **)data,
++                base == VT_UNKNOWN ? &IID_IUnknown : &IID_IDispatch);
++        else if (*(IUnknown **)data)
++        {
++            IUnknown_Release(*(IUnknown **)data);
++            *(IUnknown **)data = NULL;
++        }
++        break;
++    case VT_ARRAY:
++        ptr = *(DWORD *)Pos;
++        Pos += sizeof(DWORD);
++        if (ptr)
++            Pos = LPSAFEARRAY_UserUnmarshal(pFlags, Pos, (LPSAFEARRAY *)data);
++        else
++        {
++            SafeArrayDestroy(*(LPSAFEARRAY *)data);
++            *(LPSAFEARRAY *)data = NULL;
++        }
++        break;
++    case VT_VARIANT:
++        Pos += sizeof(DWORD);
++        Pos = VARIANT_UserUnmarshal(pFlags, Pos, (VARIANT *)data);
++        break;
++    case VT_RECORD:
++        FIXME("handle BRECORD\n");
++        break;
++    default:
++        RpcRaiseException(DISP_E_BADVARTYPE);
+     }
++
+     return Pos;
+ }
+ 
+ void WINAPI VARIANT_UserFree(ULONG *pFlags, VARIANT *pvar)
+ {
+-  VARTYPE vt = V_VT(pvar);
++  VARTYPE vt;
+   PVOID ref = NULL;
+ 
++  if (!pvar) return;
++  vt = V_VT(pvar);
++
+   TRACE("%#lx, %p.\n", *pFlags, pvar);
+   TRACE("vt=%04x\n", V_VT(pvar));
+ 
+@@ -691,56 +780,35 @@ static ULONG SAFEARRAY_GetCellCount(const SAFEARRAY *psa)
+ 
+ static inline SF_TYPE SAFEARRAY_GetUnionType(SAFEARRAY *psa)
+ {
+-    VARTYPE vt;
+-    HRESULT hr;
++    if (psa->fFeatures & FADF_RECORD)
++        return SF_RECORD;
+ 
+-    hr = SafeArrayGetVartype(psa, &vt);
+-    if (FAILED(hr))
++    switch (psa->cbElements)
+     {
+-        if(psa->fFeatures & FADF_VARIANT) return SF_VARIANT;
+-
+-        switch(psa->cbElements)
+-        {
+-        case 1: vt = VT_I1; break;
+-        case 2: vt = VT_I2; break;
+-        case 4: vt = VT_I4; break;
+-        case 8: vt = VT_I8; break;
+-        default:
+-            RpcRaiseException(hr);
+-        }
+-    }
+-
+-    if (psa->fFeatures & FADF_HAVEIID)
+-        return SF_HAVEIID;
+-
+-    switch (vt)
+-    {
+-    case VT_I1:
+-    case VT_UI1:      return SF_I1;
+-    case VT_BOOL:
+-    case VT_I2:
+-    case VT_UI2:      return SF_I2;
+-    case VT_INT:
+-    case VT_UINT:
+-    case VT_I4:
+-    case VT_UI4:
+-    case VT_R4:       return SF_I4;
+-    case VT_DATE:
+-    case VT_CY:
+-    case VT_R8:
+-    case VT_I8:
+-    case VT_UI8:      return SF_I8;
+-    case VT_INT_PTR:
+-    case VT_UINT_PTR: return (sizeof(UINT_PTR) == 4 ? SF_I4 : SF_I8);
+-    case VT_BSTR:     return SF_BSTR;
+-    case VT_DISPATCH: return SF_DISPATCH;
+-    case VT_VARIANT:  return SF_VARIANT;
+-    case VT_UNKNOWN:  return SF_UNKNOWN;
+-    /* Note: Return a non-zero size to indicate vt is valid. The actual size
+-     * of a UDT is taken from the result of IRecordInfo_GetSize().
+-     */
+-    case VT_RECORD:   return SF_RECORD;
+-    default:          return SF_ERROR;
++    case 1:
++        return SF_I1;
++    case 2:
++        return SF_I2;
++    case 4:
++        if (psa->fFeatures & FADF_HAVEIID)
++            return SF_HAVEIID;
++        if (psa->fFeatures & FADF_BSTR)
++            return SF_BSTR;
++        if (psa->fFeatures & FADF_DISPATCH)
++            return SF_DISPATCH;
++        if (psa->fFeatures & FADF_UNKNOWN)
++            return SF_UNKNOWN;
++        return SF_I4;
++    case 8:
++        return SF_I8;
++    case 16:
++        if (psa->fFeatures & FADF_VARIANT)
++            return SF_VARIANT;
++        RpcRaiseException(E_INVALIDARG);
++        return SF_ERROR;
++    default:
++        RpcRaiseException(E_INVALIDARG);
++        return SF_ERROR;
+     }
+ }
+ 
+@@ -782,10 +850,29 @@ static DWORD elem_mem_size(wireSAFEARRAY wiresa, SF_TYPE sftype)
+     }
+ }
+ 
+-ULONG WINAPI LPSAFEARRAY_UserSize(ULONG *pFlags, ULONG StartingSize, LPSAFEARRAY *ppsa)
++static VARTYPE vartype_from_sftype(SF_TYPE sftype, USHORT features)
++{
++    switch (sftype)
++    {
++    case SF_I1:       return VT_I1;
++    case SF_I2:       return VT_I2;
++    case SF_I4:       return VT_I4;
++    case SF_I8:       return VT_I8;
++    case SF_BSTR:     return VT_BSTR;
++    case SF_DISPATCH: return VT_DISPATCH;
++    case SF_UNKNOWN:  return VT_UNKNOWN;
++    case SF_VARIANT:  return VT_VARIANT;
++    case SF_RECORD:   return VT_RECORD;
++    case SF_HAVEIID:  return (features & FADF_DISPATCH) ? VT_DISPATCH : VT_UNKNOWN;
++    default:          return VT_EMPTY;
++    }
++}
++
++ULONG WINAPI LPSAFEARRAY_Size(ULONG *pFlags, ULONG StartingSize, LPSAFEARRAY *ppsa, const GUID *pGuid)
+ {
+     ULONG size = StartingSize;
+ 
++    if (!ppsa) return StartingSize;
+     TRACE("("); dump_user_flags(pFlags); TRACE(", %ld, %p\n", StartingSize, *ppsa);
+ 
+     ALIGN_LENGTH(size, 3);
+@@ -809,18 +896,18 @@ ULONG WINAPI LPSAFEARRAY_UserSize(ULONG *pFlags, ULONG StartingSize, LPSAFEARRAY
+             size += sizeof(IID);
+ 
+         size += sizeof(psa->rgsabound[0]) * psa->cDims;
+-
+         size += sizeof(ULONG);
+ 
+         switch (sftype)
+         {
+             case SF_BSTR:
+             {
+-                BSTR* lpBstr;
++                BSTR *lpBstr;
+ 
++                size += ulCellCount * sizeof(ULONG);
+                 for (lpBstr = psa->pvData; ulCellCount; ulCellCount--, lpBstr++)
+-                    size = BSTR_UserSize(pFlags, size, lpBstr);
+-
++                    if (*lpBstr)
++                        size = BSTR_UserSize(pFlags, size, lpBstr);
+                 break;
+             }
+             case SF_DISPATCH:
+@@ -829,31 +916,39 @@ ULONG WINAPI LPSAFEARRAY_UserSize(ULONG *pFlags, ULONG StartingSize, LPSAFEARRAY
+             {
+                 IUnknown **lpUnk;
+                 GUID guid;
++                const GUID *iid;
+ 
+                 if (sftype == SF_HAVEIID)
+-                    SafeArrayGetIID(psa, &guid);
++                {
++                    hr = SafeArrayGetIID(psa, &guid);
++                    if (FAILED(hr)) RpcRaiseException(hr);
++                    iid = &guid;
++                }
++                else if (pGuid)
++                    iid = pGuid;
+                 else if (sftype == SF_UNKNOWN)
+-                    guid = IID_IUnknown;
++                    iid = &IID_IUnknown;
+                 else
+-                    guid = IID_IDispatch;
++                    iid = &IID_IDispatch;
+ 
++                size += ulCellCount * sizeof(ULONG);
+                 for (lpUnk = psa->pvData; ulCellCount; ulCellCount--, lpUnk++)
+-                    size = interface_user_size(pFlags, size, &guid, *lpUnk);
+-
++                    if (*lpUnk)
++                        size = WdtpInterfacePointer_UserSize(pFlags, *pFlags, size, *lpUnk, iid);
+                 break;
+             }
+             case SF_VARIANT:
+             {
+-                VARIANT* lpVariant;
++                VARIANT *lpVariant;
+ 
++                size += ulCellCount * sizeof(ULONG);
+                 for (lpVariant = psa->pvData; ulCellCount; ulCellCount--, lpVariant++)
+                     size = VARIANT_UserSize(pFlags, size, lpVariant);
+-
+                 break;
+             }
+             case SF_RECORD:
+             {
+-                IRecordInfo* pRecInfo = NULL;
++                IRecordInfo *pRecInfo = NULL;
+ 
+                 hr = SafeArrayGetRecordInfo(psa, &pRecInfo);
+                 if (FAILED(hr))
+@@ -862,7 +957,6 @@ ULONG WINAPI LPSAFEARRAY_UserSize(ULONG *pFlags, ULONG StartingSize, LPSAFEARRAY
+                 if (pRecInfo)
+                 {
+                     FIXME("size record info %p\n", pRecInfo);
+-
+                     IRecordInfo_Release(pRecInfo);
+                 }
+                 break;
+@@ -878,24 +972,29 @@ ULONG WINAPI LPSAFEARRAY_UserSize(ULONG *pFlags, ULONG StartingSize, LPSAFEARRAY
+             default:
+                 break;
+         }
+-
+     }
+ 
+     return size;
+ }
+ 
+-unsigned char * WINAPI LPSAFEARRAY_UserMarshal(ULONG *pFlags, unsigned char *Buffer, LPSAFEARRAY *ppsa)
++ULONG WINAPI LPSAFEARRAY_UserSize(ULONG *pFlags, ULONG StartingSize, LPSAFEARRAY *ppsa)
++{
++    return LPSAFEARRAY_Size(pFlags, StartingSize, ppsa, NULL);
++}
++
++unsigned char * WINAPI LPSAFEARRAY_Marshal(ULONG *pFlags, unsigned char *Buffer, LPSAFEARRAY *ppsa, const GUID *pGuid)
+ {
+     HRESULT hr;
+ 
++    if (!ppsa) return Buffer;
+     TRACE("("); dump_user_flags(pFlags); TRACE(", %p, &%p\n", Buffer, *ppsa);
+ 
+-    ALIGN_POINTER(Buffer, 3);
++    Buffer = zero_align_pointer(Buffer, 3);
+     *(ULONG *)Buffer = *ppsa ? 0x1 : 0x0;
+     Buffer += sizeof(ULONG);
+     if (*ppsa)
+     {
+-        VARTYPE vt;
++        VARTYPE vt = 0;
+         SAFEARRAY *psa = *ppsa;
+         ULONG ulCellCount = SAFEARRAY_GetCellCount(psa);
+         SAFEARRAYBOUND *bound;
+@@ -914,10 +1013,10 @@ unsigned char * WINAPI LPSAFEARRAY_UserMarshal(ULONG *pFlags, unsigned char *Buf
+         *(ULONG *)Buffer = elem_wire_size(psa, sftype);
+         Buffer += sizeof(ULONG);
+ 
+-        hr = SafeArrayGetVartype(psa, &vt);
+-        if ((psa->fFeatures & FADF_HAVEIID) || FAILED(hr)) vt = 0;
+-
+-        *(ULONG *)Buffer = (USHORT)psa->cLocks | (vt << 16);
++        if ((psa->fFeatures & FADF_HAVEVARTYPE) && SUCCEEDED(SafeArrayGetVartype(psa, &vt)))
++            *(ULONG *)Buffer = (USHORT)psa->cLocks | ((ULONG)vt << 16);
++        else
++            *(ULONG *)Buffer = (USHORT)psa->cLocks;
+         Buffer += sizeof(ULONG);
+ 
+         *(ULONG *)Buffer = sftype;
+@@ -929,17 +1028,16 @@ unsigned char * WINAPI LPSAFEARRAY_UserMarshal(ULONG *pFlags, unsigned char *Buf
+         Buffer += sizeof(ULONG);
+         if (sftype == SF_HAVEIID)
+         {
+-            SafeArrayGetIID(psa, &guid);
++            hr = SafeArrayGetIID(psa, &guid);
++            if (FAILED(hr)) RpcRaiseException(hr);
+             memcpy(Buffer, &guid, sizeof(guid));
+             Buffer += sizeof(guid);
+         }
+ 
+-        /* bounds are marshaled in opposite order comparing to storage layout */
+-        bound = (SAFEARRAYBOUND*)Buffer;
++        /* Bounds travel in dimension order, opposite to SAFEARRAY storage order. */
++        bound = (SAFEARRAYBOUND *)Buffer;
+         for (i = 0; i < psa->cDims; i++)
+-        {
+-            memcpy(bound++, &psa->rgsabound[psa->cDims-i-1], sizeof(psa->rgsabound[0]));
+-        }
++            memcpy(bound++, &psa->rgsabound[psa->cDims - i - 1], sizeof(psa->rgsabound[0]));
+         Buffer += sizeof(psa->rgsabound[0]) * psa->cDims;
+ 
+         *(ULONG *)Buffer = ulCellCount;
+@@ -951,44 +1049,63 @@ unsigned char * WINAPI LPSAFEARRAY_UserMarshal(ULONG *pFlags, unsigned char *Buf
+             {
+                 case SF_BSTR:
+                 {
+-                    BSTR* lpBstr;
+-
+-                    for (lpBstr = psa->pvData; ulCellCount; ulCellCount--, lpBstr++)
+-                        Buffer = BSTR_UserMarshal(pFlags, Buffer, lpBstr);
++                    BSTR *strings = psa->pvData;
++                    ULONG *present = (ULONG *)Buffer;
++                    ULONG n;
+ 
++                    Buffer += ulCellCount * sizeof(ULONG);
++                    for (n = 0; n < ulCellCount; n++)
++                    {
++                        present[n] = strings[n] != NULL;
++                        if (strings[n])
++                            Buffer = BSTR_UserMarshal(pFlags, Buffer, &strings[n]);
++                    }
+                     break;
+                 }
+                 case SF_DISPATCH:
+                 case SF_UNKNOWN:
+                 case SF_HAVEIID:
+                 {
+-                    IUnknown **lpUnk;
++                    IUnknown **ifaces = psa->pvData;
++                    ULONG *present = (ULONG *)Buffer;
+                     const GUID *iid;
++                    ULONG n;
+ 
+                     if (sftype == SF_HAVEIID)
+                         iid = &guid;
++                    else if (pGuid)
++                        iid = pGuid;
+                     else if (sftype == SF_UNKNOWN)
+                         iid = &IID_IUnknown;
+                     else
+                         iid = &IID_IDispatch;
+ 
+-                    for (lpUnk = psa->pvData; ulCellCount; ulCellCount--, lpUnk++)
+-                            Buffer = interface_user_marshal(pFlags, Buffer, iid, *lpUnk);
+-
++                    Buffer += ulCellCount * sizeof(ULONG);
++                    for (n = 0; n < ulCellCount; n++)
++                    {
++                        present[n] = ifaces[n] != NULL;
++                        if (ifaces[n])
++                            Buffer = WdtpInterfacePointer_UserMarshal(pFlags, *pFlags, Buffer, ifaces[n], iid);
++                    }
+                     break;
+                 }
+                 case SF_VARIANT:
+                 {
+-                    VARIANT* lpVariant;
+-
+-                    for (lpVariant = psa->pvData; ulCellCount; ulCellCount--, lpVariant++)
+-                        Buffer = VARIANT_UserMarshal(pFlags, Buffer, lpVariant);
++                    VARIANT *variants = psa->pvData;
++                    ULONG *present = (ULONG *)Buffer;
++                    ULONG n;
+ 
++                    Buffer += ulCellCount * sizeof(ULONG);
++                    for (n = 0; n < ulCellCount; n++)
++                    {
++                        present[n] = 0x72657355;
++                        Buffer = VARIANT_UserMarshal(pFlags, Buffer, &variants[n]);
++                    }
+                     break;
+                 }
+                 case SF_RECORD:
+                 {
+-                    IRecordInfo* pRecInfo = NULL;
++                    IRecordInfo *pRecInfo = NULL;
+ 
+                     hr = SafeArrayGetRecordInfo(psa, &pRecInfo);
+                     if (FAILED(hr))
+@@ -997,19 +1114,16 @@ unsigned char * WINAPI LPSAFEARRAY_UserMarshal(ULONG *pFlags, unsigned char *Buf
+                     if (pRecInfo)
+                     {
+                         FIXME("write record info %p\n", pRecInfo);
+-
+                         IRecordInfo_Release(pRecInfo);
+                     }
+                     break;
+                 }
+-
+                 case SF_I8:
+-                    ALIGN_POINTER(Buffer, 7);
++                    Buffer = zero_align_pointer(Buffer, 7);
+                     /* fallthrough */
+                 case SF_I1:
+                 case SF_I2:
+                 case SF_I4:
+-                    /* Just copy the data over */
+                     memcpy(Buffer, psa->pvData, ulCellCount * psa->cbElements);
+                     Buffer += ulCellCount * psa->cbElements;
+                     break;
+@@ -1017,16 +1131,20 @@ unsigned char * WINAPI LPSAFEARRAY_UserMarshal(ULONG *pFlags, unsigned char *Buf
+                     break;
+             }
+         }
+-
+     }
+     return Buffer;
+ }
+ 
++unsigned char * WINAPI LPSAFEARRAY_UserMarshal(ULONG *pFlags, unsigned char *Buffer, LPSAFEARRAY *ppsa)
++{
++    return LPSAFEARRAY_Marshal(pFlags, Buffer, ppsa, NULL);
++}
++
+ #define FADF_AUTOSETFLAGS (FADF_HAVEIID | FADF_RECORD | FADF_HAVEVARTYPE | \
+                            FADF_BSTR | FADF_UNKNOWN | FADF_DISPATCH | \
+                            FADF_VARIANT | FADF_CREATEVECTOR)
+ 
+-unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *Buffer, LPSAFEARRAY *ppsa)
++unsigned char * WINAPI LPSAFEARRAY_Unmarshal(ULONG *pFlags, unsigned char *Buffer, LPSAFEARRAY *ppsa, const GUID *pGuid)
+ {
+     ULONG ptr;
+     wireSAFEARRAY wiresa;
+@@ -1035,8 +1153,9 @@ unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *B
+     SF_TYPE sftype;
+     ULONG cell_count;
+     GUID guid;
+-    VARTYPE vt;
++    VARTYPE vt, create_vt;
+     SAFEARRAYBOUND *wiresab;
++    USHORT i;
+ 
+     TRACE("("); dump_user_flags(pFlags); TRACE(", %p, %p\n", Buffer, ppsa);
+ 
+@@ -1048,9 +1167,7 @@ unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *B
+     {
+         SafeArrayDestroy(*ppsa);
+         *ppsa = NULL;
+-
+         TRACE("NULL safe array unmarshaled\n");
+-
+         return Buffer;
+     }
+ 
+@@ -1063,8 +1180,6 @@ unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *B
+     if (cDims != wiresa->cDims)
+         RpcRaiseException(RPC_S_INVALID_BOUND);
+ 
+-    /* FIXME: there should be a limit on how large cDims can be */
+-
+     vt = HIWORD(wiresa->cLocks);
+ 
+     sftype = *(ULONG *)Buffer;
+@@ -1083,49 +1198,76 @@ unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *B
+     wiresab = (SAFEARRAYBOUND *)Buffer;
+     Buffer += sizeof(wiresab[0]) * wiresa->cDims;
+ 
+-    if(*ppsa && (*ppsa)->cDims==wiresa->cDims)
++    if (*ppsa)
+     {
+-        if(((*ppsa)->fFeatures & ~FADF_AUTOSETFLAGS) != (wiresa->fFeatures & ~FADF_AUTOSETFLAGS))
++        BOOL changed = FALSE;
++
++        if ((*ppsa)->cDims != wiresa->cDims)
++            RpcRaiseException(DISP_E_BADCALLEE);
++        if (((*ppsa)->fFeatures ^ wiresa->fFeatures) & (FADF_AUTO | FADF_STATIC | FADF_EMBEDDED))
+             RpcRaiseException(DISP_E_BADCALLEE);
+ 
+-        if(SAFEARRAY_GetCellCount(*ppsa)*(*ppsa)->cbElements != cell_count*elem_mem_size(wiresa, sftype))
++        if ((((*ppsa)->fFeatures ^ wiresa->fFeatures) & ~(FADF_HAVEVARTYPE | FADF_HAVEIID)) ||
++            (*ppsa)->cbElements != elem_mem_size(wiresa, sftype))
++            changed = TRUE;
++
++        for (i = 0; i < wiresa->cDims && !changed; i++)
+         {
+-            if((*ppsa)->fFeatures & (FADF_AUTO|FADF_STATIC|FADF_EMBEDDED|FADF_FIXEDSIZE))
++            const SAFEARRAYBOUND *wb = &wiresab[wiresa->cDims - i - 1];
++            if ((*ppsa)->rgsabound[i].cElements != wb->cElements ||
++                (*ppsa)->rgsabound[i].lLbound != wb->lLbound)
++                changed = TRUE;
++        }
++
++        if (changed)
++        {
++            if ((*ppsa)->fFeatures & (FADF_AUTO | FADF_STATIC | FADF_EMBEDDED | FADF_FIXEDSIZE))
+                 RpcRaiseException(DISP_E_BADCALLEE);
+ 
+             hr = SafeArrayDestroyData(*ppsa);
+-            if(FAILED(hr))
++            if (FAILED(hr))
+                 RpcRaiseException(hr);
+-        }
+-        memcpy((*ppsa)->rgsabound, wiresab, sizeof(*wiresab)*wiresa->cDims);
+ 
+-        if((*ppsa)->fFeatures & FADF_HAVEVARTYPE)
+-            ((DWORD*)(*ppsa))[-1] = vt;
+-    }
+-    else if(vt)
+-    {
+-        SafeArrayDestroy(*ppsa);
+-        *ppsa = SafeArrayCreateEx(vt, wiresa->cDims, wiresab, NULL);
+-        if (!*ppsa) RpcRaiseException(E_OUTOFMEMORY);
++            for (i = 0; i < wiresa->cDims; i++)
++                (*ppsa)->rgsabound[i] = wiresab[wiresa->cDims - i - 1];
++        }
+     }
+     else
+     {
+-        SafeArrayDestroy(*ppsa);
+-        if (FAILED(SafeArrayAllocDescriptor(wiresa->cDims, ppsa)))
+-            RpcRaiseException(E_OUTOFMEMORY);
+-        memcpy((*ppsa)->rgsabound, wiresab, sizeof(SAFEARRAYBOUND) * wiresa->cDims);
++        create_vt = vt ? vt : vartype_from_sftype(sftype, wiresa->fFeatures);
++        if (create_vt)
++        {
++            *ppsa = SafeArrayCreateEx(create_vt, wiresa->cDims, wiresab,
++                sftype == SF_HAVEIID ? (LPVOID)&guid : NULL);
++            if (!*ppsa)
++                RpcRaiseException(E_OUTOFMEMORY);
++        }
++        else
++        {
++            if (FAILED(SafeArrayAllocDescriptor(wiresa->cDims, ppsa)))
++                RpcRaiseException(E_OUTOFMEMORY);
++            for (i = 0; i < wiresa->cDims; i++)
++                (*ppsa)->rgsabound[i] = wiresab[wiresa->cDims - i - 1];
++        }
+     }
+ 
+-    /* be careful about which flags we set since they could be a security
+-     * risk */
+     (*ppsa)->fFeatures &= FADF_AUTOSETFLAGS;
+     (*ppsa)->fFeatures |= (wiresa->fFeatures & ~(FADF_AUTOSETFLAGS));
+-    /* FIXME: there should be a limit on how large wiresa->cbElements can be */
+     (*ppsa)->cbElements = elem_mem_size(wiresa, sftype);
+ 
+-    /* SafeArrayCreateEx allocates the data for us, but
+-     * SafeArrayAllocDescriptor doesn't */
+-    if(!(*ppsa)->pvData)
++    if ((wiresa->fFeatures & FADF_HAVEVARTYPE) && vt)
++    {
++        (*ppsa)->fFeatures |= FADF_HAVEVARTYPE;
++        ((DWORD *)(*ppsa))[-1] = vt;
++    }
++    if (sftype == SF_HAVEIID && ((*ppsa)->fFeatures & FADF_HAVEIID))
++    {
++        hr = SafeArraySetIID(*ppsa, &guid);
++        if (FAILED(hr))
++            RpcRaiseException(hr);
++    }
++
++    if (!(*ppsa)->pvData)
+     {
+         hr = SafeArrayAllocData(*ppsa);
+         if (FAILED(hr))
+@@ -1142,45 +1284,64 @@ unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *B
+         {
+             case SF_BSTR:
+             {
+-                BSTR* lpBstr;
+-
+-                for (lpBstr = (*ppsa)->pvData; cell_count; cell_count--, lpBstr++)
+-                    Buffer = BSTR_UserUnmarshal(pFlags, Buffer, lpBstr);
++                BSTR *strings = (*ppsa)->pvData;
++                const ULONG *present = (const ULONG *)Buffer;
++                ULONG n;
+ 
++                Buffer += cell_count * sizeof(ULONG);
++                for (n = 0; n < cell_count; n++)
++                {
++                    if (present[n])
++                        Buffer = BSTR_UserUnmarshal(pFlags, Buffer, &strings[n]);
++                    else
++                        BSTR_UserFree(pFlags, &strings[n]);
++                }
+                 break;
+             }
+             case SF_DISPATCH:
+             case SF_UNKNOWN:
+             case SF_HAVEIID:
+             {
+-                IUnknown **lpUnk;
++                IUnknown **ifaces = (*ppsa)->pvData;
++                const ULONG *present = (const ULONG *)Buffer;
+                 const GUID *iid;
++                ULONG n;
+ 
+                 if (sftype == SF_HAVEIID)
+                     iid = &guid;
++                else if (pGuid)
++                    iid = pGuid;
+                 else if (sftype == SF_UNKNOWN)
+                     iid = &IID_IUnknown;
+                 else
+                     iid = &IID_IDispatch;
+ 
+-                for (lpUnk = (*ppsa)->pvData; cell_count; cell_count--, lpUnk++)
+-                    Buffer = interface_user_unmarshal(pFlags, Buffer, iid, lpUnk);
+-
++                Buffer += cell_count * sizeof(ULONG);
++                for (n = 0; n < cell_count; n++)
++                {
++                    if (present[n])
++                        Buffer = WdtpInterfacePointer_UserUnmarshal(pFlags, Buffer, &ifaces[n], iid);
++                    else if (ifaces[n])
++                    {
++                        IUnknown_Release(ifaces[n]);
++                        ifaces[n] = NULL;
++                    }
++                }
+                 break;
+             }
+             case SF_VARIANT:
+             {
+-                VARIANT* lpVariant;
+-
+-                for (lpVariant = (*ppsa)->pvData; cell_count; cell_count--, lpVariant++)
+-                    Buffer = VARIANT_UserUnmarshal(pFlags, Buffer, lpVariant);
++                VARIANT *variants = (*ppsa)->pvData;
++                ULONG n;
+ 
++                Buffer += cell_count * sizeof(ULONG);
++                for (n = 0; n < cell_count; n++)
++                    Buffer = VARIANT_UserUnmarshal(pFlags, Buffer, &variants[n]);
+                 break;
+             }
+             case SF_RECORD:
+             {
+                 FIXME("set record info\n");
+-
+                 break;
+             }
+ 
+@@ -1190,7 +1351,6 @@ unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *B
+             case SF_I1:
+             case SF_I2:
+             case SF_I4:
+-                /* Just copy the data over */
+                 memcpy((*ppsa)->pvData, Buffer, cell_count * (*ppsa)->cbElements);
+                 Buffer += cell_count * (*ppsa)->cbElements;
+                 break;
+@@ -1200,12 +1360,17 @@ unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *B
+     }
+ 
+     TRACE("safe array unmarshaled: %p\n", *ppsa);
+-
+     return Buffer;
+ }
+ 
++unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *Buffer, LPSAFEARRAY *ppsa)
++{
++    return LPSAFEARRAY_Unmarshal(pFlags, Buffer, ppsa, NULL);
++}
++
+ void WINAPI LPSAFEARRAY_UserFree(ULONG *pFlags, LPSAFEARRAY *ppsa)
+ {
++    if (!ppsa) return;
+     TRACE("("); dump_user_flags(pFlags); TRACE(", &%p\n", *ppsa);
+ 
+     SafeArrayDestroy(*ppsa);
+@@ -1242,6 +1407,10 @@ void WINAPI HFONT_UserFree(ULONG *pFlags, HFONT *phfont)
+ /* exactly how Invoke is marshalled is not very clear to me yet,
+  * but the way I've done it seems to work for me */
+ 
++#define DISPATCH_IGNORE_RESULT 0x00020000
++#define DISPATCH_IGNORE_EXCEP  0x00040000
++#define DISPATCH_IGNORE_ARGERR 0x00080000
++
+ HRESULT CALLBACK IDispatch_Invoke_Proxy(
+     IDispatch* This,
+     DISPID dispIdMember,
+@@ -1257,54 +1426,85 @@ HRESULT CALLBACK IDispatch_Invoke_Proxy(
+   VARIANT VarResult;
+   UINT* rgVarRefIdx = NULL;
+   VARIANTARG* rgVarRef = NULL;
++  VARIANTARG* saved_rgvarg = NULL;
++  VARIANTARG* temp_rgvarg = NULL;
+   UINT u, cVarRef;
+-  UINT uArgErr;
++  UINT uArgErr = 0;
+   EXCEPINFO ExcepInfo;
++  DWORD dwFlags;
+ 
+   TRACE("%p, %ld, %s, %#lx, %x, %p, %p, %p, %p.\n", This,
+         dispIdMember, debugstr_guid(riid),
+         lcid, wFlags, pDispParams, pVarResult,
+         pExcepInfo, puArgErr);
+ 
+-  /* [out] args can't be null, use dummy vars if needed */
+-  if (!pVarResult) pVarResult = &VarResult;
+-  if (!puArgErr) puArgErr = &uArgErr;
+-  if (!pExcepInfo) pExcepInfo = &ExcepInfo;
++  if (!IsEqualIID(riid, &IID_NULL))
++    return DISP_E_UNKNOWNINTERFACE;
++  if (!pDispParams || pDispParams->cNamedArgs > pDispParams->cArgs)
++    return E_INVALIDARG;
++  if ((pDispParams->cArgs && !pDispParams->rgvarg) ||
++      (pDispParams->cNamedArgs && !pDispParams->rgdispidNamedArgs))
++    return E_INVALIDARG;
+ 
+-  /* count by-ref args */
+-  for (cVarRef=0,u=0; u<pDispParams->cArgs; u++) {
+-    VARIANTARG* arg = &pDispParams->rgvarg[u];
+-    if (V_ISBYREF(arg)) {
++  dwFlags = wFlags & 0xf;
++  if (dwFlags & (DISPATCH_PROPERTYPUT | DISPATCH_PROPERTYPUTREF)) {
++    if (!pDispParams->cArgs)
++      return E_INVALIDARG;
++    pVarResult = NULL;
++  }
++
++  VariantInit(&VarResult);
++  memset(&ExcepInfo, 0, sizeof(ExcepInfo));
++  if (!pVarResult) {
++    dwFlags |= DISPATCH_IGNORE_RESULT;
++    pVarResult = &VarResult;
++  }
++  if (!pExcepInfo) {
++    dwFlags |= DISPATCH_IGNORE_EXCEP;
++    pExcepInfo = &ExcepInfo;
++  }
++  if (!puArgErr) {
++    dwFlags |= DISPATCH_IGNORE_ARGERR;
++    puArgErr = &uArgErr;
++  }
++
++  for (cVarRef = 0, u = 0; u < pDispParams->cArgs; u++) {
++    if (V_ISBYREF(&pDispParams->rgvarg[u]))
+       cVarRef++;
+-    }
+   }
+   if (cVarRef) {
+-    rgVarRefIdx = CoTaskMemAlloc(sizeof(UINT)*cVarRef);
+-    rgVarRef = CoTaskMemAlloc(sizeof(VARIANTARG)*cVarRef);
+-    /* make list of by-ref args */
+-    for (cVarRef=0,u=0; u<pDispParams->cArgs; u++) {
+-      VARIANTARG* arg = &pDispParams->rgvarg[u];
+-      if (V_ISBYREF(arg)) {
+-	rgVarRefIdx[cVarRef] = u;
+-	VariantInit(&rgVarRef[cVarRef]);
+-	VariantCopy(&rgVarRef[cVarRef], arg);
+-	VariantClear(arg);
+-	cVarRef++;
++    temp_rgvarg = CoTaskMemAlloc(sizeof(VARIANTARG) * pDispParams->cArgs);
++    rgVarRefIdx = CoTaskMemAlloc(sizeof(UINT) * cVarRef);
++    rgVarRef = CoTaskMemAlloc(sizeof(VARIANTARG) * cVarRef);
++    if (!temp_rgvarg || !rgVarRefIdx || !rgVarRef) {
++      CoTaskMemFree(temp_rgvarg);
++      CoTaskMemFree(rgVarRefIdx);
++      CoTaskMemFree(rgVarRef);
++      return E_OUTOFMEMORY;
++    }
++    saved_rgvarg = pDispParams->rgvarg;
++    for (cVarRef = 0, u = 0; u < pDispParams->cArgs; u++) {
++      if (V_ISBYREF(&saved_rgvarg[u])) {
++        rgVarRefIdx[cVarRef] = u;
++        rgVarRef[cVarRef] = saved_rgvarg[u];
++        VariantInit(&temp_rgvarg[u]);
++        cVarRef++;
++      } else {
++        temp_rgvarg[u] = saved_rgvarg[u];
+       }
+     }
++    pDispParams->rgvarg = temp_rgvarg;
+   } else {
+-    /* [out] args still can't be null,
+-     * but we can point these anywhere in this case,
+-     * since they won't be written to when cVarRef is 0 */
+     rgVarRefIdx = puArgErr;
+     rgVarRef = pVarResult;
+   }
++
+   TRACE("passed by ref: %d args\n", cVarRef);
+   hr = IDispatch_RemoteInvoke_Proxy(This,
+ 				    dispIdMember,
+ 				    riid,
+ 				    lcid,
+-				    wFlags,
++				    dwFlags,
+ 				    pDispParams,
+ 				    pVarResult,
+ 				    pExcepInfo,
+@@ -1313,18 +1513,17 @@ HRESULT CALLBACK IDispatch_Invoke_Proxy(
+ 				    rgVarRefIdx,
+ 				    rgVarRef);
+   if (cVarRef) {
+-    for (u=0; u<cVarRef; u++) {
+-      unsigned i = rgVarRefIdx[u];
+-      VariantCopy(&pDispParams->rgvarg[i],
+-		  &rgVarRef[u]);
+-      VariantClear(&rgVarRef[u]);
+-    }
++    for (u = 0; u < cVarRef; u++)
++      saved_rgvarg[rgVarRefIdx[u]] = rgVarRef[u];
++    pDispParams->rgvarg = saved_rgvarg;
++    CoTaskMemFree(temp_rgvarg);
+     CoTaskMemFree(rgVarRef);
+     CoTaskMemFree(rgVarRefIdx);
+   }
+ 
+-  if(pExcepInfo == &ExcepInfo)
+-  {
++  if (pVarResult == &VarResult)
++    VariantClear(&VarResult);
++  if (pExcepInfo == &ExcepInfo) {
+     SysFreeString(pExcepInfo->bstrSource);
+     SysFreeString(pExcepInfo->bstrDescription);
+     SysFreeString(pExcepInfo->bstrHelpFile);
+@@ -1346,65 +1545,78 @@ HRESULT __RPC_STUB IDispatch_Invoke_Stub(
+     UINT* rgVarRefIdx,
+     VARIANTARG* rgVarRef)
+ {
+-  HRESULT hr = S_OK;
+-  VARIANTARG *rgvarg, *arg;
++  HRESULT hr;
++  VARTYPE *saved_vts = NULL;
++  VARIANT *server_res;
++  EXCEPINFO *server_excep;
++  UINT *server_argerr;
+   UINT u;
+ 
+-  /* initialize out parameters, so that they can be marshalled
+-   * in case the real Invoke doesn't initialize them */
+   VariantInit(pVarResult);
+   memset(pExcepInfo, 0, sizeof(*pExcepInfo));
+   *pArgErr = 0;
+ 
+-  /* let the real Invoke operate on a copy of the in parameters,
+-   * so we don't risk losing pointers to allocated memory */
+-  rgvarg = pDispParams->rgvarg;
+-  arg = CoTaskMemAlloc(sizeof(VARIANTARG)*pDispParams->cArgs);
+-  if (!arg) return E_OUTOFMEMORY;
++  if (!pDispParams || pDispParams->cNamedArgs > pDispParams->cArgs)
++    return E_INVALIDARG;
++  if ((pDispParams->cArgs && !pDispParams->rgvarg) ||
++      (pDispParams->cNamedArgs && !pDispParams->rgdispidNamedArgs))
++    return E_INVALIDARG;
++  for (u = 0; u < cVarRef; u++) {
++    if (rgVarRefIdx[u] >= pDispParams->cArgs)
++      return E_INVALIDARG;
++  }
+ 
+-  /* init all args so we can call VariantClear on all the args if the copy
+-   * below fails */
+-  for (u = 0; u < pDispParams->cArgs; u++)
+-    VariantInit(&arg[u]);
++  if (pDispParams->cArgs) {
++    saved_vts = CoTaskMemAlloc(sizeof(VARTYPE) * pDispParams->cArgs);
++    if (!saved_vts)
++      return E_OUTOFMEMORY;
++    for (u = 0; u < cVarRef; u++)
++      pDispParams->rgvarg[rgVarRefIdx[u]] = rgVarRef[u];
++    for (u = 0; u < pDispParams->cArgs; u++)
++      saved_vts[u] = V_VT(&pDispParams->rgvarg[u]);
++  } else {
++    pDispParams->cNamedArgs = 0;
++  }
+ 
+-  for (u = 0; u < pDispParams->cArgs; u++) {
+-    hr = VariantCopy(&arg[u], &rgvarg[u]);
+-    if (FAILED(hr))
++  server_res = (dwFlags & DISPATCH_IGNORE_RESULT) ? NULL : pVarResult;
++  server_excep = (dwFlags & DISPATCH_IGNORE_EXCEP) ? NULL : pExcepInfo;
++  server_argerr = (dwFlags & DISPATCH_IGNORE_ARGERR) ? NULL : pArgErr;
++
++  hr = IDispatch_Invoke(This,
++			dispIdMember,
++			riid,
++			lcid,
++			(WORD)(dwFlags & 0xffff),
++			pDispParams,
++			server_res,
++			server_excep,
++			server_argerr);
++
++  if (hr == DISP_E_EXCEPTION && server_excep && server_excep->pfnDeferredFillIn) {
++    server_excep->pfnDeferredFillIn(server_excep);
++    server_excep->pfnDeferredFillIn = NULL;
++  }
++  if (server_excep) {
++    server_excep->pfnDeferredFillIn = NULL;
++    server_excep->pvReserved = NULL;
++  }
++
++  if (SUCCEEDED(hr) && saved_vts && cVarRef) {
++    for (u = 0; u < pDispParams->cArgs; u++) {
++      if (V_VT(&pDispParams->rgvarg[u]) != saved_vts[u]) {
++        hr = DISP_E_BADCALLEE;
+         break;
+-  }
+-
+-  if (SUCCEEDED(hr)) {
+-    /* copy ref args to arg array */
+-    for (u=0; u<cVarRef; u++) {
+-      unsigned i = rgVarRefIdx[u];
+-      VariantCopy(&arg[i], &rgVarRef[u]);
+-    }
+-
+-    pDispParams->rgvarg = arg;
+-
+-    hr = IDispatch_Invoke(This,
+-			  dispIdMember,
+-			  riid,
+-			  lcid,
+-			  dwFlags,
+-			  pDispParams,
+-			  pVarResult,
+-			  pExcepInfo,
+-			  pArgErr);
+-
+-    /* copy ref args from arg array */
+-    for (u=0; u<cVarRef; u++) {
+-      unsigned i = rgVarRefIdx[u];
+-      VariantCopy(&rgVarRef[u], &arg[i]);
++      }
+     }
+   }
+ 
+-  /* clear the duplicate argument list */
+-  for (u=0; u<pDispParams->cArgs; u++)
+-    VariantClear(&arg[u]);
+-
+-  pDispParams->rgvarg = rgvarg;
+-  CoTaskMemFree(arg);
++  /* Clear spliced byref slots so NDR frees each byref pointee only once via rgVarRef. */
++  for (u = 0; u < cVarRef; u++) {
++    UINT idx = rgVarRefIdx[u];
++    rgVarRef[u] = pDispParams->rgvarg[idx];
++    VariantInit(&pDispParams->rgvarg[idx]);
++  }
++  CoTaskMemFree(saved_vts);
+ 
+   return hr;
+ }

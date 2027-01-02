@@ -497,9 +497,11 @@ python3 -P qemu_boot/boot_qemu.py out/services-test.img --cpu 7400 --no-net --se
 
 The `--service-test` guest also runs the native COM tests in [com_protocol_test.c](tests/com_protocol_test.c) and [com_apartment_test.c](tests/com_apartment_test.c). They exercise the Global Interface Table, marshal-data release, Running Object Table registration and revocation, changed apartment mode errors, STA and MTA calls through a marshalled `IStream`, 64-bit seek arguments, message pumping, and a synchronous callback.
 
-Build [wowcom_x86.exe](tests/wowcom_x86.c) before assembling a WOWPPC-enabled service-test image. The image builder copies it to `SysWOW32`, and the native test controller runs [both cross-architecture directions](tests/wowcom_native.c). Each direction checks `CoCreateInstance`, `CoGetClassObject`, a remote class factory, and `IStream` data exchange. `--check-wow-com` requires both directions to report success with distinct guest process IDs.
+Build [wowcom_x86.exe](tests/wowcom_x86.c) and [wowcom.tlb](tests/wowcom_tlb.idl) before assembling a WOWPPC-enabled service-test image. The image builder copies them to `SysWOW32` and `system32`, and the native test controller runs [both cross-architecture directions](tests/wowcom_native.c). Each direction checks `CoCreateInstance`, `CoGetClassObject`, a remote class factory, `IStream` data exchange, Automation (`IDispatch`, `IEnumVARIANT`, `VARIANT`, `SAFEARRAY`, `BSTR`, `VT_BYREF` mutation, named `DISPID_PROPERTYPUT` / `PROPERTYGET`, NULL out-pointer flags, and deferred `EXCEPINFO` fill-in), and typelib-driven dual-interface (`PSOAInterface`) + `VT_RECORD` / `SAFEARRAY(VT_RECORD)` UDT marshaling alongside native PowerPC `DispCallFunc`. `--check-wow-com` requires both directions to report success with distinct guest process IDs.
 
 ```bash
+python3 -P rpcrt4/build_rpcrt4.py
+python3 -P oleaut32/build_oleaut32.py
 python3 -P tests/build_wowcom_x86.py
 python3 -P winlogon/build_winlogon.py
 python3 -P qemu_boot/build_disk.py --profile gui --service-test --no-third-party /tmp/powerxp-com.img

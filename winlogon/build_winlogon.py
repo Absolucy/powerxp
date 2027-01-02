@@ -113,7 +113,7 @@ def main() -> int:
 	)
 	test_libs = " ".join(
 		esc(str(LIB_DIR / n))
-		for n in ("samlib.lib", "ole32.lib", "rpcrt4.lib", "user32p.lib", "gdi32.lib", "advapi32.lib", "kernel32.lib", "ntdll.lib", "libcntpr.lib")
+		for n in ("samlib.lib", "ole32.lib", "oleaut32.lib", "rpcrt4.lib", "user32p.lib", "gdi32.lib", "advapi32.lib", "kernel32.lib", "ntdll.lib", "libcntpr.lib")
 	)
 	demo_libs = " ".join(
 		esc(str(LIB_DIR / n))

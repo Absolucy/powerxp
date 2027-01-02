@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from midl import generated_stub
 from sources import publish, stage_component
 
 MOD_DIR = Path(__file__).resolve().parent
@@ -53,10 +54,14 @@ OLEAUT_SOURCES = [
 	"recinfo.c",
 	"safearray.c",
 	"typelib.c",
+	"usrmarshal.c",
 	"varformat.c",
 	"variant.c",
 	"vartype.c",
 ]
+
+MIDL_DIR = GEN_DIR / "midl"
+PROXY_SOURCES = ["oaidl_i.c", "oaidl_p.c", "ocidl_i.c", "ocidl_p.c", "dlldata.c"]
 
 def generate_def_from_spec(spec_path: Path, def_path: Path) -> None:
 	lines = ["LIBRARY oleaut32.dll", "EXPORTS"]
@@ -96,9 +101,46 @@ def stage_shims() -> None:
 	write_if_changed(INC_DIR / "oleauto.h", f'#include "{REACTOS_ROOT / "sdk/include/vcruntime/sal.h"}"\n#include "{REACTOS_PSDK_INC / "oleauto.h"}"\n')
 	for src in (layer / "support").iterdir():
 		publish(src, GEN_DIR / src.name)
-	for name in ("typelib", "usrmarshal"):
+	for name in ("oleaut", "recinfo", "typelib", "usrmarshal"):
 		publish(layer / "@reactos/dll/win32/oleaut32" / f"{name}.c", GEN_DIR / f"{name}_patched.c")
 	generate_def_from_spec(OLEAUT_SRC / "oleaut32.spec", GEN_DIR / "oleaut32.def")
+
+
+def win_path(p: Path) -> str:
+	return "Z:" + str(p.resolve()).replace("/", "\\")
+
+
+def generate_proxies() -> None:
+	sdk = XP_ROOT / "public/sdk/inc"
+	MIDL_DIR.mkdir(parents=True, exist_ok=True)
+	env = os.environ.copy()
+	env["DISPLAY"] = ""
+	env["WINEDEBUG"] = "-all"
+	env["WINEPATH"] = win_path(XP_ROOT / "tools/x86")
+	for name in ("oaidl", "ocidl"):
+		idl = sdk / f"{name}.idl"
+		outputs = [MIDL_DIR / f"{name}_p.c", MIDL_DIR / f"{name}_i.c", MIDL_DIR / "dlldata.c"]
+		if not all(p.exists() and p.stat().st_mtime >= idl.stat().st_mtime for p in outputs):
+			subprocess.run(
+				[
+					"wine", str(XP_ROOT / "tools/x86/midl.exe"),
+					"/env", "win32", "/Oicf", "/robust", "/no_format_opt", "/Zp8",
+					"/oldnames", "/char", "unsigned", "/ms_ext", "/c_ext",
+					"/DMIDL_PASS", "/DWIN32=300", "/D_WIN32=1", "/D_M_PPC", "/D_PPC_=1",
+					"/DNTENV", "/DUNICODE", "/D_UNICODE",
+					"/I", win_path(sdk),
+					"/header", win_path(MIDL_DIR / f"{name}.h"),
+					"/proxy", win_path(MIDL_DIR / f"{name}_p.c"),
+					"/iid", win_path(MIDL_DIR / f"{name}_i.c"),
+					"/dlldata", win_path(MIDL_DIR / "dlldata.c"),
+					f"{name}.idl",
+				],
+				cwd=sdk,
+				env=env,
+				check=True,
+			)
+	for name in PROXY_SOURCES:
+		write_if_changed(GEN_DIR / name, generated_stub(MIDL_DIR / name, ole=True))
 
 
 def run_widl_header(idl_file: Path, out_h: Path) -> None:
@@ -144,6 +186,7 @@ def build(jobs: int) -> None:
 
 	build_stdole2_tlb()
 	stage_shims()
+	generate_proxies()
 	run_widl_header(OLEAUT_SRC / "oleaut32_oaidl.idl", GEN_DIR / "oleaut32_oaidl.h")
 	run_widl_header(REACTOS_PSDK_INC / "dxgiformat.idl", GEN_DIR / "dxgiformat.h")
 	run_widl_header(REACTOS_PSDK_INC / "wincodec.idl", GEN_DIR / "wincodec.h")
@@ -162,6 +205,8 @@ def build(jobs: int) -> None:
 		"-fno-builtin-ceilf",
 		"-fno-builtin-floorf",
 		"-DPROXY_DELEGATION",
+		"-DREGISTER_PROXY_DLL",
+		"-Doaidl_ProxyFileInfo=oleaut32_oaidl_ProxyFileInfo",
 		"-DWINE_REGISTER_DLL",
 		"-DENTRY_PREFIX=OLEAUTPS_",
 		"-DPROXY_CLSID=CLSID_PSFactoryBuffer",
@@ -199,17 +244,15 @@ def build(jobs: int) -> None:
 
 	objs: list[Path] = []
 	for s in OLEAUT_SOURCES:
-		if s == "typelib.c":
-			src = GEN_DIR / "typelib_patched.c"
-		elif s == "usrmarshal.c":
-			src = GEN_DIR / "usrmarshal_patched.c"
+		if s in ("oleaut.c", "recinfo.c", "typelib.c", "usrmarshal.c"):
+			src = GEN_DIR / f"{Path(s).stem}_patched.c"
 		else:
 			src = OLEAUT_SRC / s
 		obj = OBJ_DIR / f"{src.stem}.obj"
 		objs.append(obj)
 		ninja.append(f"build {esc(str(obj))}: cc {esc(str(src))}")
 
-	for extra in (GEN_DIR / "oleaut_stubs.c", GEN_DIR / "oleaut_guids.c"):
+	for extra in (GEN_DIR / "oleaut_stubs.c", GEN_DIR / "oleaut_guids.c", *(GEN_DIR / p for p in PROXY_SOURCES)):
 		obj = OBJ_DIR / f"{extra.stem}.obj"
 		objs.append(obj)
 		ninja.append(f"build {esc(str(obj))}: cc {esc(str(extra))}")

@@ -1018,6 +1018,21 @@ def make_xp_software_hive(
 				"shell": {"open": {"command": {"": (REG_EXPAND_SZ, utf16le_z('%SystemRoot%\\system32\\mplay32.exe "%1"'))}}},
 			},
 			"CLSID": {
+				# Registered by regsvr32 on XP setup; bare names resolve per architecture (system32 vs SysWOW32).
+				"{0000002F-0000-0000-C000-000000000046}": {
+					"": (REG_SZ, utf16le_z("CLSID_RecordInfo")),
+					"InprocServer32": {
+						"": (REG_SZ, utf16le_z("oleaut32.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Both")),
+					},
+				},
+				"{B5866878-BD99-11D0-B04B-00C04FD91550}": {
+					"": (REG_SZ, utf16le_z("TypeFactory")),
+					"InprocServer32": {
+						"": (REG_SZ, utf16le_z("rpcrt4.dll")),
+						"ThreadingModel": (REG_SZ, utf16le_z("Both")),
+					},
+				},
 				# shimgvw.dll ATL objects (Preview control + GDI+ thumbnail extractors)
 				"{50F16B26-467E-11D1-8271-00C04FC3183B}": {
 					"": (REG_SZ, utf16le_z("Preview Class")),

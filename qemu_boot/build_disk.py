@@ -430,6 +430,9 @@ def populate_windows_tree(
 						wowcom_test = OUT_DIR / "wowcom_x86.exe"
 						if wowcom_test.is_file():
 							mcopy(part_img, wowcom_test, "::/WINDOWS/SysWOW32/wowcom_x86.exe")
+						wowcom_tlb = OUT_DIR / "wowcom.tlb"
+						if wowcom_tlb.is_file():
+							mcopy(part_img, wowcom_tlb, "::/WINDOWS/system32/wowcom.tlb")
 
 		if profile == "gui":
 			required = [

@@ -167,12 +167,21 @@ class PersistenceLogTests(unittest.TestCase):
 		with self.assertRaisesRegex(ValueError, "x86-to-PPC"):
 			boot_qemu.check_services(base, wow_com=True)
 		verified = base + (
+			"[svctest] WOWPPC native DispCallFunc OK 1\n"
 			"[svctest] WOWPPC x86-to-PPC COM OK 412\n"
 			"[svctest] WOWPPC PPC-to-x86 COM OK 416\n"
-			"[svctest] WOWPPC x86-to-PPC stream OK 3\n"
+			"[svctest] WOWPPC x86-to-PPC stream OK 5\n"
+			"[svctest] WOWPPC x86-to-PPC dispatch OK 5\n"
+			"[svctest] WOWPPC x86-to-PPC dual+record OK 5\n"
 			"[svctest] WOWPPC PPC-to-x86 stream OK 1\n"
+			"[svctest] WOWPPC PPC-to-x86 dispatch OK 1\n"
+			"[svctest] WOWPPC PPC-to-x86 dual+record OK 1\n"
 		)
 		boot_qemu.check_services(verified, wow_com=True)
+		with self.assertRaisesRegex(ValueError, "dispatch OK"):
+			boot_qemu.check_services(verified.replace("[svctest] WOWPPC PPC-to-x86 dispatch OK 1\n", ""), wow_com=True)
+		with self.assertRaisesRegex(ValueError, "dual\\+record OK"):
+			boot_qemu.check_services(verified.replace("[svctest] WOWPPC PPC-to-x86 dual+record OK 1\n", ""), wow_com=True)
 		with self.assertRaisesRegex(ValueError, "distinct guest process IDs"):
 			boot_qemu.check_services(verified.replace("PPC-to-x86 COM OK 416", "PPC-to-x86 COM OK 412"), wow_com=True)
 		with self.assertRaisesRegex(ValueError, "Dead process contained"):
