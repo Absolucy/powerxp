@@ -99,6 +99,8 @@ class PersistenceLogTests(unittest.TestCase):
 			boot_ok_line,
 			"[winlogon] shell started pid=360",
 			"[svctest] SamSs running pid 212",
+			"[svctest] PowerPC unaligned LE fixups OK 1",
+			"[svctest] PowerPC VEH dispatch OK 1",
 			"[svctest] KSecDD RNG+EncMem OK 0",
 			f"[svctest] local policy SID last component {sid}",
 			"[svctest] LSA private secret roundtrip OK 0",

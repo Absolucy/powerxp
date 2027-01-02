@@ -672,6 +672,193 @@ static BOOL CheckSharedService(SC_HANDLE manager, LPCWSTR name, LPCWSTR marker)
 	return ok;
 }
 
+static BOOL CheckSentinelBytes(const BYTE *buf, ULONG len, ULONG skip_start, ULONG skip_len)
+{
+	ULONG i;
+	for (i = 0; i < len; i++) {
+		if (i >= skip_start && i < skip_start + skip_len)
+			continue;
+		if (buf[i] != (BYTE)(0xA5 ^ i))
+			return FALSE;
+	}
+	return TRUE;
+}
+
+static BOOL TestUnalignedAccesses(void)
+{
+	union {
+		double align;
+		BYTE b[48];
+	} buf;
+	double dval = 46.75, dread = 0.0;
+	float fval = 1.25f, fread = 0.0f;
+	ULONG wval = 0x12345678UL, wread = 0;
+	USHORT hval = 0xBEEF, hread = 0;
+	BYTE *base;
+	ULONG caught = 0;
+	ULONG i;
+
+	/* Without SEM_NOALIGNMENTFAULTEXCEPT, unaligned stfd must trap instead of corrupting neighbors. */
+	for (i = 0; i < sizeof(buf.b); i++)
+		buf.b[i] = (BYTE)(0xA5 ^ i);
+	__try {
+		__asm__ __volatile__("stfd %0, 0(%1)" : : "f"(dval), "b"(buf.b + 20) : "memory");
+	} __except (GetExceptionCode() == STATUS_DATATYPE_MISALIGNMENT ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+		caught = GetExceptionCode();
+	}
+	if (caught != STATUS_DATATYPE_MISALIGNMENT || !CheckSentinelBytes(buf.b, sizeof(buf.b), 0, 0)) {
+		Log(L"PowerPC unaligned trap check failed", caught);
+		return FALSE;
+	}
+
+	SetErrorMode(SetErrorMode(0) | SEM_NOALIGNMENTFAULTEXCEPT);
+
+	for (i = 0; i < sizeof(buf.b); i++)
+		buf.b[i] = (BYTE)(0xA5 ^ i);
+	__asm__ __volatile__("stfd %0, 0(%1)" : : "f"(dval), "b"(buf.b + 20) : "memory");
+	__asm__ __volatile__("lfd %0, 0(%1)" : "=f"(dread) : "b"(buf.b + 20) : "memory");
+	if (dread != dval || !CheckSentinelBytes(buf.b, sizeof(buf.b), 20, 8) ||
+	    buf.b[20] != 0x00 || buf.b[21] != 0x00 || buf.b[22] != 0x00 || buf.b[23] != 0x00 ||
+	    buf.b[24] != 0x00 || buf.b[25] != 0x60 || buf.b[26] != 0x47 || buf.b[27] != 0x40) {
+		Log(L"PowerPC unaligned stfd/lfd failed", *(ULONG *)(buf.b + 8));
+		return FALSE;
+	}
+
+	for (i = 0; i < sizeof(buf.b); i++)
+		buf.b[i] = (BYTE)(0xA5 ^ i);
+	base = buf.b + 16;
+	dread = 0.0;
+	__asm__ __volatile__("stfdu %1, 4(%0)" : "+b"(base) : "f"(dval) : "memory");
+	__asm__ __volatile__("lfd %0, 0(%1)" : "=f"(dread) : "b"(buf.b + 20) : "memory");
+	if (base != buf.b + 20 || dread != dval || !CheckSentinelBytes(buf.b, sizeof(buf.b), 20, 8)) {
+		Log(L"PowerPC unaligned stfdu failed", (DWORD)(ULONG_PTR)(base - buf.b));
+		return FALSE;
+	}
+
+	for (i = 0; i < sizeof(buf.b); i++)
+		buf.b[i] = (BYTE)(0xA5 ^ i);
+	__asm__ __volatile__("stfs %0, 0(%1)" : : "f"(fval), "b"(buf.b + 21) : "memory");
+	__asm__ __volatile__("lfs %0, 0(%1)" : "=f"(fread) : "b"(buf.b + 21) : "memory");
+	if (fread != fval || !CheckSentinelBytes(buf.b, sizeof(buf.b), 21, 4) ||
+	    buf.b[21] != 0x00 || buf.b[22] != 0x00 || buf.b[23] != 0xA0 || buf.b[24] != 0x3F) {
+		Log(L"PowerPC unaligned stfs/lfs failed", buf.b[24]);
+		return FALSE;
+	}
+
+	for (i = 0; i < sizeof(buf.b); i++)
+		buf.b[i] = (BYTE)(0xA5 ^ i);
+	__asm__ __volatile__("stw %0, 0(%1)" : : "r"(wval), "b"(buf.b + 22) : "memory");
+	__asm__ __volatile__("lwz %0, 0(%1)" : "=r"(wread) : "b"(buf.b + 22) : "memory");
+	if (wread != wval || !CheckSentinelBytes(buf.b, sizeof(buf.b), 22, 4) ||
+	    buf.b[22] != 0x78 || buf.b[23] != 0x56 || buf.b[24] != 0x34 || buf.b[25] != 0x12) {
+		Log(L"PowerPC unaligned stw/lwz failed", wread);
+		return FALSE;
+	}
+
+	for (i = 0; i < sizeof(buf.b); i++)
+		buf.b[i] = (BYTE)(0xA5 ^ i);
+	__asm__ __volatile__("sth %0, 0(%1)" : : "r"(hval), "b"(buf.b + 23) : "memory");
+	__asm__ __volatile__("lhz %0, 0(%1)" : "=r"(hread) : "b"(buf.b + 23) : "memory");
+	if (hread != hval || !CheckSentinelBytes(buf.b, sizeof(buf.b), 23, 2) ||
+	    buf.b[23] != 0xEF || buf.b[24] != 0xBE) {
+		Log(L"PowerPC unaligned sth/lhz failed", hread);
+		return FALSE;
+	}
+
+	Log(L"PowerPC unaligned LE fixups OK", 1);
+	return TRUE;
+}
+
+#define TEST_VEH_EXC_CODE 0xE0005645UL
+
+static ULONG veh_order;
+static ULONG veh_av_hits;
+static volatile ULONG veh_fallback_word = 0xCAFEBABEUL;
+
+static LONG CALLBACK VehFirstHandler(PEXCEPTION_POINTERS ep)
+{
+	if (ep->ExceptionRecord->ExceptionCode == TEST_VEH_EXC_CODE) {
+		veh_order = (veh_order << 4) | 1;
+		return EXCEPTION_CONTINUE_SEARCH;
+	}
+	if (ep->ExceptionRecord->ExceptionCode == STATUS_ACCESS_VIOLATION &&
+	    ep->ExceptionRecord->NumberParameters >= 2 &&
+	    ep->ExceptionRecord->ExceptionInformation[1] < 0x1000 &&
+	    ep->ContextRecord->Gpr9 == 0) {
+		veh_av_hits++;
+		ep->ContextRecord->Gpr9 = (DWORD)(ULONG_PTR)&veh_fallback_word;
+		return EXCEPTION_CONTINUE_EXECUTION;
+	}
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static LONG CALLBACK VehLastHandler(PEXCEPTION_POINTERS ep)
+{
+	if (ep->ExceptionRecord->ExceptionCode == TEST_VEH_EXC_CODE ||
+	    ep->ExceptionRecord->ExceptionCode == STATUS_ACCESS_VIOLATION) {
+		veh_order = (veh_order << 4) | 2;
+	}
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static BOOL TestVectoredExceptions(void)
+{
+	PVOID h_last, h_first;
+	ULONG caught = 0, val = 0;
+
+	veh_order = 0;
+	veh_av_hits = 0;
+	h_last = AddVectoredExceptionHandler(0, VehLastHandler);
+	h_first = AddVectoredExceptionHandler(1, VehFirstHandler);
+	if (!h_last || !h_first) {
+		Log(L"AddVectoredExceptionHandler failed", 0);
+		if (h_first) RemoveVectoredExceptionHandler(h_first);
+		if (h_last) RemoveVectoredExceptionHandler(h_last);
+		return FALSE;
+	}
+
+	__try {
+		RaiseException(TEST_VEH_EXC_CODE, 0, 0, NULL);
+	} __except (GetExceptionCode() == TEST_VEH_EXC_CODE ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+		caught = GetExceptionCode();
+	}
+	if (caught != TEST_VEH_EXC_CODE || veh_order != 0x12) {
+		Log(L"PowerPC VEH search order failed", veh_order);
+		RemoveVectoredExceptionHandler(h_first);
+		RemoveVectoredExceptionHandler(h_last);
+		return FALSE;
+	}
+
+	veh_order = 0;
+	__asm__ __volatile__("li 9, 0\n\tlwz %0, 0(9)" : "=r"(val) : : "9", "memory");
+	if (val != 0xCAFEBABEUL || veh_av_hits != 1 || veh_order != 0) {
+		Log(L"PowerPC VEH continue execution failed", val);
+		RemoveVectoredExceptionHandler(h_first);
+		RemoveVectoredExceptionHandler(h_last);
+		return FALSE;
+	}
+
+	if (!RemoveVectoredExceptionHandler(h_first) || !RemoveVectoredExceptionHandler(h_last)) {
+		Log(L"RemoveVectoredExceptionHandler failed", 0);
+		return FALSE;
+	}
+
+	veh_order = 0;
+	caught = 0;
+	__try {
+		RaiseException(TEST_VEH_EXC_CODE, 0, 0, NULL);
+	} __except (GetExceptionCode() == TEST_VEH_EXC_CODE ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+		caught = GetExceptionCode();
+	}
+	if (caught != TEST_VEH_EXC_CODE || veh_order != 0) {
+		Log(L"PowerPC VEH still fired after remove", veh_order);
+		return FALSE;
+	}
+
+	Log(L"PowerPC VEH dispatch OK", 1);
+	return TRUE;
+}
+
 static BOOL TestServices(void)
 {
 	SC_HANDLE manager, sam, worker, missing;
@@ -699,6 +886,10 @@ static BOOL TestServices(void)
 		goto done;
 	}
 	Log(L"SamSs running pid", status.dwProcessId);
+	if (!TestUnalignedAccesses())
+		goto done;
+	if (!TestVectoredExceptions())
+		goto done;
 	if (!TestKsecDD())
 		goto done;
 	if (!TestPolicy())

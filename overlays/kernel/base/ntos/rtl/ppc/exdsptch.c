@@ -148,6 +148,17 @@ Return Value:
     ULONG NextPc;
 
     //
+    // Invoke registered vectored exception handlers in user mode before
+    // searching frame-based handlers.
+    //
+
+#ifndef NTOS_KERNEL_RUNTIME
+    if (RtlCallVectoredExceptionHandlers(ExceptionRecord, ContextRecord)) {
+        return TRUE;
+    }
+#endif
+
+    //
     // Get current stack limits, copy the context record, get the initial
     // PC value, capture the exception flags, and set the nested exception
     // frame pointer.

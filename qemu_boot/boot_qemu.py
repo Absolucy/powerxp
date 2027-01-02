@@ -133,6 +133,8 @@ def check_services(log: str, *, wow_com: bool = False) -> None:
 		"[svctest] COM ROT cross-process lookup OK ",
 		"[svctest] COM STA and MTA stream calls OK ",
 		"[winlogon] NotifyBootConfigStatus OK",
+		"[svctest] PowerPC unaligned LE fixups OK 1",
+		"[svctest] PowerPC VEH dispatch OK 1",
 		"[svctest] KSecDD RNG+EncMem OK 0",
 		"[svctest] local policy SID last component ",
 		"[svctest] LSA private secret roundtrip OK 0",
